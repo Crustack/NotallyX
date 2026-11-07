@@ -36,8 +36,8 @@ import com.philkes.notallyx.core.common.extensions.getDocumentFolder
 import com.philkes.notallyx.core.common.extensions.getLogFileUri
 import com.philkes.notallyx.core.common.extensions.listZipFiles
 import com.philkes.notallyx.core.common.extensions.log
-import com.philkes.notallyx.core.common.extensions.md5Hash
 import com.philkes.notallyx.core.common.extensions.putNavKey
+import com.philkes.notallyx.core.common.extensions.sha256Hash
 import com.philkes.notallyx.core.common.extensions.verify
 import com.philkes.notallyx.core.database.NotallyDatabase.Companion.DATABASE_NAME
 import com.philkes.notallyx.core.preference.Constants.PASSWORD_EMPTY
@@ -428,8 +428,8 @@ private fun ContextWrapper.writeFileVerified(source: File, target: Uri) {
         FileInputStream(source).use { input -> input.copyToLarge(out) }
         out.flush()
     }
-    val targetMd5 = runCatching { md5Hash(target) }.getOrNull()
-    if (targetMd5 == null || !targetMd5.contentEquals(source.md5Hash())) {
+    val targetHash = runCatching { sha256Hash(target) }.getOrNull()
+    if (targetHash == null || !targetHash.contentEquals(source.sha256Hash())) {
         throw IOException("Writing '$target' failed, its content does not match '${source.name}'")
     }
 }
