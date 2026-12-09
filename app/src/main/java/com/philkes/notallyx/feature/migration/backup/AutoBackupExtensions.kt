@@ -49,6 +49,7 @@ import com.philkes.notallyx.feature.main.MainActivity
 import com.philkes.notallyx.feature.settings.SettingsViewModel
 import com.philkes.notallyx.navigation.NotallyNavKey
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.Date
 import java.util.UUID
@@ -216,8 +217,20 @@ suspend fun ContextWrapper.autoBackupOnSave(
                             listOf(previousPassword, password).distinct(),
                         )
                         true
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: ZipException) {
                         preserveUnreadableBackup(folder, existingBackup, e)
+                        previousDir.deleteRecursively()
+                        previousDir.mkdirs()
+                        false
+                    } catch (e: IOException) {
+                        log(
+                            TAG,
+                            msg =
+                                "Could not read existing auto backup '${existingBackup.uri}' (provider offline or unavailable); falling back to full backup",
+                            throwable = e,
+                        )
                         previousDir.deleteRecursively()
                         previousDir.mkdirs()
                         false
@@ -546,6 +559,25 @@ fun WorkManager.scheduleAutoBackup(context: ContextWrapper, periodInDays: Long) 
     }
 }
 
+internal fun isTransientCloudProviderError(e: Throwable): Boolean {
+    var current: Throwable? = e
+    while (current != null) {
+        if (current is FileNotFoundException) {
+            val msg = current.message.orEmpty()
+            if (
+                msg.contains("Error downloading", ignoreCase = true) ||
+                    msg.contains("offline", ignoreCase = true) ||
+                    msg.contains("network", ignoreCase = true) ||
+                    msg.contains("unavailable", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+        current = current.cause
+    }
+    return false
+}
+
 internal fun ContextWrapper.tryPostErrorNotification(e: Throwable) {
     if (e is CancellationException) return
     fun postErrorNotification(e: Throwable) {
@@ -553,6 +585,7 @@ internal fun ContextWrapper.tryPostErrorNotification(e: Throwable) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 manager.createChannelIfNotExists(NOTIFICATION_CHANNEL_ID)
             }
+            val isCloudOffline = isTransientCloudProviderError(e)
             val bugIntent =
                 try {
                     createReportBugIntent(
@@ -568,20 +601,21 @@ internal fun ContextWrapper.tryPostErrorNotification(e: Throwable) {
                         body = "Error occurred during auto backup, see logs below.",
                     )
                 }
+            val messageText =
+                if (isCloudOffline) {
+                    getString(R.string.auto_backup_offline_error)
+                } else {
+                    getString(
+                        R.string.auto_backup_error_message,
+                        "${e.javaClass.simpleName}: ${e.localizedMessage}",
+                    )
+                }
             val notificationBuilder =
                 NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
                     .setSmallIcon(R.drawable.error)
                     .setContentTitle(getString(R.string.auto_backup_failed))
                     .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                    .setStyle(
-                        NotificationCompat.BigTextStyle()
-                            .bigText(
-                                getString(
-                                    R.string.auto_backup_error_message,
-                                    "${e.javaClass.simpleName}: ${e.localizedMessage}",
-                                )
-                            )
-                    )
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(messageText))
                     .addAction(
                         R.drawable.settings,
                         getString(R.string.settings),
@@ -593,16 +627,18 @@ internal fun ContextWrapper.tryPostErrorNotification(e: Throwable) {
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                         ),
                     )
-                    .addAction(
-                        R.drawable.error,
-                        getString(R.string.report_bug),
-                        PendingIntent.getActivity(
-                            this,
-                            0,
-                            bugIntent,
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                        ),
-                    )
+            if (!isCloudOffline) {
+                notificationBuilder.addAction(
+                    R.drawable.error,
+                    getString(R.string.report_bug),
+                    PendingIntent.getActivity(
+                        this,
+                        0,
+                        bugIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+            }
             runCatching { getLogFileUri() }
                 .getOrNull()
                 ?.let { logUri ->

@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
+import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
@@ -28,5 +29,13 @@ class AutoBackupResilienceTest {
         ContextWrapper(app).tryPostErrorNotification(CancellationException("Job was cancelled"))
 
         assertThat(shadowOf(notificationManager).allNotifications).isEmpty()
+    }
+
+    @Test
+    fun `isTransientCloudProviderError detects Google Drive download FileNotFoundException`() {
+        val err = FileNotFoundException("Error downloading file: NotallyX_AutoBackup.zip")
+        assertThat(isTransientCloudProviderError(err)).isTrue()
+        assertThat(isTransientCloudProviderError(RuntimeException("wrapper", err))).isTrue()
+        assertThat(isTransientCloudProviderError(IllegalStateException("unrelated"))).isFalse()
     }
 }
