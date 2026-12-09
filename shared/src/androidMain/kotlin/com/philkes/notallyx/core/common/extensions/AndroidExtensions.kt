@@ -269,6 +269,43 @@ fun ContentResolver.readFileContents(uri: Uri) =
         BufferedReader(InputStreamReader(inputStream)).use { reader -> reader.readText() }
     } ?: ""
 
+/**
+ * Opens an [OutputStream] for [uri] that truncates existing content on seekable providers while
+ * remaining compatible with non-seekable pipe-backed cloud SAF providers (e.g. Google Drive,
+ * Nextcloud, WebDAV).
+ */
+@Throws(java.io.IOException::class)
+fun ContentResolver.openTruncatingOutputStream(uri: Uri): java.io.OutputStream {
+    var usedFallbackWriteMode = false
+    val outputStream =
+        try {
+            openOutputStream(uri, "wt")
+        } catch (_: IllegalArgumentException) {
+            usedFallbackWriteMode = true
+            openOutputStream(uri, "w")
+        } catch (_: UnsupportedOperationException) {
+            usedFallbackWriteMode = true
+            openOutputStream(uri, "w")
+        } ?: throw java.io.IOException("Could not open output stream for '$uri'")
+
+    if (usedFallbackWriteMode) {
+        try {
+            (outputStream as? java.io.FileOutputStream)?.channel?.truncate(0)
+        } catch (e: java.io.IOException) {
+            val msg = e.message.orEmpty()
+            val isNonSeekablePipe =
+                msg.contains("Illegal seek", ignoreCase = true) ||
+                    msg.contains("ESPIPE", ignoreCase = true) ||
+                    msg.contains("Invalid argument", ignoreCase = true)
+            if (!isNonSeekablePipe) {
+                runCatching { outputStream.close() }
+                throw e
+            }
+        }
+    }
+    return outputStream
+}
+
 fun Context.getDefaultSharedPreferences(): android.content.SharedPreferences =
     getSharedPreferences("${packageName}_preferences", Context.MODE_PRIVATE)
 

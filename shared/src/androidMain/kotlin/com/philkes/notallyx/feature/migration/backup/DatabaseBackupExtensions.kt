@@ -8,10 +8,10 @@ import com.philkes.notallyx.core.common.extensions.copyToLarge
 import com.philkes.notallyx.core.common.extensions.getExternalCrashesDirectory
 import com.philkes.notallyx.core.common.extensions.keepOnlyNewest
 import com.philkes.notallyx.core.common.extensions.log
+import com.philkes.notallyx.core.common.extensions.openTruncatingOutputStream
 import com.philkes.notallyx.core.database.NotallyDatabase
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Date
 
@@ -33,11 +33,7 @@ suspend fun ContextWrapper.exportRawDatabase(fileUri: Uri) {
                     }
                 }
         }
-        val outputStream =
-            contentResolver.openOutputStream(fileUri)
-                ?: throw IOException("Failed to open output stream for $fileUri")
-        outputStream.use { outStream ->
-            (outStream as? FileOutputStream)?.channel?.truncate(0)
+        contentResolver.openTruncatingOutputStream(fileUri).use { outStream ->
             FileInputStream(databaseCopy).use { inputStream ->
                 inputStream.copyToLarge(outStream)
                 outStream.flush()
