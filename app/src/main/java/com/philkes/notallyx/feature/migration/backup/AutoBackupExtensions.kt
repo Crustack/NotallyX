@@ -16,7 +16,9 @@ import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker.Result
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -82,7 +84,7 @@ const val ON_SAVE_BACKUP_PREVIOUS_FILE = "${ON_SAVE_BACKUP_FILE}_previous"
 private val ON_SAVE_BACKUP_LEFTOVER_FILES =
     listOf(ON_SAVE_BACKUP_TEMP_FILE, ON_SAVE_BACKUP_PREVIOUS_FILE)
 
-private val periodicBackupMutex = Mutex()
+internal val periodicBackupMutex = Mutex()
 
 suspend fun ContextWrapper.createBackup(): Result {
     return periodicBackupMutex.withLock {
@@ -180,7 +182,7 @@ fun ContextWrapper.autoBackupOnSaveFileExists(backupPath: String): Boolean {
     } ?: false
 }
 
-private val autoBackupOnSaveMutex = Mutex()
+internal val autoBackupOnSaveMutex = Mutex()
 
 suspend fun ContextWrapper.autoBackupOnSave(
     backupPath: String,
@@ -200,8 +202,7 @@ suspend fun ContextWrapper.autoBackupOnSave(
             ) ?: return@withLock
         val workDir = File(cacheDir, "auto_backup_${UUID.randomUUID()}")
         try {
-            val previousDir = File(workDir, "previous").apply { mkdirs() }
-            val newDir = File(workDir, "new").apply { mkdirs() }
+            val stagingDir = File(workDir, "staging").apply { mkdirs() }
 
             recoverInterruptedReplace(folder)
             val existingBackup =
@@ -213,7 +214,7 @@ suspend fun ContextWrapper.autoBackupOnSave(
                     try {
                         extractBackupWithAnyPassword(
                             existingBackup.uri,
-                            previousDir,
+                            stagingDir,
                             listOf(previousPassword, password).distinct(),
                         )
                         true
@@ -221,8 +222,8 @@ suspend fun ContextWrapper.autoBackupOnSave(
                         throw e
                     } catch (e: ZipException) {
                         preserveUnreadableBackup(folder, existingBackup, e)
-                        previousDir.deleteRecursively()
-                        previousDir.mkdirs()
+                        stagingDir.deleteRecursively()
+                        stagingDir.mkdirs()
                         false
                     } catch (e: IOException) {
                         log(
@@ -231,8 +232,8 @@ suspend fun ContextWrapper.autoBackupOnSave(
                                 "Could not read existing auto backup '${existingBackup.uri}' (provider offline or unavailable); falling back to full backup",
                             throwable = e,
                         )
-                        previousDir.deleteRecursively()
-                        previousDir.mkdirs()
+                        stagingDir.deleteRecursively()
+                        stagingDir.mkdirs()
                         false
                     }
 
@@ -249,13 +250,12 @@ suspend fun ContextWrapper.autoBackupOnSave(
                 }
             } else {
                 Log.d(TAG, "Creating partial auto backup for Note ${savedNote.id}")
-                previousDir.copyRecursively(newDir, overwrite = true)
                 val (_, databaseFile) = copyDatabase()
                 try {
                     toBackupFiles(savedNote, databaseFile).forEach { backupFile ->
                         if (backupFile.file.exists()) {
                             backupFile.file.copyToLarge(
-                                File(newDir, backupFile.targetPath),
+                                File(stagingDir, backupFile.targetPath),
                                 overwrite = true,
                             )
                         }
@@ -272,7 +272,7 @@ suspend fun ContextWrapper.autoBackupOnSave(
                         )
                     }
                 }
-                zipDirectory(newDir, resultZip, password)
+                zipDirectory(stagingDir, resultZip, password)
             }
 
             replaceFileSafely(
@@ -503,9 +503,36 @@ fun ContextWrapper.performCheckBackupOnSave(
         val backupPath = preferences.backupsFolder.value
         if (backupPath != EMPTY_PATH) {
             val savedNote = if (forceFullBackup) null else note
-            MainScope().launch {
-                withContext(Dispatchers.IO) {
-                    autoBackupOnSave(backupPath, preferences.backupPassword.value, savedNote)
+            val workManager =
+                try {
+                    WorkManager.getInstance(this)
+                } catch (_: IllegalStateException) {
+                    null
+                }
+            if (workManager != null) {
+                val inputData =
+                    Data.Builder()
+                        .putLong(
+                            AutoBackupOnSaveWorker.KEY_NOTE_ID,
+                            savedNote?.id ?: AutoBackupOnSaveWorker.NO_NOTE_ID,
+                        )
+                        .putBoolean(AutoBackupOnSaveWorker.KEY_FORCE_FULL_BACKUP, forceFullBackup)
+                        .build()
+                val request =
+                    OneTimeWorkRequestBuilder<AutoBackupOnSaveWorker>()
+                        .setInitialDelay(1, TimeUnit.SECONDS)
+                        .setInputData(inputData)
+                        .build()
+                workManager.enqueueUniqueWork(
+                    AutoBackupOnSaveWorker.WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    request,
+                )
+            } else {
+                MainScope().launch {
+                    withContext(Dispatchers.IO) {
+                        autoBackupOnSave(backupPath, preferences.backupPassword.value, savedNote)
+                    }
                 }
             }
         }

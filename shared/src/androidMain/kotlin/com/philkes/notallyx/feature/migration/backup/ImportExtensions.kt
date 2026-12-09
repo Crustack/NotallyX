@@ -256,7 +256,6 @@ suspend fun ContextWrapper.importZip(
                     reminderScheduler,
                 )
             }
-        databaseFolder.clearDirectory()
         showToast(toMessage(result))
     } catch (e: ZipException) {
         if (e.type == ZipException.Type.WRONG_PASSWORD) {
@@ -266,6 +265,7 @@ suspend fun ContextWrapper.importZip(
             throw e
         }
     } finally {
+        runCatching { databaseFolder.clearDirectory() }
         progress?.value = ImportProgress(inProgress = false)
     }
 }

@@ -98,6 +98,11 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
             setTheme(R.style.AppTheme)
         }
         if (isTestRunner()) return
+        runOnIODispatcher {
+            com.philkes.notallyx.feature.migration.backup.CacheCleanupManager.sweepOrphanedCache(
+                cacheDir
+            )
+        }
         restorePinnedNotifications()
 
         applicationScope.launch {
