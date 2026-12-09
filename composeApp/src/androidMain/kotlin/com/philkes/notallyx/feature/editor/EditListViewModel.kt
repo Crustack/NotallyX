@@ -92,6 +92,7 @@ class EditListViewModel(
     private val changeHistory = ChangeHistory()
 
     private var isInitialized = false
+    private var initJob: Job? = null
     private val _noteId = MutableStateFlow(0L)
     private val _isLoading = MutableStateFlow(true)
     private val _title = MutableStateFlow("")
@@ -462,7 +463,7 @@ class EditListViewModel(
     }
 
     private fun init(key: NotallyNavKey.EditList) {
-        viewModelScope.launch {
+        initJob = viewModelScope.launch {
             if (isInitialized) {
                 if (key.noteId == null || key.noteId == id) {
                     return@launch
@@ -476,7 +477,13 @@ class EditListViewModel(
             _isLoading.value = true
             type = Type.LIST
             changeHistory.reset()
-            setState(key.noteId ?: 0L)
+            val loaded = setState(key.noteId ?: 0L)
+            if (!loaded) {
+                isInitialized = false
+                _isLoading.value = false
+                emitSideEffect(EditListSideEffect.NavigateBack)
+                return@launch
+            }
             _noteId.value = id
             if (isNewNote) {
                 if (key.initialFolder != null) folder = key.initialFolder
@@ -541,6 +548,7 @@ class EditListViewModel(
             return
         }
         viewModelScope.launch {
+            initJob?.join()
             updateModel()
             if (isEmpty()) {
                 deleteBaseNote(checkAutoSave = false)
@@ -853,9 +861,15 @@ class EditListViewModel(
             EditAction.PIN_TO_STATUS -> pinToStatus()
             EditAction.REMINDERS -> {
                 viewModelScope.launch {
+                    initJob?.join()
+                    if (!isInitialized) return@launch
                     val noteId =
                         if (id != 0L) id else saveNoteAndBroadcast(checkBackupOnSave = false)
-                    emitSideEffect(EditListSideEffect.Navigate(NotallyNavKey.NoteReminders(noteId)))
+                    if (noteId > 0L) {
+                        emitSideEffect(
+                            EditListSideEffect.Navigate(NotallyNavKey.NoteReminders(noteId))
+                        )
+                    }
                 }
             }
             EditAction.LABELS -> {

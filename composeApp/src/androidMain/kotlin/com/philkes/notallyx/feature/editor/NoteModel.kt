@@ -52,6 +52,8 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -164,6 +166,16 @@ open class NoteModel(
         }
     }
 
+    protected suspend fun resolveBaseNoteDao(): BaseNoteDao {
+        baseNoteDao?.let {
+            return it
+        }
+        val resolved =
+            database.value?.getBaseNoteDao() ?: database.filterNotNull().first().getBaseNoteDao()
+        baseNoteDao = resolved
+        return resolved
+    }
+
     fun addImages(uris: Array<Uri>) {
         /*
         Regenerate because the directory may have been deleted between the time of activity creation
@@ -262,12 +274,13 @@ open class NoteModel(
         labels.addAll(list)
     }
 
-    suspend fun setState(id: Long, createInDb: Boolean = true) {
+    suspend fun setState(id: Long, createInDb: Boolean = true): Boolean {
         if (id != 0L) {
             isNewNote = false
 
             val cachedNote = Cache.list.find { baseNote -> baseNote.id == id }
-            val baseNote = cachedNote ?: withContext(Dispatchers.IO) { baseNoteDao?.get(id) }
+            val baseNote =
+                cachedNote ?: withContext(Dispatchers.IO) { resolveBaseNoteDao().get(id) }
 
             if (baseNote != null) {
                 originalNote = baseNote.deepCopy()
@@ -299,11 +312,15 @@ open class NoteModel(
                 reminders.value = baseNote.reminders
                 setViewMode(baseNote.viewMode)
                 isPinnedToStatus = baseNote.isPinnedToStatus
+                return true
             } else {
-                originalNote = createBaseNote(createInDb)
                 app.showToast(R.string.cant_find_note)
+                return false
             }
-        } else originalNote = createBaseNote(createInDb)
+        } else {
+            originalNote = createBaseNote(createInDb)
+            return true
+        }
     }
 
     private suspend fun createBaseNote(createInDb: Boolean = true): BaseNote {

@@ -39,6 +39,7 @@ data class EditNoteState(
     val folder: Folder = Folder.NOTES,
     val type: Type = Type.NOTE,
     val isPinnedToStatus: Boolean = false,
+    val isLoading: Boolean = false,
 )
 
 data class EditNotePreferences(

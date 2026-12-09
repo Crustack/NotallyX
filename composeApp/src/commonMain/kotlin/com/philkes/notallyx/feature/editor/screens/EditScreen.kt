@@ -342,8 +342,16 @@ internal fun EditScreen(
                             ActionIconButton(
                                 icon = iconRes,
                                 contentDescription = stringResource(titleRes),
-                                onClick = { clickHandlers.onActionClick(action) },
-                                onLongClick = { clickHandlers.onActionLongClick(action) },
+                                onClick = {
+                                    if (!noteState.isLoading) {
+                                        clickHandlers.onActionClick(action)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!noteState.isLoading) {
+                                        clickHandlers.onActionLongClick(action)
+                                    }
+                                },
                                 modifier = testTagModifier,
                             )
                         }

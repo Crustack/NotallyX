@@ -336,6 +336,7 @@ fun EditListScreen(
                 folder = state.folder,
                 type = state.type,
                 isPinnedToStatus = state.isPinnedToStatus,
+                isLoading = state.isLoading,
             )
         }
 

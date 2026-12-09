@@ -19,7 +19,7 @@ import com.philkes.notallyx.navigation.NotallyNavKey
 import java.io.File
 
 data class EditListUiState(
-    val isLoading: Boolean = true,
+    val isLoading: Boolean = false,
     val noteId: Long = 0L,
     val title: String = "",
     val items: List<ListItem> = emptyList(),
