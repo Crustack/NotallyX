@@ -45,7 +45,7 @@ val composeFeatureModule = module {
     viewModel { PlayAudioViewModel(androidApplication(), get()) }
     viewModel { RecordAudioViewModel(androidApplication(), get()) }
     viewModelOf(::NoteModel)
-    viewModel { EditNoteViewModel(androidApplication(), get(), get(), get(), get()) }
-    viewModel { EditListViewModel(androidApplication(), get(), get(), get(), get()) }
+    viewModel { EditNoteViewModel(androidApplication(), get(), get(), get(), get(), get()) }
+    viewModel { EditListViewModel(androidApplication(), get(), get(), get(), get(), get()) }
     viewModel { EditTextPlainViewModel(androidApplication(), get(), get()) }
 }

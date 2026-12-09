@@ -182,7 +182,12 @@ open class NoteModel(
         and image addition
          */
         imageRoot = app.getCurrentImagesDirectory()
-        addFiles(uris, imageRoot!!, FileType.IMAGE)
+        val targetDir = imageRoot
+        if (targetDir == null) {
+            app.showToast(R.string.insert_an_sd_card_images)
+            return
+        }
+        addFiles(uris, targetDir, FileType.IMAGE)
     }
 
     fun addFiles(uris: Array<Uri>) {
@@ -191,7 +196,12 @@ open class NoteModel(
         and image addition
          */
         filesRoot = app.getCurrentFilesDirectory()
-        addFiles(uris, filesRoot!!, FileType.ANY)
+        val targetDir = filesRoot
+        if (targetDir == null) {
+            app.showToast(R.string.insert_an_sd_card_files)
+            return
+        }
+        addFiles(uris, targetDir, FileType.ANY)
     }
 
     private fun addFiles(uris: Array<Uri>, directory: File, fileType: FileType) {

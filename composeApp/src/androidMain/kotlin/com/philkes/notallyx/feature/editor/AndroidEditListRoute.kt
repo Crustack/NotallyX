@@ -14,6 +14,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.result.ResultEffect
 import com.philkes.notallyx.core.common.extensions.shareNote
@@ -56,6 +58,8 @@ fun EditListRoute(
     LaunchedEffect(key) { viewModel.onAction(EditListAction.Init(key)) }
 
     DisposableEffect(key) { onDispose { viewModel.saveOnExitIfNeeded() } }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.saveOnBackground() }
 
     // --- Activity Result Launchers ---
     val addImagesLauncher =

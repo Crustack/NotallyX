@@ -8,6 +8,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.extensions.SUBFOLDER_FILES
@@ -86,6 +87,7 @@ class EditListViewModel(
     private val reminderScheduler: ReminderScheduler =
         GlobalContext.getOrNull()?.getOrNull<ReminderScheduler>() ?: NoOpReminderScheduler(),
     private val pdfExporter: PdfExporter = AndroidPdfExporter(app),
+    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
 ) : NoteModel(app, preferences), NoteActionHandler {
 
     private val changeHistory = ChangeHistory()
@@ -341,6 +343,9 @@ class EditListViewModel(
                 if (id == 0L) {
                     id = action.noteId
                     _noteId.value = action.noteId
+                    if (action.noteId > 0L) {
+                        savedStateHandle[KEY_NOTE_ID] = action.noteId
+                    }
                 }
                 viewModelScope.launch { refreshOriginalNote() }
             }
@@ -463,8 +468,10 @@ class EditListViewModel(
 
     private fun init(key: NotallyNavKey.EditList) {
         initJob = viewModelScope.launch {
+            val restoredId =
+                key.noteId?.takeIf { it > 0L } ?: savedStateHandle.get<Long>(KEY_NOTE_ID) ?: 0L
             if (isInitialized) {
-                if (key.noteId == null || key.noteId == id) {
+                if (restoredId == 0L || restoredId == id) {
                     return@launch
                 }
                 title = _title.value
@@ -476,7 +483,7 @@ class EditListViewModel(
             _isLoading.value = true
             type = Type.LIST
             changeHistory.reset()
-            val loaded = setState(key.noteId ?: 0L)
+            val loaded = setState(restoredId)
             if (!loaded) {
                 isInitialized = false
                 _isLoading.value = false
@@ -484,6 +491,9 @@ class EditListViewModel(
                 return@launch
             }
             _noteId.value = id
+            if (id > 0L) {
+                savedStateHandle[KEY_NOTE_ID] = id
+            }
             if (isNewNote) {
                 if (key.initialFolder != null) folder = key.initialFolder
                 if (key.initialLabel != null) setLabels(listOf(key.initialLabel))
@@ -533,8 +543,23 @@ class EditListViewModel(
         updateModel()
         val noteId = saveNote(checkBackupOnSave)
         _noteId.value = noteId
+        if (noteId > 0L) {
+            savedStateHandle[KEY_NOTE_ID] = noteId
+        }
         app.broadcastNotesModified(noteId)
         return noteId
+    }
+
+    fun saveOnBackground() {
+        if (!isInitialized) return
+        viewModelScope.launch {
+            initJob?.join()
+            if (!isInitialized) return@launch
+            updateModel()
+            if (!isEmpty() && isModified()) {
+                saveNoteAndBroadcast(checkBackupOnSave = false)
+            }
+        }
     }
 
     fun handleBack() {
@@ -559,6 +584,7 @@ class EditListViewModel(
             isInitialized = false
             id = 0L
             _noteId.value = 0L
+            savedStateHandle.remove<Long>(KEY_NOTE_ID)
             changeHistory.reset()
             emitSideEffect(EditListSideEffect.NavigateBack)
         }
@@ -784,7 +810,7 @@ class EditListViewModel(
                     modifiedTimestamp = now,
                 )
         }
-        return withContext(Dispatchers.IO) { baseNoteDao!!.insert(copies) }
+        return withContext(Dispatchers.IO) { resolveBaseNoteDao().insert(copies) }
     }
 
     // --- NoteActionHandler overrides ---
@@ -889,6 +915,7 @@ class EditListViewModel(
                     val noteId =
                         if (id != 0L) id else saveNoteAndBroadcast(checkBackupOnSave = false)
                     if (noteId > 0L) {
+                        savedStateHandle[KEY_NOTE_ID] = noteId
                         emitSideEffect(
                             EditListSideEffect.Navigate(NotallyNavKey.NoteReminders(noteId))
                         )
@@ -1047,5 +1074,9 @@ class EditListViewModel(
                 }
             }
         }
+    }
+
+    companion object {
+        internal const val KEY_NOTE_ID = "editor_note_id"
     }
 }
