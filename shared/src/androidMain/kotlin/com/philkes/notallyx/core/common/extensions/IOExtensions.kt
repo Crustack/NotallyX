@@ -118,9 +118,15 @@ fun Context.resolveAttachmentFile(subfolder: String, localName: String): File? {
         }
     val alt =
         when (subfolder) {
-            SUBFOLDER_IMAGES -> getAlternateImagesDirectory()
-            SUBFOLDER_FILES -> getAlternateFilesDirectory()
-            SUBFOLDER_AUDIOS -> getAlternateAudioDirectory()
+            SUBFOLDER_IMAGES ->
+                if (isDataInPublicEnabled()) getPrivateImagesDirectoryIfExists()
+                else getExternalMediaDirectoryIfExists(SUBFOLDER_IMAGES)
+            SUBFOLDER_FILES ->
+                if (isDataInPublicEnabled()) getPrivateFilesDirectoryIfExists()
+                else getExternalMediaDirectoryIfExists(SUBFOLDER_FILES)
+            SUBFOLDER_AUDIOS ->
+                if (isDataInPublicEnabled()) getPrivateAudioDirectoryIfExists()
+                else getExternalMediaDirectoryIfExists(SUBFOLDER_AUDIOS)
             else -> null
         }
     val inCurrent = current?.let { File(it, localName) }
@@ -145,9 +151,9 @@ fun Context.migrateAllAttachments(toPrivate: Boolean): Pair<Int, Int> {
             if (toPrivate) {
                 val src =
                     when (sub) {
-                        SUBFOLDER_IMAGES -> getExternalImagesDirectory()
-                        SUBFOLDER_FILES -> getExternalFilesDirectory()
-                        SUBFOLDER_AUDIOS -> getExternalAudioDirectory()
+                        SUBFOLDER_IMAGES -> getExternalMediaDirectoryIfExists(SUBFOLDER_IMAGES)
+                        SUBFOLDER_FILES -> getExternalMediaDirectoryIfExists(SUBFOLDER_FILES)
+                        SUBFOLDER_AUDIOS -> getExternalMediaDirectoryIfExists(SUBFOLDER_AUDIOS)
                         else -> null
                     }
                 val dst =
@@ -433,6 +439,25 @@ fun Context.getExternalMediaDirectory(name: String = ""): File {
     )
 }
 
+/**
+ * Read-only lookup for an external media subdirectory. Returns the directory only if it already
+ * exists as a directory; never attempts to create directories or modify storage.
+ */
+fun Context.getExternalMediaDirectoryIfExists(name: String = ""): File? {
+    val base = externalMediaDirs.firstOrNull() ?: return null
+    val dir = if (name.isEmpty()) base else File(base, name)
+    return dir.takeIf { it.exists() && it.isDirectory }
+}
+
+private fun Context.getPrivateImagesDirectoryIfExists(): File? =
+    File(getPrivateAttachmentsRoot(), SUBFOLDER_IMAGES).takeIf { it.exists() && it.isDirectory }
+
+private fun Context.getPrivateFilesDirectoryIfExists(): File? =
+    File(getPrivateAttachmentsRoot(), SUBFOLDER_FILES).takeIf { it.exists() && it.isDirectory }
+
+private fun Context.getPrivateAudioDirectoryIfExists(): File? =
+    File(getPrivateAttachmentsRoot(), SUBFOLDER_AUDIOS).takeIf { it.exists() && it.isDirectory }
+
 fun Context.keepOnlyNewest(parentDir: File, keepCount: Int) {
     if (!parentDir.exists() || !parentDir.isDirectory) return
     val folders = parentDir.listFiles()?.sortedByDescending { it.name } ?: return
@@ -451,14 +476,27 @@ fun Context.keepOnlyNewest(parentDir: File, keepCount: Int) {
         }
 }
 
-private fun getDirectory(dir: File, name: String): File {
-    val file = File(dir, name)
-    if (file.exists()) {
-        if (!file.isDirectory) {
-            file.delete()
-            file.createDirectory()
+internal fun getDirectory(dir: File, name: String): File {
+    val file = if (name.isEmpty()) dir else File(dir, name)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val path = file.toPath()
+        val entryExists = Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        if (entryExists && !Files.isDirectory(path)) {
+            val removed = runCatching { Files.deleteIfExists(path) }.getOrDefault(false)
+            if (!removed && Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                val backupFile = File(dir, "${file.name}_conflict_${System.currentTimeMillis()}")
+                file.renameTo(backupFile)
+            }
         }
-    } else file.createDirectory()
+    } else if (file.exists() && !file.isDirectory) {
+        if (!file.delete()) {
+            val backupFile = File(dir, "${file.name}_conflict_${System.currentTimeMillis()}")
+            file.renameTo(backupFile)
+        }
+    }
+    if (!file.isDirectory) {
+        file.createDirectory()
+    }
     return file
 }
 
@@ -467,11 +505,18 @@ private fun File.createDirectory() {
         try {
             Files.createDirectories(toPath())
         } catch (e: FileAlreadyExistsException) {
-            if (!isDirectory)
-                throw IOException(
-                    "Creating directory '${toPath()}' did not work because a file with that name already exists and was not properly deleted",
-                    e,
-                )
+            if (!isDirectory) {
+                val backupFile = File(parentFile, "${name}_conflict_${System.currentTimeMillis()}")
+                val moved = runCatching { renameTo(backupFile) }.getOrDefault(false)
+                if (moved) {
+                    Files.createDirectories(toPath())
+                } else {
+                    throw IOException(
+                        "Creating directory '${toPath()}' did not work because a file with that name already exists and was not properly deleted",
+                        e,
+                    )
+                }
+            }
         }
     } else mkdirs()
 }

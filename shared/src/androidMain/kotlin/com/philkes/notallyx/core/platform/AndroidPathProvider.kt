@@ -8,6 +8,7 @@ import com.philkes.notallyx.core.common.extensions.SUBFOLDER_FILES
 import com.philkes.notallyx.core.common.extensions.SUBFOLDER_IMAGES
 import com.philkes.notallyx.core.common.extensions.clearDirectory
 import com.philkes.notallyx.core.common.extensions.getExternalMediaDirectory
+import com.philkes.notallyx.core.common.extensions.getExternalMediaDirectoryIfExists
 import com.philkes.notallyx.core.common.extensions.getLogsDir
 import com.philkes.notallyx.core.common.extensions.getPrivateAttachmentsRoot
 import java.io.File
@@ -69,9 +70,16 @@ class AndroidPathProvider(private val context: Context) : PathProvider {
         val inCurrent = File(currentDir, localName)
         if (inCurrent.exists()) return inCurrent
 
-        val altDir = getMediaDirectory(subFolder, !dataInPublicFolder)
-        val inAlt = File(altDir, localName)
-        if (inAlt.exists()) return inAlt
+        val altDir =
+            if (!dataInPublicFolder) {
+                context.getExternalMediaDirectoryIfExists(subFolder)
+            } else {
+                File(context.getPrivateAttachmentsRoot(), subFolder).takeIf {
+                    it.exists() && it.isDirectory
+                }
+            }
+        val inAlt = altDir?.let { File(it, localName) }
+        if (inAlt != null && inAlt.exists()) return inAlt
 
         return inCurrent
     }

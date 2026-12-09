@@ -79,11 +79,22 @@ private fun Application.moveAttachments(preferences: NotallyXPreferences) {
     val toPrivate = !preferences.dataInPublicFolder.value
     val destination = if (toPrivate) "private" else "public"
     AppLogger.d(TAG, "Running migration 1: Moving attachments to $destination folder")
-    val (moved, failed) = migrateAllAttachments(toPrivate)
-    AppLogger.d(
-        TAG,
-        "Migration 1 finished. Moved $moved notes to $destination folder. Failed to move $failed notes.",
-    )
+    try {
+        val (moved, failed) = migrateAllAttachments(toPrivate)
+        AppLogger.d(
+            TAG,
+            "Migration 1 finished. Moved $moved notes to $destination folder. Failed to move $failed notes.",
+        )
+    } catch (e: Exception) {
+        if (toPrivate) {
+            AppLogger.w(
+                TAG,
+                "Migration 1 encountered non-fatal external media issue while migrating to private storage: ${e.message}",
+            )
+        } else {
+            throw e
+        }
+    }
 }
 
 /**
