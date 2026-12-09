@@ -1,10 +1,15 @@
 package com.philkes.notallyx.core.common.extensions
 
+import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.philkes.notallyx.core.database.NotallyDatabase.Companion.DATABASE_NAME
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.CRC32
 import net.lingala.zip4j.ZipFile
@@ -145,4 +150,100 @@ fun InputStream.sha256Hash(): ByteArray {
         }
     }
     return digest.digest()
+}
+
+/**
+ * Copies [source] to [target] using [ContentResolver.openTruncatingOutputStream], computes the
+ * streaming SHA-256 via [DigestOutputStream], and verifies the destination via read-back with
+ * bounded backoff retries. For `content://` cloud SAF providers that upload asynchronously or do
+ * not allow immediate read-back, falls back to the verified streaming digest + reported size check
+ * while logging the underlying read-back exception.
+ */
+@Throws(IOException::class)
+fun Context.writeAndVerifySha256(
+    source: File,
+    target: Uri,
+    backoffMs: LongArray = longArrayOf(0L, 250L, 750L),
+    logTag: String = "ZipVerification",
+) {
+    val sourceHash = source.sha256Hash()
+    val streamDigest = MessageDigest.getInstance("SHA-256")
+    contentResolver.openTruncatingOutputStream(target).use { out ->
+        val digestOut = DigestOutputStream(out, streamDigest)
+        FileInputStream(source).use { input -> input.copyToLarge(digestOut) }
+        digestOut.flush()
+    }
+    val writtenHash = streamDigest.digest()
+    if (!writtenHash.contentEquals(sourceHash)) {
+        throw IOException(
+            "Writing '$target' failed: streaming SHA-256 mismatch while copying '${source.name}'"
+        )
+    }
+
+    var lastReadBackError: Throwable? = null
+    var lastReadBackHash: ByteArray? = null
+    val delays = if (backoffMs.isEmpty()) longArrayOf(0L) else backoffMs
+    for (delayMs in delays) {
+        if (delayMs > 0L) {
+            try {
+                Thread.sleep(delayMs)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted while verifying '$target'", e)
+            }
+        }
+        val readResult = runCatching { sha256Hash(target) }
+        if (readResult.isSuccess) {
+            val hash = readResult.getOrNull()
+            if (hash != null && hash.contentEquals(sourceHash)) {
+                return
+            }
+            lastReadBackHash = hash
+            lastReadBackError =
+                if (hash == null) IOException("openInputStream returned null for '$target'")
+                else null
+        } else {
+            lastReadBackError = readResult.exceptionOrNull()
+        }
+    }
+
+    val isContentUri = target.scheme == ContentResolver.SCHEME_CONTENT
+    if (isContentUri && lastReadBackHash == null && lastReadBackError != null) {
+        val reportedSize = queryUriSize(target)
+        if (reportedSize == null || reportedSize == source.length()) {
+            runCatching {
+                log(
+                    logTag,
+                    msg =
+                        "Read-back SHA-256 unavailable for cloud/content URI '$target'; " +
+                            "accepting verified streaming write (size=${source.length()})",
+                    throwable = lastReadBackError,
+                )
+            }
+            return
+        }
+    }
+
+    val detail =
+        when {
+            lastReadBackHash != null -> "content hash mismatch against '${source.name}'"
+            lastReadBackError != null ->
+                "unverifiable SHA-256 (${lastReadBackError.javaClass.simpleName}: ${lastReadBackError.message})"
+            else -> "unverifiable SHA-256 hash"
+        }
+    throw IOException("Writing '$target' failed: $detail", lastReadBackError)
+}
+
+private fun Context.queryUriSize(uri: Uri): Long? {
+    return runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (idx >= 0 && cursor.moveToFirst() && !cursor.isNull(idx)) {
+                cursor.getLong(idx).takeIf { it > 0L }
+            } else {
+                null
+            }
+        }
+    }
+        .getOrNull()
 }

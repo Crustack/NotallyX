@@ -37,8 +37,8 @@ import com.philkes.notallyx.core.common.extensions.getLogFileUri
 import com.philkes.notallyx.core.common.extensions.listZipFiles
 import com.philkes.notallyx.core.common.extensions.log
 import com.philkes.notallyx.core.common.extensions.putNavKey
-import com.philkes.notallyx.core.common.extensions.sha256Hash
 import com.philkes.notallyx.core.common.extensions.verify
+import com.philkes.notallyx.core.common.extensions.writeAndVerifySha256
 import com.philkes.notallyx.core.database.NotallyDatabase.Companion.DATABASE_NAME
 import com.philkes.notallyx.core.preference.Constants.PASSWORD_EMPTY
 import com.philkes.notallyx.core.preference.NotallyXPreferences
@@ -49,8 +49,6 @@ import com.philkes.notallyx.feature.main.MainActivity
 import com.philkes.notallyx.feature.settings.SettingsViewModel
 import com.philkes.notallyx.navigation.NotallyNavKey
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Date
 import java.util.UUID
@@ -420,18 +418,7 @@ private fun ContextWrapper.replaceFileSafely(
 }
 
 private fun ContextWrapper.writeFileVerified(source: File, target: Uri) {
-    val outputStream =
-        contentResolver.openOutputStream(target)
-            ?: throw IOException("Could not open output stream for '$target'")
-    outputStream.use { out ->
-        (out as? FileOutputStream)?.channel?.truncate(0)
-        FileInputStream(source).use { input -> input.copyToLarge(out) }
-        out.flush()
-    }
-    val targetHash = runCatching { sha256Hash(target) }.getOrNull()
-    if (targetHash == null || !targetHash.contentEquals(source.sha256Hash())) {
-        throw IOException("Writing '$target' failed, its content does not match '${source.name}'")
-    }
+    writeAndVerifySha256(source, target, logTag = TAG)
 }
 
 private fun ContextWrapper.copyDocumentVerified(source: Uri, target: Uri) {

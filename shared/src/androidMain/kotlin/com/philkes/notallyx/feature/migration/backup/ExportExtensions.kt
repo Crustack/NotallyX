@@ -20,8 +20,8 @@ import com.philkes.notallyx.core.common.extensions.getCurrentMediaRoot
 import com.philkes.notallyx.core.common.extensions.getQuantityString
 import com.philkes.notallyx.core.common.extensions.log
 import com.philkes.notallyx.core.common.extensions.resolveAttachmentFile
-import com.philkes.notallyx.core.common.extensions.sha256Hash
 import com.philkes.notallyx.core.common.extensions.verify
+import com.philkes.notallyx.core.common.extensions.writeAndVerifySha256
 import com.philkes.notallyx.core.common.result.Progress
 import com.philkes.notallyx.core.database.Converters
 import com.philkes.notallyx.core.database.NotallyDatabase
@@ -34,8 +34,6 @@ import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.feature.migration.progress.BackupProgress
 import java.io.File
 import java.io.File.createTempFile
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -162,25 +160,18 @@ suspend fun ContextWrapper.exportAsZip(
                 )
             }
         }
-        contentResolver.openOutputStream(fileUri)?.use { outputStream ->
-            (outputStream as? FileOutputStream)?.channel?.truncate(0)
-            FileInputStream(zipFile.file).use { inputStream ->
-                inputStream.copyToLarge(outputStream)
-                outputStream.flush()
-            }
-        }
-        // Guard against null/IO issues when immediately reopening fileUri via SAF
-        val sourceHash = runCatching { zipFile.file.sha256Hash() }.getOrNull()
-        val targetHash = runCatching { sha256Hash(fileUri) }.getOrNull()
-        if (sourceHash == null || targetHash == null || !targetHash.contentEquals(sourceHash)) {
-            log(TAG, stackTrace = "Exported zipFile '$fileUri' has wrong SHA-256 hash!")
+        try {
+            writeAndVerifySha256(zipFile.file, fileUri, logTag = TAG)
+        } catch (e: IOException) {
+            log(TAG, msg = "Exported zipFile '$fileUri' verification failed", throwable = e)
             if (retryOnFail) {
                 zipFile.file.delete()
                 log(TAG, stackTrace = "Retrying to export ZIP to $fileUri...")
                 return exportAsZip(fileUri, compress, password, backupProgress, false)
             } else {
                 throw IOException(
-                    "exportAsZip failed because created '$fileUri' has wrong or unverifiable SHA-256 hash!"
+                    "exportAsZip failed because created '$fileUri' could not be written or verified: ${e.message}",
+                    e,
                 )
             }
         }
