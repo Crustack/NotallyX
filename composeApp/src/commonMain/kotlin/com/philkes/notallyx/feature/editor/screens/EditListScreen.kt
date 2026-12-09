@@ -1,9 +1,7 @@
 package com.philkes.notallyx.feature.editor.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -172,7 +170,7 @@ fun EditListScreen(
         bottomLeftActions = {},
         content = {
             LazyColumn(
-                modifier = Modifier.dragContainer(dragDropState),
+                modifier = Modifier.weight(1f).fillMaxWidth().dragContainer(dragDropState),
                 state = listState,
             ) {
                 // Checklist Unchecked Items
@@ -245,44 +243,42 @@ fun EditListScreen(
                         deleteContentDescription = stringResource(Res.string.delete),
                     )
                 }
-            }
+                // Add Item Button
+                item(key = "add_item_row") {
+                    Row(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .testTag(TestTags.CHECKLIST_ADD_BUTTON)
+                                .clickable { wrappedClickHandlers.onAddItemClick() }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.add),
+                            contentDescription = null,
+                            tint = LocalContentColor.current.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                        Text(
+                            text = stringResource(Res.string.add_item),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = LocalContentColor.current.copy(alpha = 0.7f),
+                        )
+                    }
+                }
 
-            // Add Item Button
-            Row(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .testTag(TestTags.CHECKLIST_ADD_BUTTON)
-                        .clickable { wrappedClickHandlers.onAddItemClick() }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(Res.drawable.add),
-                    contentDescription = null,
-                    tint = LocalContentColor.current.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(end = 12.dp),
-                )
-                Text(
-                    text = stringResource(Res.string.add_item),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = LocalContentColor.current.copy(alpha = 0.7f),
-                )
-            }
-
-            // Checklist Checked Items
-            if (noteState.checkedItems.isNotEmpty()) {
-                HorizontalDivider(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.outline,
-                )
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
+                // Checklist Checked Items
+                if (noteState.checkedItems.isNotEmpty()) {
+                    item(key = "checked_divider") {
+                        HorizontalDivider(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    }
                     itemsIndexed(
                         items = noteState.checkedItems,
                         key = { index, item ->
-                            if (item.id >= 0) item.id else "checked_item_$index"
+                            if (item.id >= 0) "checked_${item.id}" else "checked_item_$index"
                         },
                     ) { _, item ->
                         ChecklistItemRow(
