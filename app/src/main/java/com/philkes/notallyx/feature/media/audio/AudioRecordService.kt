@@ -5,7 +5,10 @@ import android.content.Intent
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
+import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.extensions.getTempAudioFile
+import com.philkes.notallyx.core.common.extensions.showToast
 import com.philkes.notallyx.feature.media.audio.Status.PAUSED
 import com.philkes.notallyx.feature.media.audio.Status.RECORDING
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,6 +20,9 @@ class AudioRecordService : Service() {
     private val _status = MutableStateFlow(Status.READY)
     val status: StateFlow<Status> = _status.asStateFlow()
 
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
     private var lastStart = 0L
     private var audioDuration = 0L
 
@@ -27,8 +33,8 @@ class AudioRecordService : Service() {
         prepareRecorder()
     }
 
-    private fun prepareRecorder() {
-        try {
+    private fun prepareRecorder(): Boolean {
+        return try {
             val r =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     MediaRecorder(this)
@@ -47,8 +53,13 @@ class AudioRecordService : Service() {
                 prepare()
             }
             recorder = r
+            _lastError.value = null
+            true
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("AudioRecordService", "Failed to prepare MediaRecorder", e)
+            recorder = null
+            _lastError.value = e.message ?: "Failed to initialize recorder"
+            false
         }
     }
 
@@ -66,15 +77,30 @@ class AudioRecordService : Service() {
 
     fun start() {
         try {
-            if (recorder == null) {
-                prepareRecorder()
+            if (recorder == null && !prepareRecorder()) {
+                _status.value = Status.READY
+                runCatching { showToast(R.string.audio_recording_failed) }
+                return
             }
+            val activeRecorder =
+                recorder
+                    ?: run {
+                        _status.value = Status.READY
+                        runCatching { showToast(R.string.audio_recording_failed) }
+                        return
+                    }
             audioDuration = 0L
-            recorder?.start()
+            activeRecorder.start()
+            _lastError.value = null
             _status.value = RECORDING
             lastStart = SystemClock.elapsedRealtime()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("AudioRecordService", "Failed to start MediaRecorder", e)
+            runCatching { recorder?.release() }
+            recorder = null
+            _status.value = Status.READY
+            _lastError.value = e.message ?: "Failed to start recording"
+            runCatching { showToast(R.string.audio_recording_failed) }
         }
     }
 

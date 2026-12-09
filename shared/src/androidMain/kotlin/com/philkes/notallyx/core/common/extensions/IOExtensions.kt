@@ -201,7 +201,8 @@ fun Context.migrateAllAttachments(toPrivate: Boolean): Pair<Int, Int> {
 }
 
 fun Context.getTempAudioFile(): File {
-    return File(externalCacheDir, "Temp.m4a")
+    val dir = File(cacheDir, "audio_records").apply { if (!exists()) mkdirs() }
+    return File(dir, "Temp.m4a")
 }
 
 fun Context.openExternalMediaFolder(folderFile: File) {

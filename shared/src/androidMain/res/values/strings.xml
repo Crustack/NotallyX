@@ -24,6 +24,7 @@
         <item quantity="one">Attachment</item>
         <item quantity="other">Attachments</item>
     </plurals>
+    <string name="audio_recording_failed">Failed to start audio recording</string>
     <string name="audio_recordings">Audio Recordings</string>
     <string name="auto_backup">Auto Backups</string>
     <string name="auto_backup_error_message">An error occurred during auto backup:\n\'%1$s\'\nPlease check your settings or report a bug</string>
