@@ -1,10 +1,14 @@
 package com.philkes.notallyx.navigation
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.runComposeUiTest
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.result.ResultEffect
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.feature.migration.ExportMimeType
+import com.philkes.notallyx.test.BaseComposeTest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -12,7 +16,7 @@ import kotlinx.serialization.json.Json
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
 
-class NavigatorTest {
+class NavigatorTest : BaseComposeTest() {
 
     private fun createNavigationState(
         startRoute: NotallyNavKey = NotallyNavKey.Notes,
@@ -254,19 +258,55 @@ class NavigatorTest {
         assertThat(navigator.currentRoute).isEqualTo(NotallyNavKey.Notes)
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
-    fun `resultEventBus sends and removes results without error`() {
+    fun `resultEventBus delivers sent results and removes buffered results`() = runComposeUiTest {
         val state = createNavigationState()
         val bus = state.resultEventBus
 
-        val testResult =
+        val staleResult =
+            PickedNoteResult(
+                noteId = 100L,
+                noteTitle = "Stale notes",
+                noteType = com.philkes.notallyx.data.model.Type.NOTE,
+            )
+        val deliveredResult =
             PickedNoteResult(
                 noteId = 123L,
                 noteTitle = "Meeting notes",
                 noteType = com.philkes.notallyx.data.model.Type.NOTE,
             )
-        bus.sendResult(testResult)
+
+        // Send a result and remove it before any consumer subscribes; it must not be delivered.
+        bus.sendResult(staleResult)
         bus.removeResult<PickedNoteResult>()
+
+        val received = mutableListOf<PickedNoteResult>()
+        setContent {
+            ResultEffect<PickedNoteResult>(resultEventBus = bus) { result -> received.add(result) }
+        }
+
+        waitForIdle()
+        assertThat(received).isEmpty()
+
+        // Sending a new result delivers it to the active consumer.
+        bus.sendResult(deliveredResult)
+        waitUntil(timeoutMillis = 5_000) { received.size == 1 }
+        assertThat(received).containsExactly(deliveredResult)
+
+        // Removing the result clears the channel; subsequent sends deliver cleanly on a new
+        // channel.
+        bus.removeResult<PickedNoteResult>()
+        waitForIdle()
+        val followUpResult =
+            PickedNoteResult(
+                noteId = 456L,
+                noteTitle = "Follow-up notes",
+                noteType = com.philkes.notallyx.data.model.Type.LIST,
+            )
+        bus.sendResult(followUpResult)
+        waitUntil(timeoutMillis = 5_000) { received.size == 2 }
+        assertThat(received).containsExactly(deliveredResult, followUpResult)
     }
 
     @Test

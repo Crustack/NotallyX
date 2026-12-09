@@ -2,7 +2,6 @@ package com.philkes.notallyx.activity.main.routes
 
 import android.app.Activity
 import android.app.Instrumentation
-import android.content.ContextWrapper
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -31,8 +30,12 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasType
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.filters.Suppress as SuppressTest
+import androidx.work.ListenableWorker
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
 import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.extensions.MIME_TYPE_ZIP
@@ -52,7 +55,7 @@ import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.feature.editor.refreshStatusBarPin
 import com.philkes.notallyx.feature.main.MainActivity
-import com.philkes.notallyx.feature.main.routes.settings.removeOldDeletedNotes
+import com.philkes.notallyx.feature.main.routes.settings.AutoRemoveDeletedNotesWorker
 import com.philkes.notallyx.feature.migration.backup.ON_SAVE_BACKUP_FILE
 import com.philkes.notallyx.feature.migration.backup.PERIODIC_BACKUP_FILE_PREFIX
 import com.philkes.notallyx.feature.migration.backup.autoBackupOnSaveFileExists
@@ -100,36 +103,211 @@ class SettingsRouteTest : UiTestBase() {
     fun settings() {
         initFakeBiometric()
         Intents.init()
-        val settingsExportFile =
-            File(context.getExternalMediaDirectory(), "NotallyX_Settings.json").apply { delete() }
-        var pinnedToStatusNote =
-            createBaseNote(
-                title = "Test",
-                body = "Body",
-                labels = listOf("label"),
-                isPinnedToStatus = true,
-            )
-        runBlocking {
-            pinnedToStatusNote =
-                pinnedToStatusNote.copy(id = database.getBaseNoteDao().insert(pinnedToStatusNote))
-            intending(
-                    allOf(
-                        hasAction(Intent.ACTION_CHOOSER),
-                        hasExtra(
-                            `is`(Intent.EXTRA_INTENT),
-                            hasAction(Intent.ACTION_CREATE_DOCUMENT),
-                        ),
-                    )
-                )
-                .respondWithFunction { intent ->
-                    Instrumentation.ActivityResult(
-                        Activity.RESULT_OK,
-                        Intent().apply {
-                            data = context.getUriForFile(settingsExportFile)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        },
-                    )
+        try {
+            val settingsExportFile =
+                File(context.getExternalMediaDirectory(), "NotallyX_Settings.json").apply {
+                    delete()
                 }
+            var pinnedToStatusNote =
+                createBaseNote(
+                    title = "Test",
+                    body = "Body",
+                    labels = listOf("label"),
+                    isPinnedToStatus = true,
+                )
+            runBlocking {
+                pinnedToStatusNote =
+                    pinnedToStatusNote.copy(
+                        id = database.getBaseNoteDao().insert(pinnedToStatusNote)
+                    )
+                intending(
+                        allOf(
+                            hasAction(Intent.ACTION_CHOOSER),
+                            hasExtra(
+                                `is`(Intent.EXTRA_INTENT),
+                                hasAction(Intent.ACTION_CREATE_DOCUMENT),
+                            ),
+                        )
+                    )
+                    .respondWithFunction { intent ->
+                        Instrumentation.ActivityResult(
+                            Activity.RESULT_OK,
+                            Intent().apply {
+                                data = context.getUriForFile(settingsExportFile)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            },
+                        )
+                    }
+                intending(
+                        allOf(
+                            hasAction(Intent.ACTION_CHOOSER),
+                            hasExtra(
+                                `is`(Intent.EXTRA_INTENT),
+                                hasAction(Intent.ACTION_OPEN_DOCUMENT),
+                            ),
+                        )
+                    )
+                    .respondWithFunction { intent ->
+                        Instrumentation.ActivityResult(
+                            Activity.RESULT_OK,
+                            Intent().apply {
+                                data = context.getUriForFile(settingsExportFile)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            },
+                        )
+                    }
+            }
+
+            composeTestRule.activity.refreshStatusBarPin(pinnedToStatusNote)
+
+            composeTestRule.navigateTo(NotallyNavKey.Settings)
+
+            val saveLabel = context.getString(R.string.save)
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.view))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.grid)) and hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.onNodeWithText(saveLabel).performClick()
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.always_show_search_bar))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.enabled)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.onNodeWithText(saveLabel).performClick()
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.notes_sorted_by))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.ascending)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.onNodeWithText(saveLabel).performClick()
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.backup_password))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(hasSetTextAction() and hasAnyAncestor(isComposeDialog()))
+                .performTextInput("1234")
+            composeTestRule.onNodeWithText(saveLabel).performClick()
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.disallow_screenshots))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.enabled)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.onNodeWithText(saveLabel).performClick()
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.disallow_screenshots))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.disabled)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.onNodeWithText(saveLabel).performClick()
+
+            composeTestRule.enableDataInPublic(context)
+
+            composeTestRule.enableBiometricLock()
+
+            composeTestRule.navigateTo(NotallyNavKey.Notes)
+            composeTestRule.checkAndUpdateNoteTitle("Test", " Foo")
+
+            composeTestRule.navigateTo(NotallyNavKey.Settings)
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.export_settings))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.export)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            waitUntil(10_000) { settingsExportFile.exists() }
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.reset_settings))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.reset_settings)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.waitUntilSettingsValue(
+                R.string.always_show_search_bar,
+                R.string.disabled,
+            )
+            composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
+            composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
+
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.import_settings))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.import_action)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+
+            composeTestRule.waitUntilSettingsValue(
+                R.string.always_show_search_bar,
+                R.string.enabled,
+            )
+            composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
+            composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
+
+            composeTestRule.navigateTo(NotallyNavKey.Notes)
+            composeTestRule.checkAndUpdateNoteTitle("Test Foo", " Bar")
+        } finally {
+            Intents.release()
+        }
+    }
+
+    @Test
+    fun periodicBackupCreatedAndImport() {
+        Intents.init()
+        try {
+            val backupPath = context.getExternalBackupsDirectory().toUri()
+            runBlocking {
+                database
+                    .getBaseNoteDao()
+                    .insert(createBaseNote(title = "Test", body = "Body", labels = listOf("label")))
+                database.checkpoint()
+                preferences.backupsFolder.save(backupPath.toString())
+                preferences.periodicBackups.save(PeriodicBackup(maxBackups = 1))
+                preferences.backupOnSave.save(false)
+            }
             intending(
                     allOf(
                         hasAction(Intent.ACTION_CHOOSER),
@@ -137,313 +315,164 @@ class SettingsRouteTest : UiTestBase() {
                     )
                 )
                 .respondWithFunction { intent ->
+                    val periodicBackup =
+                        DocumentFile.fromFile(File(backupPath.path!!))
+                            .listZipFiles(PERIODIC_BACKUP_FILE_PREFIX)
+                            .sortedByDescending { it.lastModified() }
+                            .firstOrNull()
+                            ?: throw IllegalStateException(
+                                "No periodic backup zip found in $backupPath"
+                            )
                     Instrumentation.ActivityResult(
                         Activity.RESULT_OK,
                         Intent().apply {
-                            data = context.getUriForFile(settingsExportFile)
+                            data = context.getUriForFile(File(periodicBackup.uri.path!!))
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         },
                     )
                 }
-        }
 
-        composeTestRule.activity.refreshStatusBarPin(pinnedToStatusNote)
-
-        composeTestRule.navigateTo(NotallyNavKey.Settings)
-
-        val saveLabel = context.getString(R.string.save)
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.view))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(hasText(context.getString(R.string.grid)) and hasAnyAncestor(isComposeDialog()))
-            .performClick()
-        composeTestRule.onNodeWithText(saveLabel).performClick()
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.always_show_search_bar))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.enabled)) and hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        composeTestRule.onNodeWithText(saveLabel).performClick()
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.notes_sorted_by))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.ascending)) and hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        composeTestRule.onNodeWithText(saveLabel).performClick()
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.backup_password))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(hasSetTextAction() and hasAnyAncestor(isComposeDialog()))
-            .performTextInput("1234")
-        composeTestRule.onNodeWithText(saveLabel).performClick()
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.disallow_screenshots))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.enabled)) and hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        composeTestRule.onNodeWithText(saveLabel).performClick()
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.disallow_screenshots))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.disabled)) and hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        composeTestRule.onNodeWithText(saveLabel).performClick()
-
-        composeTestRule.enableDataInPublic(context)
-
-        composeTestRule.enableBiometricLock()
-
-        composeTestRule.navigateTo(NotallyNavKey.Notes)
-        composeTestRule.checkAndUpdateNoteTitle("Test", " Foo")
-
-        composeTestRule.navigateTo(NotallyNavKey.Settings)
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.export_settings))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.export)) and hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        waitUntil(10_000) { settingsExportFile.exists() }
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.reset_settings))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.reset_settings)) and
-                    hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        composeTestRule.waitUntilSettingsValue(R.string.always_show_search_bar, R.string.disabled)
-        composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
-        composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
-
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.import_settings))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.import_action)) and
-                    hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-
-        composeTestRule.waitUntilSettingsValue(R.string.always_show_search_bar, R.string.enabled)
-        composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
-        composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
-
-        composeTestRule.navigateTo(NotallyNavKey.Notes)
-        composeTestRule.checkAndUpdateNoteTitle("Test Foo", " Bar")
-
-        Intents.release()
-    }
-
-    @Test
-    fun periodicBackupCreatedAndImport() {
-        Intents.init()
-        val backupPath = context.getExternalBackupsDirectory().toUri()
-        runBlocking {
-            database
-                .getBaseNoteDao()
-                .insert(createBaseNote(title = "Test", body = "Body", labels = listOf("label")))
-            database.checkpoint()
-            preferences.backupsFolder.save(backupPath.toString())
-            preferences.periodicBackups.save(PeriodicBackup(maxBackups = 1))
-            preferences.backupOnSave.save(false)
-        }
-        intending(
-                allOf(
-                    hasAction(Intent.ACTION_CHOOSER),
-                    hasExtra(`is`(Intent.EXTRA_INTENT), hasAction(Intent.ACTION_OPEN_DOCUMENT)),
-                )
-            )
-            .respondWithFunction { intent ->
-                val periodicBackup =
+            composeTestRule.waitUntil(15_000) {
+                val zipFile =
                     DocumentFile.fromFile(File(backupPath.path!!))
                         .listZipFiles(PERIODIC_BACKUP_FILE_PREFIX)
-                        .sortedByDescending { it.lastModified() }
                         .firstOrNull()
-                        ?: throw IllegalStateException(
-                            "No periodic backup zip found in $backupPath"
-                        )
-                Instrumentation.ActivityResult(
-                    Activity.RESULT_OK,
-                    Intent().apply {
-                        data = context.getUriForFile(File(periodicBackup.uri.path!!))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    },
+                zipFile != null && zipFile.length() > 100
+            }
+
+            // Delete note "Test" from Notes
+            composeTestRule.onNodeWithText("Test").performTouchInput { longClick() }
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.delete))
+                .performClick()
+            composeTestRule.onNodeWithText("Test").assertDoesNotExist()
+
+            // Delete note "Test" forever from Deleted
+            composeTestRule.navigateTo(NotallyNavKey.Deleted)
+            composeTestRule.onNodeWithText("Test").performTouchInput { longClick() }
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.delete_forever))
+                .performClick()
+            composeTestRule.onNodeWithText(context.getString(R.string.delete)).performClick()
+            composeTestRule.onNodeWithText("Test").assertDoesNotExist()
+
+            // Go to Settings and import backup
+            composeTestRule.navigateTo(NotallyNavKey.Settings)
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.import_backup))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.import_backup)) and
+                        hasAnyAncestor(isComposeDialog())
                 )
+                .performClick()
+            waitUntil(15_000L) {
+                runBlocking {
+                    withContext(Dispatchers.IO) { database.getBaseNoteDao().getAll().isNotEmpty() }
+                }
             }
 
-        composeTestRule.waitUntil(15_000) {
-            val zipFile =
-                DocumentFile.fromFile(File(backupPath.path!!))
-                    .listZipFiles(PERIODIC_BACKUP_FILE_PREFIX)
-                    .firstOrNull()
-            zipFile != null && zipFile.length() > 100
-        }
-
-        // Delete note "Test" from Notes
-        composeTestRule.onNodeWithText("Test").performTouchInput { longClick() }
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.delete))
-            .performClick()
-        composeTestRule.onNodeWithText("Test").assertDoesNotExist()
-
-        // Delete note "Test" forever from Deleted
-        composeTestRule.navigateTo(NotallyNavKey.Deleted)
-        composeTestRule.onNodeWithText("Test").performTouchInput { longClick() }
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.delete_forever))
-            .performClick()
-        composeTestRule.onNodeWithText(context.getString(R.string.delete)).performClick()
-        composeTestRule.onNodeWithText("Test").assertDoesNotExist()
-
-        // Go to Settings and import backup
-        composeTestRule.navigateTo(NotallyNavKey.Settings)
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.import_backup))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.import_backup)) and
-                    hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        waitUntil(15_000L) {
-            runBlocking {
-                withContext(Dispatchers.IO) { database.getBaseNoteDao().getAll().isNotEmpty() }
+            // Navigate back to Notes and verify restored note
+            composeTestRule.navigateTo(NotallyNavKey.Notes)
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule.onAllNodes(hasText("Test")).fetchSemanticsNodes().isNotEmpty()
             }
+            composeTestRule.onNodeWithText("Test").assertIsDisplayed()
+        } finally {
+            Intents.release()
         }
-
-        // Navigate back to Notes and verify restored note
-        composeTestRule.navigateTo(NotallyNavKey.Notes)
-        composeTestRule.waitUntil(10_000) {
-            composeTestRule.onAllNodes(hasText("Test")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithText("Test").assertIsDisplayed()
-
-        Intents.release()
     }
 
     @Test
     fun autoSaveBackupCreatedAndImport() {
         Intents.init()
-        val backupPath = context.getExternalBackupsDirectory().toUri()
-        context.deleteModifiedNoteBackup(backupPath.toString())
-        runBlocking {
-            database
-                .getBaseNoteDao()
-                .insert(createBaseNote(title = "Test", body = "Body", labels = listOf("label")))
-            preferences.backupsFolder.save(backupPath.toString())
-            preferences.periodicBackups.save(PeriodicBackup(0, 0))
-            preferences.backupOnSave.save(true)
-        }
-        intending(
-                allOf(
-                    hasAction(Intent.ACTION_CHOOSER),
-                    hasExtra(`is`(Intent.EXTRA_INTENT), hasAction(Intent.ACTION_OPEN_DOCUMENT)),
-                )
-            )
-            .respondWithFunction { intent ->
-                val periodicBackup =
-                    DocumentFile.fromFile(File(backupPath.path!!))
-                        .listZipFiles(ON_SAVE_BACKUP_FILE)
-                        .firstOrNull()
-                        ?: throw IllegalStateException(
-                            "No auto save backup zip found in $backupPath"
-                        )
-                Instrumentation.ActivityResult(
-                    Activity.RESULT_OK,
-                    Intent().apply {
-                        data = context.getUriForFile(File(periodicBackup.uri.path!!))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    },
-                )
-            }
-
-        composeTestRule.onNodeWithText("Test").performClick()
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.title))
-            .appendText(" Foo")
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.note))
-            .appendText(" Foo")
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.back))
-            .performClick()
-        waitUntil(10_000) { context.autoBackupOnSaveFileExists(backupPath.toString()) }
-
-        composeTestRule.onNodeWithText("Test Foo").performTouchInput { longClick() }
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.delete))
-            .performClick()
-        composeTestRule.onNodeWithText("Test Foo").assertDoesNotExist()
-
-        composeTestRule.navigateTo(NotallyNavKey.Deleted)
-        composeTestRule.onNodeWithText("Test Foo").performTouchInput { longClick() }
-        composeTestRule
-            .onNodeWithContentDescription(context.getString(R.string.delete_forever))
-            .performClick()
-        composeTestRule.onNodeWithText(context.getString(R.string.delete)).performClick()
-        composeTestRule.onNodeWithText("Test Foo").assertDoesNotExist()
-
-        composeTestRule.navigateTo(NotallyNavKey.Settings)
-        composeTestRule
-            .onNodeWithText(context.getString(R.string.import_backup))
-            .performScrollTo()
-            .performClick()
-        composeTestRule
-            .onNode(
-                hasText(context.getString(R.string.import_backup)) and
-                    hasAnyAncestor(isComposeDialog())
-            )
-            .performClick()
-        waitUntil(15_000L) {
+        try {
+            val backupPath = context.getExternalBackupsDirectory().toUri()
+            context.deleteModifiedNoteBackup(backupPath.toString())
             runBlocking {
-                withContext(Dispatchers.IO) { database.getBaseNoteDao().getAll().isNotEmpty() }
+                database
+                    .getBaseNoteDao()
+                    .insert(createBaseNote(title = "Test", body = "Body", labels = listOf("label")))
+                preferences.backupsFolder.save(backupPath.toString())
+                preferences.periodicBackups.save(PeriodicBackup(0, 0))
+                preferences.backupOnSave.save(true)
             }
-        }
+            intending(
+                    allOf(
+                        hasAction(Intent.ACTION_CHOOSER),
+                        hasExtra(`is`(Intent.EXTRA_INTENT), hasAction(Intent.ACTION_OPEN_DOCUMENT)),
+                    )
+                )
+                .respondWithFunction { intent ->
+                    val periodicBackup =
+                        DocumentFile.fromFile(File(backupPath.path!!))
+                            .listZipFiles(ON_SAVE_BACKUP_FILE)
+                            .firstOrNull()
+                            ?: throw IllegalStateException(
+                                "No auto save backup zip found in $backupPath"
+                            )
+                    Instrumentation.ActivityResult(
+                        Activity.RESULT_OK,
+                        Intent().apply {
+                            data = context.getUriForFile(File(periodicBackup.uri.path!!))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        },
+                    )
+                }
 
-        composeTestRule.navigateTo(NotallyNavKey.Notes)
-        composeTestRule.waitUntil(10_000) {
-            composeTestRule.onAllNodes(hasText("Test Foo")).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeTestRule.onNodeWithText("Test Foo").assertIsDisplayed()
+            composeTestRule.onNodeWithText("Test").performClick()
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.title))
+                .appendText(" Foo")
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.note))
+                .appendText(" Foo")
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.back))
+                .performClick()
+            waitUntil(10_000) { context.autoBackupOnSaveFileExists(backupPath.toString()) }
 
-        Intents.release()
+            composeTestRule.onNodeWithText("Test Foo").performTouchInput { longClick() }
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.delete))
+                .performClick()
+            composeTestRule.onNodeWithText("Test Foo").assertDoesNotExist()
+
+            composeTestRule.navigateTo(NotallyNavKey.Deleted)
+            composeTestRule.onNodeWithText("Test Foo").performTouchInput { longClick() }
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.delete_forever))
+                .performClick()
+            composeTestRule.onNodeWithText(context.getString(R.string.delete)).performClick()
+            composeTestRule.onNodeWithText("Test Foo").assertDoesNotExist()
+
+            composeTestRule.navigateTo(NotallyNavKey.Settings)
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.import_backup))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.import_backup)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            waitUntil(15_000L) {
+                runBlocking {
+                    withContext(Dispatchers.IO) { database.getBaseNoteDao().getAll().isNotEmpty() }
+                }
+            }
+
+            composeTestRule.navigateTo(NotallyNavKey.Notes)
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule.onAllNodes(hasText("Test Foo")).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText("Test Foo").assertIsDisplayed()
+        } finally {
+            Intents.release()
+        }
     }
 
     @Test
@@ -864,6 +893,31 @@ class SettingsRouteTest : UiTestBase() {
             .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle"))
             .assertIsDisplayed()
 
+        val days30Text = context.resources.getQuantityString(R.plurals.days, 30, 30)
+        val days7Text = context.resources.getQuantityString(R.plurals.days, 7, 7)
+        val days1Text = context.resources.getQuantityString(R.plurals.days, 1, 1)
+
+        fun runAutoRemoveWorker(): ListenableWorker.Result = runBlocking {
+            val worker =
+                TestListenableWorkerBuilder<AutoRemoveDeletedNotesWorker>(context)
+                    .setWorkerFactory(
+                        object : WorkerFactory() {
+                            override fun createWorker(
+                                appContext: android.content.Context,
+                                workerClassName: String,
+                                workerParameters: WorkerParameters,
+                            ): ListenableWorker =
+                                AutoRemoveDeletedNotesWorker(
+                                    appContext,
+                                    workerParameters,
+                                    preferences,
+                                )
+                        }
+                    )
+                    .build()
+            worker.doWork()
+        }
+
         // 2. Change retention period to 30 days via text input
         composeTestRule
             .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle"))
@@ -878,7 +932,9 @@ class SettingsRouteTest : UiTestBase() {
         }
         assertEquals(30, preferences.autoRemoveDeletedNotesAfterDays.value)
         composeTestRule
-            .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText("30 Days"))
+            .onNode(
+                hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText(days30Text)
+            )
             .performScrollTo()
             .assertIsDisplayed()
 
@@ -895,11 +951,9 @@ class SettingsRouteTest : UiTestBase() {
             },
         )
 
-        // Trigger background cleanup worker behavior for 30 days retention
-        val result30 = runBlocking {
-            (context.applicationContext as ContextWrapper).removeOldDeletedNotes(preferences)
-        }
-        assertEquals(androidx.work.ListenableWorker.Result.success(), result30)
+        // Execute AutoRemoveDeletedNotesWorker for 30 days retention
+        val result30 = runAutoRemoveWorker()
+        assertEquals(ListenableWorker.Result.success(), result30)
 
         // Verify database state after 30-day retention cleanup:
         // - Note deleted 40 days ago (> 30 days) should be permanently removed
@@ -937,15 +991,13 @@ class SettingsRouteTest : UiTestBase() {
         composeTestRule.waitUntil(10_000) { preferences.autoRemoveDeletedNotesAfterDays.value == 7 }
         assertEquals(7, preferences.autoRemoveDeletedNotesAfterDays.value)
         composeTestRule
-            .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText("7 Days"))
+            .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText(days7Text))
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Trigger background cleanup worker behavior for 7 days retention
-        val result7 = runBlocking {
-            (context.applicationContext as ContextWrapper).removeOldDeletedNotes(preferences)
-        }
-        assertEquals(androidx.work.ListenableWorker.Result.success(), result7)
+        // Execute AutoRemoveDeletedNotesWorker for 7 days retention
+        val result7 = runAutoRemoveWorker()
+        assertEquals(ListenableWorker.Result.success(), result7)
 
         // Verify database state after 7-day retention cleanup:
         // - Note deleted 15 days ago (> 7 days) should now be permanently removed
@@ -991,11 +1043,9 @@ class SettingsRouteTest : UiTestBase() {
             infos.isEmpty() || infos.all { it.state == WorkInfo.State.CANCELLED }
         }
 
-        // Running cleanup worker when days <= 0 should do nothing (keep note deleted 2 days ago)
-        val result0 = runBlocking {
-            (context.applicationContext as ContextWrapper).removeOldDeletedNotes(preferences)
-        }
-        assertEquals(androidx.work.ListenableWorker.Result.success(), result0)
+        // Running AutoRemoveDeletedNotesWorker when days <= 0 should do nothing
+        val result0 = runAutoRemoveWorker()
+        assertEquals(ListenableWorker.Result.success(), result0)
         runBlocking {
             withContext(Dispatchers.IO) {
                 val remainingIds = database.getBaseNoteDao().getAll().map { it.id }.toSet()
@@ -1015,7 +1065,7 @@ class SettingsRouteTest : UiTestBase() {
         composeTestRule.waitUntil(10_000) { preferences.autoRemoveDeletedNotesAfterDays.value == 1 }
         assertEquals(1, preferences.autoRemoveDeletedNotesAfterDays.value)
         composeTestRule
-            .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText("1 Day"))
+            .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText(days1Text))
             .performScrollTo()
             .assertIsDisplayed()
 

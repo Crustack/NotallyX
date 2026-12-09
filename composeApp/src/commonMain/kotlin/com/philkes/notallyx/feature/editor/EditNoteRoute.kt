@@ -1,12 +1,14 @@
 package com.philkes.notallyx.feature.editor
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
@@ -22,6 +24,7 @@ import com.philkes.notallyx.core.ui.extensions.toggleItalic
 import com.philkes.notallyx.core.ui.extensions.toggleMonospace
 import com.philkes.notallyx.core.ui.extensions.toggleStrikethrough
 import com.philkes.notallyx.data.dao.BaseNoteDao
+import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.NoteViewMode
@@ -31,8 +34,12 @@ import com.philkes.notallyx.feature.editor.formatting.getFormattingState
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.EditNoteScreen
 import com.philkes.notallyx.navigation.NotallyNavKey
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun EditNoteRoute(
@@ -40,25 +47,28 @@ fun EditNoteRoute(
     noteDao: BaseNoteDao,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    labelDao: LabelDao? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var existingNote by remember { mutableStateOf<BaseNote?>(null) }
-    var title by remember { mutableStateOf("") }
-    var bodyValue by remember { mutableStateOf(TextFieldValue("")) }
-    var color by remember { mutableStateOf(BaseNote.COLOR_DEFAULT) }
-    var pinned by remember { mutableStateOf(false) }
-    var labels by remember { mutableStateOf(emptyList<String>()) }
-    var isFormattingMenuVisible by remember { mutableStateOf(false) }
-    var activeDialog by remember { mutableStateOf<EditorDialogState?>(null) }
-    var activeBottomSheet by remember { mutableStateOf<EditorBottomSheetState?>(null) }
+    var existingNote by remember(noteId) { mutableStateOf<BaseNote?>(null) }
+    var title by remember(noteId) { mutableStateOf("") }
+    var bodyValue by remember(noteId) { mutableStateOf(TextFieldValue("")) }
+    var color by remember(noteId) { mutableStateOf(BaseNote.COLOR_DEFAULT) }
+    var pinned by remember(noteId) { mutableStateOf(false) }
+    var labels by remember(noteId) { mutableStateOf(emptyList<String>()) }
+    var isFormattingMenuVisible by remember(noteId) { mutableStateOf(false) }
+    var activeDialog by remember(noteId) { mutableStateOf<EditorDialogState?>(null) }
+    var activeBottomSheet by remember(noteId) { mutableStateOf<EditorBottomSheetState?>(null) }
+    var skipAutoSaveOnDispose by remember(noteId) { mutableStateOf(false) }
 
-    val undoStack = remember { mutableStateListOf<TextFieldValue>() }
-    val redoStack = remember { mutableStateListOf<TextFieldValue>() }
+    val undoStack = remember(noteId) { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember(noteId) { mutableStateListOf<TextFieldValue>() }
 
-    var lastSelection by remember { mutableStateOf(TextRange.Zero) }
-    var searchState by remember {
-        mutableStateOf(com.philkes.notallyx.feature.editor.screens.SearchState())
-    }
+    var lastSelection by remember(noteId) { mutableStateOf(TextRange.Zero) }
+    var searchState by
+        remember(noteId) {
+            mutableStateOf(com.philkes.notallyx.feature.editor.screens.SearchState())
+        }
 
     fun recordUndo() {
         undoStack.add(bodyValue)
@@ -89,44 +99,60 @@ fun EditNoteRoute(
         }
     }
 
-    fun saveNote() {
-        if (title.isBlank() && bodyValue.text.isBlank()) return
+    fun buildNoteToSave(): BaseNote? {
+        if (title.isBlank() && bodyValue.text.isBlank()) return null
         val now = System.currentTimeMillis()
         val spans = bodyValue.annotatedString.toSpanRepresentations()
-        val noteToSave =
-            existingNote?.copy(
-                title = title,
-                body = bodyValue.text,
+        return existingNote?.copy(
+            title = title,
+            body = bodyValue.text,
+            color = color,
+            pinned = pinned,
+            labels = labels,
+            spans = spans,
+            modifiedTimestamp = now,
+        )
+            ?: BaseNote(
+                id = if (noteId > 0L) noteId else 0L,
+                type = Type.NOTE,
+                folder = Folder.NOTES,
                 color = color,
+                title = title,
                 pinned = pinned,
-                labels = labels,
-                spans = spans,
+                timestamp = now,
                 modifiedTimestamp = now,
+                labels = labels,
+                body = bodyValue.text,
+                spans = spans,
+                items = emptyList(),
+                images = emptyList(),
+                files = emptyList(),
+                audios = emptyList(),
+                reminders = emptyList(),
+                viewMode = NoteViewMode.EDIT,
+                isPinnedToStatus = false,
             )
-                ?: BaseNote(
-                    id = if (noteId > 0L) noteId else 0L,
-                    type = Type.NOTE,
-                    folder = Folder.NOTES,
-                    color = color,
-                    title = title,
-                    pinned = pinned,
-                    timestamp = now,
-                    modifiedTimestamp = now,
-                    labels = labels,
-                    body = bodyValue.text,
-                    spans = spans,
-                    items = emptyList(),
-                    images = emptyList(),
-                    files = emptyList(),
-                    audios = emptyList(),
-                    reminders = emptyList(),
-                    viewMode = NoteViewMode.EDIT,
-                    isPinnedToStatus = false,
-                )
-        scope.launch(Dispatchers.IO) {
-            val insertedId = noteDao.insertSafe(noteToSave)
-            if (existingNote == null && insertedId > 0L) {
-                existingNote = noteToSave.copy(id = insertedId)
+    }
+
+    suspend fun saveNoteSuspend() {
+        val noteToSave = buildNoteToSave() ?: return
+        val insertedId = withContext(Dispatchers.IO) { noteDao.insertSafe(noteToSave) }
+        if (existingNote == null && insertedId > 0L) {
+            existingNote = noteToSave.copy(id = insertedId)
+        }
+    }
+
+    val latestBuildNote by rememberUpdatedState(::buildNoteToSave)
+    val latestSkipDispose by rememberUpdatedState(skipAutoSaveOnDispose)
+    DisposableEffect(noteId) {
+        onDispose {
+            if (!latestSkipDispose) {
+                val noteToSave = latestBuildNote()
+                if (noteToSave != null) {
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        runCatching { noteDao.insertSafe(noteToSave) }
+                    }
+                }
             }
         }
     }
@@ -165,6 +191,7 @@ fun EditNoteRoute(
             bodyValue = bodyValue,
             color = color,
             pinned = pinned,
+            folder = existingNote?.folder ?: Folder.NOTES,
             type = Type.NOTE,
             labels = labels,
             canUndo = undoStack.isNotEmpty(),
@@ -358,9 +385,35 @@ fun EditNoteRoute(
                 is EditNoteAction.LabelsSelected -> {
                     labels = action.selectedLabels
                 }
+                is EditNoteAction.MoreOptionsClicked -> {
+                    activeBottomSheet =
+                        EditorBottomSheetState.MoreNote(
+                            topActions = preferences.topActions,
+                            bottomAction = preferences.bottomAction,
+                        )
+                }
                 is EditNoteAction.ActionClicked -> {
+                    activeBottomSheet = null
                     when (action.action) {
                         EditAction.PIN -> pinned = !pinned
+                        EditAction.LABELS -> {
+                            scope.launch {
+                                val allLabels =
+                                    if (labelDao != null) {
+                                        withContext(Dispatchers.IO) {
+                                            labelDao.getAll().first().map { it.value }
+                                        }
+                                    } else {
+                                        labels
+                                    }
+                                activeDialog =
+                                    EditorDialogState.SelectLabels(
+                                        allLabels = allLabels,
+                                        selectedLabels = labels,
+                                        onConfirm = { selected -> labels = selected },
+                                    )
+                            }
+                        }
                         EditAction.SEARCH -> {
                             searchState =
                                 com.philkes.notallyx.feature.editor.screens.SearchState(
@@ -399,13 +452,58 @@ fun EditNoteRoute(
                                     onColorSelected = { selectedColor -> color = selectedColor },
                                 )
                         }
+                        EditAction.ARCHIVE -> {
+                            val targetId = existingNote?.id ?: noteId
+                            if (targetId > 0L) {
+                                skipAutoSaveOnDispose = true
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        noteDao.move(longArrayOf(targetId), Folder.ARCHIVED)
+                                    }
+                                    onBack()
+                                }
+                            }
+                        }
                         EditAction.DELETE -> {
+                            val targetId = existingNote?.id ?: noteId
+                            if (existingNote?.folder == Folder.DELETED) {
+                                activeDialog =
+                                    EditorDialogState.DeleteForeverConfirm(
+                                        onConfirm = {
+                                            skipAutoSaveOnDispose = true
+                                            scope.launch {
+                                                if (targetId > 0L) {
+                                                    withContext(Dispatchers.IO) {
+                                                        noteDao.delete(targetId)
+                                                    }
+                                                }
+                                                onBack()
+                                            }
+                                        }
+                                    )
+                            } else {
+                                skipAutoSaveOnDispose = true
+                                scope.launch {
+                                    if (targetId > 0L) {
+                                        withContext(Dispatchers.IO) {
+                                            noteDao.move(longArrayOf(targetId), Folder.DELETED)
+                                        }
+                                    }
+                                    onBack()
+                                }
+                            }
+                        }
+                        EditAction.DELETE_FOREVER -> {
+                            val targetId = existingNote?.id ?: noteId
                             activeDialog =
                                 EditorDialogState.DeleteForeverConfirm(
                                     onConfirm = {
-                                        scope.launch(Dispatchers.IO) {
-                                            if (noteId > 0L) {
-                                                noteDao.delete(noteId)
+                                        skipAutoSaveOnDispose = true
+                                        scope.launch {
+                                            if (targetId > 0L) {
+                                                withContext(Dispatchers.IO) {
+                                                    noteDao.delete(targetId)
+                                                }
                                             }
                                             onBack()
                                         }
@@ -422,8 +520,11 @@ fun EditNoteRoute(
                     activeBottomSheet = null
                 }
                 is EditNoteAction.BackClicked -> {
-                    saveNote()
-                    onBack()
+                    skipAutoSaveOnDispose = true
+                    scope.launch {
+                        saveNoteSuspend()
+                        onBack()
+                    }
                 }
                 else -> {}
             }
@@ -438,10 +539,12 @@ fun EditNoteRoute(
     noteDao: BaseNoteDao,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    labelDao: LabelDao? = null,
 ) =
     EditNoteRoute(
         noteId = key.noteId ?: 0L,
         noteDao = noteDao,
         onBack = onBack,
         modifier = modifier,
+        labelDao = labelDao,
     )

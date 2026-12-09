@@ -1,6 +1,5 @@
 package com.philkes.notallyx.core.common.extensions
 
-
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -21,8 +20,10 @@ class ZipVerificationExtensionsTest {
 
     @Test
     fun `sha256Hash returns different digest bytes for modified content`() {
-        val originalDigest = ByteArrayInputStream("original export content".toByteArray()).sha256Hash()
-        val modifiedDigest = ByteArrayInputStream("modified export content".toByteArray()).sha256Hash()
+        val originalDigest =
+            ByteArrayInputStream("original export content".toByteArray()).sha256Hash()
+        val modifiedDigest =
+            ByteArrayInputStream("modified export content".toByteArray()).sha256Hash()
 
         assertFalse(originalDigest.contentEquals(modifiedDigest))
     }

@@ -33,19 +33,25 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.add_label
+import com.philkes.notallyx.back
 import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.data.dao.CommonDao
 import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.label
+import com.philkes.notallyx.labels as labelsRes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LabelsRoute(
     labelDao: LabelDao,
     modifier: Modifier = Modifier,
+    commonDao: CommonDao? = null,
     onBack: () -> Unit = {},
     onLabelClick: (String) -> Unit = {},
 ) {
@@ -83,10 +89,18 @@ fun LabelsRoute(
         modifier = modifier.fillMaxSize().testTag(TestTags.NAV_LABELS),
         topBar = {
             TopAppBar(
-                title = { Text("Labels", style = MaterialTheme.typography.titleMedium) },
+                title = {
+                    Text(
+                        stringResource(Res.string.labelsRes),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(Res.string.back),
+                        )
                     }
                 },
                 colors =
@@ -124,7 +138,10 @@ fun LabelsRoute(
                     onClick = { addLabel() },
                     modifier = Modifier.testTag(TestTags.ADD_LABEL_BUTTON),
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add label")
+                    Icon(
+                        Icons.Default.Add,
+                        contentDescription = stringResource(Res.string.add_label),
+                    )
                 }
             }
 
@@ -150,15 +167,28 @@ fun LabelsRoute(
                             }
                             is LabelsAction.ConfirmEditLabel -> {
                                 scope.launch(Dispatchers.IO) {
-                                    labelDao.update(
-                                        oldValue = action.oldLabel,
-                                        newValue = action.newLabel,
-                                    )
+                                    if (commonDao != null) {
+                                        commonDao.updateLabel(
+                                            oldValue = action.oldLabel,
+                                            newValue = action.newLabel,
+                                        )
+                                    } else {
+                                        labelDao.update(
+                                            oldValue = action.oldLabel,
+                                            newValue = action.newLabel,
+                                        )
+                                    }
                                 }
                                 activeDialog = null
                             }
                             is LabelsAction.ConfirmDeleteLabel -> {
-                                scope.launch(Dispatchers.IO) { labelDao.delete(action.label) }
+                                scope.launch(Dispatchers.IO) {
+                                    if (commonDao != null) {
+                                        commonDao.deleteLabel(action.label)
+                                    } else {
+                                        labelDao.delete(action.label)
+                                    }
+                                }
                                 activeDialog = null
                             }
                             is LabelsAction.ReorderLabels -> {

@@ -1,16 +1,23 @@
 package com.philkes.notallyx.test
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
 import android.content.ContextWrapper
 import android.os.Build
 import androidx.test.espresso.ViewInteraction
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.NotallyXPreferences.Companion.EMPTY_PATH
 import com.philkes.notallyx.core.preference.PeriodicBackup
+import com.philkes.notallyx.core.security.AuthenticatorProvider
+import com.philkes.notallyx.data.model.Folder
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Before
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
@@ -53,5 +60,29 @@ abstract class UiTestBase : KoinComponent {
         preferences.backupsFolder.save(EMPTY_PATH)
         preferences.periodicBackups.save(PeriodicBackup(0, 0))
         preferences.backupOnSave.save(false)
+    }
+
+    @After
+    open fun tearDown() {
+        runCatching {
+            runBlocking {
+                val db = NotallyDatabase.instance.value ?: NotallyDatabase.getDatabase(context).value
+                if (db != null) {
+                    val baseNoteDao = db.getBaseNoteDao()
+                    Folder.entries.forEach { folder -> baseNoteDao.deleteFrom(folder) }
+                    db.getLabelDao().deleteAll()
+                }
+            }
+        }
+        runCatching { preferences.reset() }
+        runCatching { AuthenticatorProvider.reset() }
+        runCatching {
+            (context.applicationContext as? NotallyXApplication)?.locked?.value = false
+        }
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancelAll()
+        }
+        runCatching { context.cacheDir?.listFiles()?.forEach { it.deleteRecursively() } }
     }
 }

@@ -1,6 +1,7 @@
 package com.philkes.notallyx.viewmodel.main
 
 import android.app.Application
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.philkes.notallyx.core.common.extensions.getDefaultSharedPreferences
 import com.philkes.notallyx.core.database.NotallyDatabase
@@ -13,8 +14,19 @@ import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.feature.main.routes.notes.NotesRouteViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -22,12 +34,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [ShadowContextImplMedia::class])
 class NotesRouteViewModelTest {
 
+    private lateinit var testDispatcher: TestDispatcher
     private lateinit var application: Application
     private lateinit var preferences: NotallyXPreferences
     private lateinit var database: NotallyDatabase
@@ -35,6 +48,8 @@ class NotesRouteViewModelTest {
 
     @Before
     fun setUp() {
+        testDispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(testDispatcher)
         application = ApplicationProvider.getApplicationContext()
         application.getDefaultSharedPreferences().edit().clear().commit()
         NotallyXPreferences.clearInstance()
@@ -45,18 +60,19 @@ class NotesRouteViewModelTest {
         database = NotallyDatabase.getDatabase(application).value!!
 
         viewModel = NotesRouteViewModel(application, preferences)
-        drainTasks()
+        testDispatcher.scheduler.runCurrent()
     }
 
     @After
     fun tearDown() {
+        runCatching { viewModel.viewModelScope.cancel() }
         NotallyDatabase.clearInstance()
         NotallyXPreferences.clearInstance()
+        Dispatchers.resetMain()
     }
 
-    private fun drainTasks() {
-        ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-    }
+    private suspend fun <T> Flow<T>.awaitFirst(predicate: (T) -> Boolean): T =
+        withContext(Dispatchers.Default) { withTimeout(5_000) { first(predicate) } }
 
     private fun createTestNote(
         title: String = "Test Note",
@@ -100,8 +116,8 @@ class NotesRouteViewModelTest {
     }
 
     @Test
-    fun keyword_updatesKeywordFlowAndTriggersSearch() {
-        runBlocking(Dispatchers.IO) {
+    fun keyword_updatesKeywordFlowAndTriggersSearch() = runTest {
+        withContext(Dispatchers.IO) {
             database.getBaseNoteDao().insert(createTestNote(title = "Kotlin Guide"))
             database.getBaseNoteDao().insert(createTestNote(title = "Java Notes"))
         }
@@ -128,87 +144,69 @@ class NotesRouteViewModelTest {
         assertThat(viewModel.actionMode.selectedIds).isEmpty()
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 3000
-        while (!condition() && System.currentTimeMillis() < end) {
-            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-            Thread.sleep(10)
-        }
-    }
-
     @Test
-    fun pinBaseNotes_updatesPinnedStateInDatabase() {
-        runBlocking {
-            val noteId =
-                database
-                    .getBaseNoteDao()
-                    .insert(createTestNote(title = "Note to Pin", pinned = false))
-            val note = database.getBaseNoteDao().get(noteId)!!
+    fun pinBaseNotes_updatesPinnedStateInDatabase() = runTest {
+        val noteId =
+            database.getBaseNoteDao().insert(createTestNote(title = "Note to Pin", pinned = false))
+        val note = database.getBaseNoteDao().get(noteId)!!
 
-            viewModel.actionMode.add(note.id, note)
-            viewModel.pinBaseNotes(true)
-            waitUntil { runBlocking { database.getBaseNoteDao().get(noteId)?.pinned == true } }
+        viewModel.actionMode.add(note.id, note)
+        viewModel.pinBaseNotes(true)
 
-            val updatedNote = database.getBaseNoteDao().get(noteId)
-            assertThat(updatedNote?.pinned).isTrue()
-            assertThat(viewModel.actionMode.isEmpty()).isTrue()
-        }
-    }
-
-    @Test
-    fun colorBaseNote_updatesColorInDatabase() {
-        runBlocking {
-            val noteId = database.getBaseNoteDao().insert(createTestNote(title = "Colored Note"))
-            val note = database.getBaseNoteDao().get(noteId)!!
-
-            val targetColor = Color.CORAL.toColorString()
-            viewModel.actionMode.add(note.id, note)
-            viewModel.colorBaseNote(targetColor)
-            waitUntil {
-                runBlocking { database.getBaseNoteDao().get(noteId)?.color == targetColor }
+        val notes =
+            database.getBaseNoteDao().getByFolder(Folder.NOTES).awaitFirst { list ->
+                list.any { it.id == noteId && it.pinned }
             }
 
-            val updatedNote = database.getBaseNoteDao().get(noteId)
-            assertThat(updatedNote?.color).isEqualTo(targetColor)
-        }
+        assertThat(notes.first { it.id == noteId }.pinned).isTrue()
+        assertThat(viewModel.actionMode.isEmpty()).isTrue()
     }
 
     @Test
-    fun duplicateNotes_createsNoteCopyWithSuffix() {
-        runBlocking {
-            val noteId = database.getBaseNoteDao().insert(createTestNote(title = "Original Recipe"))
-            val original = database.getBaseNoteDao().get(noteId)!!
+    fun colorBaseNote_updatesColorInDatabase() = runTest {
+        val noteId = database.getBaseNoteDao().insert(createTestNote(title = "Colored Note"))
+        val note = database.getBaseNoteDao().get(noteId)!!
 
-            val newIds = viewModel.duplicateNotes(listOf(original))
-            waitUntil {
-                runBlocking {
-                    newIds.isNotEmpty() && database.getBaseNoteDao().get(newIds.first()) != null
-                }
+        val targetColor = Color.CORAL.toColorString()
+        viewModel.actionMode.add(note.id, note)
+        viewModel.colorBaseNote(targetColor)
+
+        val notes =
+            database.getBaseNoteDao().getByFolder(Folder.NOTES).awaitFirst { list ->
+                list.any { it.id == noteId && it.color == targetColor }
             }
 
-            assertThat(newIds).hasSize(1)
-            val copy = database.getBaseNoteDao().get(newIds.first())!!
-            assertThat(copy.title).contains("Original Recipe")
-            assertThat(copy.title).contains("Copy")
-            assertThat(copy.body).isEqualTo(original.body)
-        }
+        assertThat(notes.first { it.id == noteId }.color).isEqualTo(targetColor)
     }
 
     @Test
-    fun moveBaseNotes_changesFolderInDatabase() {
-        runBlocking {
-            val noteId =
-                database
-                    .getBaseNoteDao()
-                    .insert(createTestNote(title = "Note to Archive", folder = Folder.NOTES))
+    fun duplicateNotes_createsNoteCopyWithSuffix() = runTest {
+        val noteId = database.getBaseNoteDao().insert(createTestNote(title = "Original Recipe"))
+        val original = database.getBaseNoteDao().get(noteId)!!
 
-            viewModel.moveBaseNotes(longArrayOf(noteId), Folder.ARCHIVED)
-            waitUntil {
-                runBlocking { database.getBaseNoteDao().get(noteId)?.folder == Folder.ARCHIVED }
-            }
+        val newIds = viewModel.duplicateNotes(listOf(original))
 
-            val updatedNote = database.getBaseNoteDao().get(noteId)
-            assertThat(updatedNote?.folder).isEqualTo(Folder.ARCHIVED)
+        assertThat(newIds).hasSize(1)
+        val copy = database.getBaseNoteDao().get(newIds.first())!!
+        assertThat(copy.title).contains("Original Recipe")
+        assertThat(copy.title).contains("Copy")
+        assertThat(copy.body).isEqualTo(original.body)
+    }
+
+    @Test
+    fun moveBaseNotes_changesFolderInDatabase() = runTest {
+        val noteId =
+            database
+                .getBaseNoteDao()
+                .insert(createTestNote(title = "Note to Archive", folder = Folder.NOTES))
+
+        val moveCompleted = CompletableDeferred<Unit>()
+        viewModel.moveBaseNotes(longArrayOf(noteId), Folder.ARCHIVED) {
+            moveCompleted.complete(Unit)
         }
+        withContext(Dispatchers.Default) { withTimeout(5_000) { moveCompleted.await() } }
+
+        val updatedNote = database.getBaseNoteDao().get(noteId)
+        assertThat(updatedNote?.folder).isEqualTo(Folder.ARCHIVED)
     }
 }

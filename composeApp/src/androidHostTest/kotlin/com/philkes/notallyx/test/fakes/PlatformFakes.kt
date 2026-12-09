@@ -59,12 +59,16 @@ class FakeDatabaseDriverFactory(override val pathProvider: PathProvider = FakePa
 
 class FakeReminderScheduler(var exactAlarmsAllowed: Boolean = true) : ReminderScheduler {
     val scheduledReminders = mutableListOf<Pair<Long, Reminder>>()
+    private val _scheduledRemindersFlow = MutableStateFlow<List<Pair<Long, Reminder>>>(emptyList())
+    val scheduledRemindersFlow: StateFlow<List<Pair<Long, Reminder>>> =
+        _scheduledRemindersFlow.asStateFlow()
     val cancelledReminders = mutableListOf<Pair<Long, Long>>()
     val pinnedNotes = mutableListOf<BaseNote>()
     val unpinnedNoteIds = mutableListOf<Long>()
 
     override fun scheduleReminder(noteId: Long, reminder: Reminder, forceRepetition: Boolean) {
         scheduledReminders.add(noteId to reminder)
+        _scheduledRemindersFlow.value = scheduledReminders.toList()
     }
 
     override fun cancelReminder(noteId: Long, reminderId: Long) {

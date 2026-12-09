@@ -131,8 +131,8 @@ class EditNoteScreenTest : CommonComposeUiTestBase() {
             }
         }
 
-        onNodeWithTag("ConfirmDialog_Confirm").assertIsDisplayed()
-        onNodeWithTag("ConfirmDialog_Confirm").performClick()
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).assertIsDisplayed()
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).performClick()
         assertTrue("Expected dialog confirmation to be invoked", confirmed)
     }
 }

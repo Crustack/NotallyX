@@ -79,6 +79,8 @@ fun NotesRoute(
     modifier: Modifier = Modifier,
     displayConfig: NoteCardDisplayConfig = NoteCardDisplayConfig(),
     isGrid: Boolean = true,
+    notesSort: NotesSort = NotesSort(NotesSortBy.CREATION_DATE, SortDirection.DESC),
+    onNotesSortChanged: ((NotesSort) -> Unit)? = null,
     onToggleGrid: ((Boolean) -> Unit)? = null,
     onOpenDrawer: () -> Unit = {},
     onCreateNote: () -> Unit = { onOpenNote(0L) },
@@ -88,15 +90,13 @@ fun NotesRoute(
     val notes by noteDao.getByFolder(Folder.NOTES).collectAsState(initial = emptyList())
     var searchQuery by remember { mutableStateOf("") }
     var localIsGrid by remember(isGrid) { mutableStateOf(isGrid) }
-    var notesSort by remember {
-        mutableStateOf(NotesSort(NotesSortBy.CREATION_DATE, SortDirection.DESC))
-    }
+    var localNotesSort by remember(notesSort) { mutableStateOf(notesSort) }
     var showSortDialog by remember { mutableStateOf(false) }
     var selectedNoteIds by remember { mutableStateOf(setOf<Long>()) }
     var activeDialog by remember { mutableStateOf<EditorDialogState?>(null) }
 
     val filteredNotes =
-        remember(notes, searchQuery, notesSort) {
+        remember(notes, searchQuery, localNotesSort) {
             val matching =
                 if (searchQuery.isBlank()) {
                     notes
@@ -107,18 +107,22 @@ fun NotesRoute(
                             note.items.any { it.body.contains(searchQuery, ignoreCase = true) }
                     }
                 }
-            val comparator: Comparator<BaseNote> =
-                when (notesSort.sortedBy) {
+            val baseComparator: Comparator<BaseNote> =
+                when (localNotesSort.sortedBy) {
                     NotesSortBy.CREATION_DATE -> compareBy { it.timestamp }
                     NotesSortBy.MODIFIED_DATE -> compareBy { it.modifiedTimestamp }
                     NotesSortBy.TITLE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
                     NotesSortBy.COLOR -> compareBy { it.color }
                 }
-            if (notesSort.sortDirection == SortDirection.DESC) {
-                matching.sortedWith(comparator.reversed())
-            } else {
-                matching.sortedWith(comparator)
-            }
+            val directionalComparator =
+                if (localNotesSort.sortDirection == SortDirection.DESC) {
+                    baseComparator.reversed()
+                } else {
+                    baseComparator
+                }
+            val pinnedFirstComparator =
+                compareByDescending<BaseNote> { it.pinned }.then(directionalComparator)
+            matching.sortedWith(pinnedFirstComparator)
         }
 
     Scaffold(
@@ -351,9 +355,10 @@ fun NotesRoute(
 
             if (showSortDialog) {
                 NotesSortDialog(
-                    currentSort = notesSort,
+                    currentSort = localNotesSort,
                     onConfirm = { sort ->
-                        notesSort = sort
+                        localNotesSort = sort
+                        onNotesSortChanged?.invoke(sort)
                         showSortDialog = false
                     },
                     onDismissRequest = { showSortDialog = false },

@@ -5,12 +5,16 @@ import android.content.ComponentName
 import android.content.Intent
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog as isComposeDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
@@ -26,10 +30,12 @@ import com.philkes.notallyx.feature.widget.ConfigureWidgetActivity
 import com.philkes.notallyx.feature.widget.NoteWidget
 import com.philkes.notallyx.feature.widget.NoteWidgetReceiver
 import com.philkes.notallyx.feature.widget.ToggleChecklistAction
+import com.philkes.notallyx.navigation.NotallyNavKey
 import com.philkes.notallyx.test.UiTestBase
 import com.philkes.notallyx.test.appendText
 import com.philkes.notallyx.test.createBaseNote
 import com.philkes.notallyx.test.createListItem
+import com.philkes.notallyx.test.navigateTo
 import com.philkes.notallyx.test.waitUntil
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -713,28 +719,22 @@ class WidgetTest : UiTestBase() {
         assertEquals(false, noteBefore?.items?.get(0)?.checked)
         assertEquals(false, noteBefore?.items?.get(1)?.checked)
 
-        // Toggle item 0 directly via ToggleChecklistAction callback
+        // Toggle item 0 directly via ToggleChecklistAction on the real Glance widget ID
         val glanceManager = androidx.glance.appwidget.GlanceAppWidgetManager(context)
         runBlocking {
             val glanceId =
-                try {
-                    glanceManager.getGlanceIdBy(assignedWidgetId)
-                } catch (_: Exception) {
-                    val glanceIds = glanceManager.getGlanceIds(NoteWidget::class.java)
-                    glanceIds.firstOrNull()
-                }
-
-            if (glanceId != null) {
-                val params =
-                    androidx.glance.action.actionParametersOf(
-                        ToggleChecklistAction.NoteIdKey to listNoteId,
-                        ToggleChecklistAction.PositionKey to 0,
-                    )
-                ToggleChecklistAction().onAction(context, glanceId, params)
-            } else {
-                // Direct fallback database toggle if GlanceId not available
-                database.getBaseNoteDao().updateChecked(listNoteId, 0, true)
-            }
+                runCatching { glanceManager.getGlanceIdBy(assignedWidgetId) }.getOrNull()
+                    ?: glanceManager.getGlanceIds(NoteWidget::class.java).firstOrNull()
+            assertNotNull(
+                "Expected a registered GlanceId for widget $assignedWidgetId — cannot fall back to direct DAO mutation",
+                glanceId,
+            )
+            val params =
+                androidx.glance.action.actionParametersOf(
+                    ToggleChecklistAction.NoteIdKey to listNoteId,
+                    ToggleChecklistAction.PositionKey to 0,
+                )
+            ToggleChecklistAction().onAction(context, glanceId!!, params)
         }
 
         // Verify that item 0 checked state toggled to true in Room DB without launching app
@@ -747,26 +747,18 @@ class WidgetTest : UiTestBase() {
         assertEquals(true, noteAfterCheck?.items?.get(0)?.checked)
         assertEquals(false, noteAfterCheck?.items?.get(1)?.checked)
 
-        // Toggle item 0 again to uncheck it
+        // Toggle item 0 again to uncheck it via ToggleChecklistAction
         runBlocking {
             val glanceId =
-                try {
-                    glanceManager.getGlanceIdBy(assignedWidgetId)
-                } catch (_: Exception) {
-                    val glanceIds = glanceManager.getGlanceIds(NoteWidget::class.java)
-                    glanceIds.firstOrNull()
-                }
-
-            if (glanceId != null) {
-                val params =
-                    androidx.glance.action.actionParametersOf(
-                        ToggleChecklistAction.NoteIdKey to listNoteId,
-                        ToggleChecklistAction.PositionKey to 0,
-                    )
-                ToggleChecklistAction().onAction(context, glanceId, params)
-            } else {
-                database.getBaseNoteDao().updateChecked(listNoteId, 0, false)
-            }
+                runCatching { glanceManager.getGlanceIdBy(assignedWidgetId) }.getOrNull()
+                    ?: glanceManager.getGlanceIds(NoteWidget::class.java).firstOrNull()
+            assertNotNull("Expected a registered GlanceId for widget $assignedWidgetId", glanceId)
+            val params =
+                androidx.glance.action.actionParametersOf(
+                    ToggleChecklistAction.NoteIdKey to listNoteId,
+                    ToggleChecklistAction.PositionKey to 0,
+                )
+            ToggleChecklistAction().onAction(context, glanceId!!, params)
         }
 
         waitUntil(10_000) {
@@ -908,18 +900,43 @@ class WidgetTest : UiTestBase() {
         runBlocking { NoteWidget.updateWidgetSuspend(context, assignedWidgetId) }
         device.pressHome()
 
-        // Delete note from database permanently
-        runBlocking { database.getBaseNoteDao().delete(noteId) }
+        // Delete note permanently via real MainActivity UI (Move to Trash -> Deleted -> Delete
+        // Forever)
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule.onAllNodes(hasText(noteTitle)).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText(noteTitle).performTouchInput { longClick() }
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.delete))
+                .performClick()
+            composeTestRule.navigateTo(NotallyNavKey.Deleted)
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule.onAllNodes(hasText(noteTitle)).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeTestRule.onNodeWithText(noteTitle).performTouchInput { longClick() }
+            composeTestRule
+                .onNodeWithContentDescription(context.getString(R.string.delete_forever))
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.delete)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            waitUntil(10_000) { runBlocking { database.getBaseNoteDao().get(noteId) == null } }
+        } finally {
+            scenario.close()
+        }
 
-        // Trigger widget update after deletion
-        runBlocking { NoteWidget.updateWidgetSuspend(context, assignedWidgetId) }
         device.pressHome()
 
         val selectNoteText = context.getString(R.string.select_note)
-        // Widget should transition to EmptyWidgetView showing "Select note"
+        // Widget should transition automatically to EmptyWidgetView showing "Select note"
         waitUntil(10_000) { findWidgetOnHomeScreen(device, selectNoteText) }
         assertTrue(
-            "Widget should display 'Select note' empty/error state when note is deleted",
+            "Widget should display 'Select note' empty/error state when note is deleted via UI",
             findWidgetOnHomeScreen(device, selectNoteText),
         )
     }

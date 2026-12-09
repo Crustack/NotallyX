@@ -891,6 +891,15 @@ class EditRouteTest : UiTestBase() {
             composeTestRule.onNodeWithContentDescription(BaseNote.COLOR_NEW).performClick()
             composeTestRule.onNodeWithContentDescription(Color.CORAL.toColorString()).performClick()
             composeTestRule.onNodeWithText(saveLabel).performClick()
+            waitUntil(10_000) {
+                runBlocking {
+                    database.getBaseNoteDao().get(note.id)?.color == Color.CORAL.toColorString()
+                }
+            }
+            assertEquals(
+                Color.CORAL.toColorString(),
+                runBlocking { database.getBaseNoteDao().get(note.id)?.color },
+            )
 
             // 2. Pin to status bar / Unpin from status bar
             composeTestRule.onNodeWithContentDescription(moreOptionsLabel).performClick()

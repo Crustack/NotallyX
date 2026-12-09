@@ -7,13 +7,15 @@ import com.philkes.notallyx.test.fakes.FakeDatabaseDriverFactory
 import com.philkes.notallyx.test.fakes.FakePathProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -52,59 +54,58 @@ class LabelsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 3000
-        while (!condition() && System.currentTimeMillis() < end) {
-            Thread.sleep(10)
-        }
-    }
+    private suspend fun <T> Flow<T>.awaitFirst(predicate: (T) -> Boolean): T =
+        withContext(Dispatchers.Default) { withTimeout(5_000) { first(predicate) } }
 
     @Test
     fun addAndEditAndToggleAndReorderLabels() = runTest {
         val viewModel = LabelsViewModel(preferences, dbFlow, pathProvider)
 
         viewModel.onAction(LabelsAction.RequestAddLabel)
-        waitUntil { viewModel.uiState.value.activeDialog == LabelDialogState.Add }
-        assertThat(viewModel.uiState.value.activeDialog).isEqualTo(LabelDialogState.Add)
+        val addDialogState =
+            viewModel.uiState.awaitFirst { it.activeDialog == LabelDialogState.Add }
+        assertThat(addDialogState.activeDialog).isEqualTo(LabelDialogState.Add)
 
         viewModel.onAction(LabelsAction.ConfirmAddLabel("Personal"))
-        waitUntil {
-            viewModel.uiState.value.activeDialog == null &&
-                runBlocking { database.getLabelDao().exists("Personal") }
-        }
-        assertThat(viewModel.uiState.value.activeDialog).isNull()
-        assertThat(runBlocking { database.getLabelDao().exists("Personal") }).isTrue()
+        val afterAddState =
+            viewModel.uiState.awaitFirst {
+                it.activeDialog == null && it.labels.any { label -> label.value == "Personal" }
+            }
+        assertThat(afterAddState.activeDialog).isNull()
+        assertThat(database.getLabelDao().exists("Personal")).isTrue()
 
         // Duplicate label triggers toast side effect
         viewModel.onAction(LabelsAction.ConfirmAddLabel("Personal"))
-        val toastEffect = viewModel.sideEffects.first()
+        val toastEffect = viewModel.sideEffects.awaitFirst { true }
         assertThat(toastEffect).isInstanceOf(LabelsSideEffect.ShowToast::class.java)
         assertThat((toastEffect as LabelsSideEffect.ShowToast).messageRes)
             .isEqualTo(R.string.label_exists)
 
         // Edit label
         viewModel.onAction(LabelsAction.RequestEditLabel(LabelData("Personal", true, 0)))
-        waitUntil { viewModel.uiState.value.activeDialog == LabelDialogState.Edit("Personal") }
-        assertThat(viewModel.uiState.value.activeDialog)
-            .isEqualTo(LabelDialogState.Edit("Personal"))
+        val editDialogState =
+            viewModel.uiState.awaitFirst { it.activeDialog == LabelDialogState.Edit("Personal") }
+        assertThat(editDialogState.activeDialog).isEqualTo(LabelDialogState.Edit("Personal"))
 
         viewModel.onAction(LabelsAction.ConfirmEditLabel("Personal", "Work"))
-        waitUntil {
-            viewModel.uiState.value.activeDialog == null &&
-                runBlocking { database.getLabelDao().exists("Work") }
-        }
-        assertThat(viewModel.uiState.value.activeDialog).isNull()
-        assertThat(runBlocking { database.getLabelDao().exists("Work") }).isTrue()
-        assertThat(runBlocking { database.getLabelDao().exists("Personal") }).isFalse()
+        val afterEditState =
+            viewModel.uiState.awaitFirst {
+                it.activeDialog == null &&
+                    it.labels.any { label -> label.value == "Work" } &&
+                    it.labels.none { label -> label.value == "Personal" }
+            }
+        assertThat(afterEditState.activeDialog).isNull()
+        assertThat(database.getLabelDao().exists("Work")).isTrue()
+        assertThat(database.getLabelDao().exists("Personal")).isFalse()
 
         // Toggle visibility
         viewModel.onAction(LabelsAction.ToggleVisibility(LabelData("Work", true, 0)))
-        waitUntil { preferences.labelsHidden.value.contains("Work") }
-        assertThat(preferences.labelsHidden.value).contains("Work")
+        val hiddenAfterToggle = preferences.labelsHidden.flow.awaitFirst { it.contains("Work") }
+        assertThat(hiddenAfterToggle).contains("Work")
 
         // Click label
         viewModel.onAction(LabelsAction.LabelClicked(LabelData("Work", false, 0)))
-        val navEffect = viewModel.sideEffects.first()
+        val navEffect = viewModel.sideEffects.awaitFirst { true }
         assertThat(navEffect).isInstanceOf(LabelsSideEffect.NavigateToLabel::class.java)
         assertThat((navEffect as LabelsSideEffect.NavigateToLabel).label).isEqualTo("Work")
 
@@ -120,11 +121,11 @@ class LabelsViewModelTest {
 
         // Delete label
         viewModel.onAction(LabelsAction.ConfirmDeleteLabel("Work"))
-        waitUntil {
-            viewModel.uiState.value.activeDialog == null &&
-                runBlocking { !database.getLabelDao().exists("Work") }
+        viewModel.uiState.awaitFirst {
+            it.activeDialog == null && it.labels.none { label -> label.value == "Work" }
         }
-        assertThat(runBlocking { database.getLabelDao().exists("Work") }).isFalse()
-        assertThat(preferences.labelsHidden.value).doesNotContain("Work")
+        val hiddenAfterDelete = preferences.labelsHidden.flow.awaitFirst { !it.contains("Work") }
+        assertThat(database.getLabelDao().exists("Work")).isFalse()
+        assertThat(hiddenAfterDelete).doesNotContain("Work")
     }
 }

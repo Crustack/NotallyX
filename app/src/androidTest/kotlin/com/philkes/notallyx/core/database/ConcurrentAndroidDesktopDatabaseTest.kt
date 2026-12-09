@@ -16,6 +16,7 @@ import com.philkes.notallyx.core.common.extensions.getExternalMediaDirectory
 import com.philkes.notallyx.core.platform.DesktopPathProvider
 import com.philkes.notallyx.core.preference.BiometricLock
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.feature.main.MainActivity
 import com.philkes.notallyx.test.UiTestBase
 import com.philkes.notallyx.test.createBaseNote
@@ -187,5 +188,94 @@ class ConcurrentAndroidDesktopDatabaseTest : UiTestBase() {
         assertEquals(1, desktopNotesAfterSave.size)
         assertEquals(updatedTitle, desktopNotesAfterSave.first().title)
         assertEquals(updatedBody, desktopNotesAfterSave.first().body)
+    }
+
+    @Test
+    fun testDesktopWriteIsReadableByAndroidInPublicFolder() {
+        val publicFolder = context.getExternalMediaDirectory()
+        val desktopPathProvider = DesktopPathProvider(baseDirOverride = publicFolder)
+        val desktopDriverFactory = DesktopDatabaseDriverFactory(desktopPathProvider)
+        desktopDb = NotallyDatabase.createDatabase(desktopDriverFactory, dataInPublic = true)
+
+        val desktopNote =
+            createBaseNote(
+                id = 0L,
+                title = "Desktop Created Note",
+                body = "Written by Desktop BundledSQLiteDriver",
+                pinned = true,
+                color = "#FAAFA9",
+                labels = listOf("DesktopSync"),
+            )
+
+        val insertedId = runBlocking {
+            desktopDb.getLabelDao().insert(Label("DesktopSync", 0))
+            val id = desktopDb.getBaseNoteDao().insert(desktopNote)
+            assertTrue("Desktop DB checkpoint must succeed", desktopDb.checkpoint())
+            id
+        }
+
+        val publicDbFile = File(publicFolder, NotallyDatabase.DATABASE_NAME)
+        assertTrue(
+            "Database file written by Desktop must exist in public folder",
+            publicDbFile.exists() && publicDbFile.length() > 0,
+        )
+
+        // 1. Verify Android's Framework SQLite driver reads the Desktop-written note & label
+        val androidReadDb =
+            NotallyDatabase.getFreshDatabase(
+                context,
+                dataInPublic = true,
+                biometricLock = BiometricLock.DISABLED,
+            )
+        try {
+            val loadedOnAndroid = runBlocking { androidReadDb.getBaseNoteDao().get(insertedId) }
+            assertNotNull("Android driver must read note written by Desktop", loadedOnAndroid)
+            assertEquals("Desktop Created Note", loadedOnAndroid!!.title)
+            assertEquals("Written by Desktop BundledSQLiteDriver", loadedOnAndroid.body)
+            assertTrue(loadedOnAndroid.pinned)
+            assertEquals("#FAAFA9", loadedOnAndroid.color)
+            assertEquals(listOf("DesktopSync"), loadedOnAndroid.labels)
+
+            val labelsOnAndroid = runBlocking { androidReadDb.getLabelDao().getAll().first() }
+            assertEquals(listOf("DesktopSync"), labelsOnAndroid.map { it.value })
+        } finally {
+            androidReadDb.close()
+        }
+
+        // 2. Launch Android MainActivity and verify the Desktop-written note renders in the UI
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        composeTestRule.waitUntil(10_000) {
+            composeTestRule
+                .onAllNodes(hasText("Desktop Created Note"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Desktop Created Note").assertIsDisplayed()
+
+        // 3. Mutate the note from Desktop, checkpoint, and verify Android reads the update
+        val desktopUpdatedTitle = "Desktop Updated Note"
+        val desktopUpdatedBody = "Updated via Desktop BundledSQLiteDriver"
+        runBlocking {
+            val current = desktopDb.getBaseNoteDao().get(insertedId)!!
+            desktopDb
+                .getBaseNoteDao()
+                .insert(current.copy(title = desktopUpdatedTitle, body = desktopUpdatedBody))
+            assertTrue("Desktop DB checkpoint after update must succeed", desktopDb.checkpoint())
+        }
+
+        val androidVerifyDb =
+            NotallyDatabase.getFreshDatabase(
+                context,
+                dataInPublic = true,
+                biometricLock = BiometricLock.DISABLED,
+            )
+        try {
+            val updatedOnAndroid = runBlocking { androidVerifyDb.getBaseNoteDao().get(insertedId) }
+            assertNotNull("Android driver must read Desktop update", updatedOnAndroid)
+            assertEquals(desktopUpdatedTitle, updatedOnAndroid!!.title)
+            assertEquals(desktopUpdatedBody, updatedOnAndroid.body)
+        } finally {
+            androidVerifyDb.close()
+        }
     }
 }

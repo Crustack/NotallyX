@@ -4,11 +4,15 @@ import android.content.Intent
 import android.view.View
 import android.view.WindowManager
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog as isComposeDialog
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,11 +21,12 @@ import com.philkes.notallyx.NotallyXApplication
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.preference.BiometricLock
 import com.philkes.notallyx.core.security.UnlockReceiver
-import com.philkes.notallyx.core.ui.extensions.setEnabledSecureFlag
 import com.philkes.notallyx.feature.main.MainActivity
+import com.philkes.notallyx.navigation.NotallyNavKey
 import com.philkes.notallyx.test.UiTestBase
 import com.philkes.notallyx.test.createBaseNote
 import com.philkes.notallyx.test.initFakeBiometric
+import com.philkes.notallyx.test.navigateTo
 import com.philkes.notallyx.test.waitUntil
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -50,17 +55,18 @@ class LockedActivityTest : UiTestBase() {
         application.locked.value = true
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-
-        val takeNoteLabel = context.getString(R.string.take_note)
-        composeTestRule.waitUntil(10_000) {
-            composeTestRule
-                .onAllNodes(hasContentDescription(takeNoteLabel))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
+        try {
+            val takeNoteLabel = context.getString(R.string.take_note)
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule
+                    .onAllNodes(hasContentDescription(takeNoteLabel))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            composeTestRule.onNodeWithContentDescription(takeNoteLabel).assertIsDisplayed()
+        } finally {
+            scenario.close()
         }
-        composeTestRule.onNodeWithContentDescription(takeNoteLabel).assertIsDisplayed()
-
-        scenario.close()
     }
 
     @Test
@@ -73,18 +79,19 @@ class LockedActivityTest : UiTestBase() {
         application.locked.value = true
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-
-        val takeNoteLabel = context.getString(R.string.take_note)
-        composeTestRule.waitUntil(10_000) {
-            composeTestRule
-                .onAllNodes(hasContentDescription(takeNoteLabel))
-                .fetchSemanticsNodes()
-                .isNotEmpty()
+        try {
+            val takeNoteLabel = context.getString(R.string.take_note)
+            composeTestRule.waitUntil(10_000) {
+                composeTestRule
+                    .onAllNodes(hasContentDescription(takeNoteLabel))
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
+            composeTestRule.onNodeWithContentDescription(takeNoteLabel).assertIsDisplayed()
+            assertFalse(application.locked.value)
+        } finally {
+            scenario.close()
         }
-        composeTestRule.onNodeWithContentDescription(takeNoteLabel).assertIsDisplayed()
-        assertFalse(application.locked.value)
-
-        scenario.close()
     }
 
     @Test
@@ -305,19 +312,33 @@ class LockedActivityTest : UiTestBase() {
         preferences.secureFlag.save(true)
 
         val scenario = ActivityScenario.launch(MainActivity::class.java)
+        try {
+            scenario.onActivity { activity ->
+                val flags = activity.window.attributes.flags
+                assertTrue((flags and WindowManager.LayoutParams.FLAG_SECURE) != 0)
+            }
 
-        scenario.onActivity { activity ->
-            val flags = activity.window.attributes.flags
-            assertTrue((flags and WindowManager.LayoutParams.FLAG_SECURE) != 0)
+            // Toggle Disallow Screenshots to Disabled via real Settings UI
+            composeTestRule.navigateTo(NotallyNavKey.Settings)
+            composeTestRule
+                .onNodeWithText(context.getString(R.string.disallow_screenshots))
+                .performScrollTo()
+                .performClick()
+            composeTestRule
+                .onNode(
+                    hasText(context.getString(R.string.disabled)) and
+                        hasAnyAncestor(isComposeDialog())
+                )
+                .performClick()
+            composeTestRule.onNodeWithText(context.getString(R.string.save)).performClick()
+
+            composeTestRule.waitUntil(10_000) { !preferences.secureFlag.value }
+            scenario.onActivity { activity ->
+                val flags = activity.window.attributes.flags
+                assertEquals(0, flags and WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        } finally {
+            scenario.close()
         }
-
-        preferences.secureFlag.save(false)
-        scenario.onActivity { activity ->
-            activity.setEnabledSecureFlag(false)
-            val flags = activity.window.attributes.flags
-            assertEquals(0, flags and WindowManager.LayoutParams.FLAG_SECURE)
-        }
-
-        scenario.close()
     }
 }

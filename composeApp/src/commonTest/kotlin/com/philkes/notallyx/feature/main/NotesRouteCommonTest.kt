@@ -11,9 +11,14 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.ascending
+import com.philkes.notallyx.core.preference.NotesSort
+import com.philkes.notallyx.core.preference.NotesSortBy
+import com.philkes.notallyx.core.preference.SortDirection
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.descending
+import com.philkes.notallyx.empty_list
 import com.philkes.notallyx.feature.main.routes.notes.NotesRoute
 import com.philkes.notallyx.grid
 import com.philkes.notallyx.list
@@ -43,7 +48,7 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
         }
 
         onNodeWithTag(TestTags.EMPTY_NOTES).assertIsDisplayed()
-        onNodeWithText("No notes yet").assertIsDisplayed()
+        onNodeWithContentDescriptionRes(Res.string.empty_list).assertIsDisplayed()
     }
 
     @Test
@@ -173,9 +178,10 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun sortNotesDialog_sortsNotesByTitle() = runUiTest {
-        insertNote(title = "Zebra Note", body = "Zebra content")
-        insertNote(title = "Apple Note", body = "Apple content")
-        insertNote(title = "Mango Note", body = "Mango content")
+        insertNote(title = "Zebra", body = "Zebra content")
+        insertNote(title = "Apple", body = "Apple content")
+        insertNote(title = "Mango", body = "Mango content")
+        var updatedSort: NotesSort? = null
 
         setContent {
             NotallyXTheme {
@@ -184,6 +190,7 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
                     onOpenNote = {},
                     onOpenList = {},
                     onOpenDrawer = {},
+                    onNotesSortChanged = { updatedSort = it },
                 )
             }
         }
@@ -193,8 +200,38 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
         onNodeWithTextRes(Res.string.ascending).performClick()
         onNodeWithTextRes(Res.string.save).performClick()
 
-        val cards = onAllNodesWithTag(TestTags.NOTE_CARD)
-        assertEquals(3, cards.fetchSemanticsNodes().size)
+        assertEquals(NotesSort(NotesSortBy.TITLE, SortDirection.ASC), updatedSort)
+        assertNoteCardsOrdered("Apple", "Mango", "Zebra")
+    }
+
+    @Test
+    fun pinnedNotes_appearBeforeUnpinnedNotesRegardlessOfSortOrder() = runUiTest {
+        insertNote(title = "Apple", body = "Unpinned A", pinned = false)
+        insertNote(title = "Banana", body = "Pinned B", pinned = true)
+        insertNote(title = "Zebra", body = "Unpinned Z", pinned = false)
+
+        setContent {
+            NotallyXTheme {
+                NotesRoute(
+                    noteDao = noteDao,
+                    notesSort = NotesSort(NotesSortBy.TITLE, SortDirection.ASC),
+                    onOpenNote = {},
+                    onOpenList = {},
+                    onOpenDrawer = {},
+                )
+            }
+        }
+
+        // Pinned "Banana" strictly precedes unpinned "Apple" and "Zebra" in ASC order
+        assertNoteCardsOrdered("Banana", "Apple", "Zebra")
+
+        // Switch sort to Title DESC; pinned "Banana" must still appear first
+        onNodeWithTag(TestTags.SETTINGS_SORTING).performClick()
+        onNodeWithTextRes(Res.string.title).performClick()
+        onNodeWithTextRes(Res.string.descending).performClick()
+        onNodeWithTextRes(Res.string.save).performClick()
+
+        assertNoteCardsOrdered("Banana", "Zebra", "Apple")
     }
 
     @Test

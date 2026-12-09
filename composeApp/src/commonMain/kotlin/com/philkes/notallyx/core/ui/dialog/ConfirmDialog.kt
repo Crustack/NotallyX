@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
+import com.philkes.notallyx.core.ui.views.TestTags
 
 @Composable
 fun ConfirmDialog(
@@ -33,7 +34,7 @@ fun ConfirmDialog(
                     onDismissRequest()
                     onConfirm()
                 },
-                modifier = Modifier.testTag("ConfirmDialog_Confirm"),
+                modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CONFIRM),
             ) {
                 Text(positiveButtonText)
             }
@@ -50,11 +51,21 @@ fun ConfirmDialog(
                         Text(neutralButtonText)
                     }
                     if (negativeButtonText.isNotEmpty()) {
-                        TextButton(onClick = onDismissRequest) { Text(negativeButtonText) }
+                        TextButton(
+                            onClick = onDismissRequest,
+                            modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CANCEL),
+                        ) {
+                            Text(negativeButtonText)
+                        }
                     }
                 }
             } else if (negativeButtonText.isNotEmpty()) {
-                TextButton(onClick = onDismissRequest) { Text(negativeButtonText) }
+                TextButton(
+                    onClick = onDismissRequest,
+                    modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CANCEL),
+                ) {
+                    Text(negativeButtonText)
+                }
             }
         },
     )

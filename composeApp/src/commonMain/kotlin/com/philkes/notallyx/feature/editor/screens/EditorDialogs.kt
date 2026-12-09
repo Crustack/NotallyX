@@ -1,8 +1,23 @@
 package com.philkes.notallyx.feature.editor.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.calculating
 import com.philkes.notallyx.cancel
@@ -17,6 +32,7 @@ import com.philkes.notallyx.core.ui.dialog.ListDialog
 import com.philkes.notallyx.core.ui.dialog.ProgressDialog
 import com.philkes.notallyx.core.ui.dialog.TextInputDialog
 import com.philkes.notallyx.core.ui.dialog.color.ColorPickerDialog
+import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.count
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.NoteViewMode
@@ -38,6 +54,8 @@ import com.philkes.notallyx.feature.editor.bottomsheet.MoreListBottomSheet
 import com.philkes.notallyx.feature.editor.bottomsheet.MoreNoteBottomSheet
 import com.philkes.notallyx.link
 import com.philkes.notallyx.please_grant_notally_audio
+import com.philkes.notallyx.save
+import com.philkes.notallyx.select_labels
 import com.philkes.notallyx.settings
 import org.jetbrains.compose.resources.stringResource
 
@@ -203,6 +221,55 @@ fun EditorDialogs(
                 onEdit = dialogState.onEdit,
                 onRemove = dialogState.onRemove,
                 onDismissRequest = onDismissRequest,
+            )
+        }
+        is EditorDialogState.SelectLabels -> {
+            val selected =
+                remember(dialogState.selectedLabels) {
+                    mutableStateListOf<String>().apply { addAll(dialogState.selectedLabels) }
+                }
+            AlertDialog(
+                onDismissRequest = onDismissRequest,
+                title = { Text(stringResource(Res.string.select_labels)) },
+                text = {
+                    Column {
+                        dialogState.allLabels.forEach { label ->
+                            val checked = selected.contains(label)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .clickable {
+                                            if (checked) selected.remove(label)
+                                            else selected.add(label)
+                                        }
+                                        .padding(vertical = 4.dp),
+                            ) {
+                                Checkbox(checked = checked, onCheckedChange = null)
+                                Text(text = label, modifier = Modifier.padding(start = 12.dp))
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            dialogState.onConfirm(selected.toList())
+                            onDismissRequest()
+                        },
+                        modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CONFIRM),
+                    ) {
+                        Text(stringResource(Res.string.save))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = onDismissRequest,
+                        modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CANCEL),
+                    ) {
+                        Text(stringResource(Res.string.cancel))
+                    }
+                },
             )
         }
         null -> {}

@@ -1,24 +1,27 @@
 package com.philkes.notallyx.viewmodel.main.fragment
 
 import android.app.Application
+import android.net.Uri
 import android.os.Environment
 import androidx.test.core.app.ApplicationProvider
-import com.philkes.notallyx.core.common.error.*
-import com.philkes.notallyx.core.common.extensions.*
-import com.philkes.notallyx.core.common.result.*
-import com.philkes.notallyx.core.database.*
-import com.philkes.notallyx.core.preference.*
+import com.philkes.notallyx.core.common.extensions.getDefaultSharedPreferences
+import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.NotallyXPreferences.Companion.EMPTY_PATH
-import com.philkes.notallyx.core.security.*
-import com.philkes.notallyx.core.ui.components.*
-import com.philkes.notallyx.core.ui.dialog.*
-import com.philkes.notallyx.core.ui.extensions.*
-import com.philkes.notallyx.core.ui.views.*
+import com.philkes.notallyx.core.preference.Theme
 import com.philkes.notallyx.data.ShadowContextImplMedia
-import com.philkes.notallyx.data.model.extensions.*
 import com.philkes.notallyx.feature.settings.SettingsAction
 import com.philkes.notallyx.feature.settings.SettingsDialogState
 import com.philkes.notallyx.feature.settings.SettingsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -28,8 +31,8 @@ import org.koin.core.context.GlobalContext
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowEnvironment
-import org.robolectric.shadows.ShadowLooper
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [ShadowContextImplMedia::class])
 class SettingsViewModelTest {
@@ -40,6 +43,7 @@ class SettingsViewModelTest {
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
         application = ApplicationProvider.getApplicationContext()
         application.getDefaultSharedPreferences().edit().clear().commit()
         NotallyXPreferences.clearInstance()
@@ -54,88 +58,103 @@ class SettingsViewModelTest {
     @After
     fun tearDown() {
         NotallyXPreferences.clearInstance()
+        Dispatchers.resetMain()
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 2000
-        while (!condition() && System.currentTimeMillis() < end) {
-            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
-            Thread.sleep(10)
-        }
-    }
+    private suspend fun <T> Flow<T>.awaitFirst(predicate: (T) -> Boolean): T =
+        withContext(Dispatchers.Default) { withTimeout(5_000) { first(predicate) } }
 
     @Test
-    fun cancelFolderSelection_restoresPreviousValidFolder() {
+    fun cancelFolderSelection_restoresPreviousValidFolder() = runTest {
         val initialFolder = preferences.backupsFolder.value
-        viewModel.showRefreshBackupsFolderAfterThemeChange = true
-        viewModel.previousBackupsFolder = initialFolder
-
-        // Simulate importing a new backup folder
-        preferences.backupsFolder.save(
+        val importedFolder =
             "content://com.android.externalstorage.documents/tree/primary%3AImported"
+
+        preferences.backupsFolder.update(importedFolder)
+
+        var requestedUri: Uri? = null
+        viewModel.refreshBackupsFolder(
+            backupFolder = importedFolder,
+            oldBackupsFolder = initialFolder,
+            askForUriPermissions = { requestedUri = it },
         )
+        assertThat(requestedUri?.toString()).isEqualTo(importedFolder)
 
-        viewModel.cancelFolderSelection(initialFolder)
-        waitUntil { preferences.backupsFolder.value == initialFolder }
+        viewModel.onAction(SettingsAction.CancelBackupsFolderSelection)
+        val restoredFolder = preferences.backupsFolder.flow.awaitFirst { it == initialFolder }
+        val uiState = viewModel.uiState.awaitFirst { it.preferences.backupsFolder == initialFolder }
 
-        assertThat(preferences.backupsFolder.value).isEqualTo(initialFolder)
-        assertThat(viewModel.showRefreshBackupsFolderAfterThemeChange).isFalse()
-        assertThat(viewModel.previousBackupsFolder).isNull()
+        assertThat(restoredFolder).isEqualTo(initialFolder)
+        assertThat(uiState.preferences.backupsFolder).isEqualTo(initialFolder)
+
+        // Subsequent cancel without a pending folder refresh must be a no-op
+        preferences.backupsFolder.update(importedFolder)
+        preferences.backupsFolder.flow.awaitFirst { it == importedFolder }
+        viewModel.onAction(SettingsAction.CancelBackupsFolderSelection)
+        assertThat(preferences.backupsFolder.value).isEqualTo(importedFolder)
     }
 
     @Test
-    fun cancelFolderSelection_disablesBackupsWhenNoValidPreviousFolder() {
-        viewModel.showRefreshBackupsFolderAfterThemeChange = true
-        viewModel.previousBackupsFolder = "content://unauthorized/tree/folder"
-
-        // Simulate importing a new backup folder
-        preferences.backupsFolder.save(
+    fun cancelFolderSelection_disablesBackupsWhenNoValidPreviousFolder() = runTest {
+        val importedFolder =
             "content://com.android.externalstorage.documents/tree/primary%3AImported"
+        val unauthorizedPreviousFolder = "content://unauthorized/tree/folder"
+
+        preferences.backupsFolder.update(importedFolder)
+        preferences.periodicBackups.update(preferences.periodicBackups.value.copy(periodInDays = 7))
+
+        var requestedUri: Uri? = null
+        viewModel.refreshBackupsFolder(
+            backupFolder = importedFolder,
+            oldBackupsFolder = unauthorizedPreviousFolder,
+            askForUriPermissions = { requestedUri = it },
         )
+        assertThat(requestedUri?.toString()).isEqualTo(importedFolder)
 
-        viewModel.cancelFolderSelection()
-        waitUntil {
-            preferences.backupsFolder.value == EMPTY_PATH &&
-                preferences.periodicBackups.value.periodInDays == 0
-        }
+        viewModel.onAction(SettingsAction.CancelBackupsFolderSelection)
+        val uiState =
+            viewModel.uiState.awaitFirst {
+                it.preferences.backupsFolder == EMPTY_PATH &&
+                    it.preferences.periodicBackups.periodInDays == 0
+            }
 
+        assertThat(uiState.preferences.backupsFolder).isEqualTo(EMPTY_PATH)
+        assertThat(uiState.preferences.periodicBackups.periodInDays).isEqualTo(0)
         assertThat(preferences.backupsFolder.value).isEqualTo(EMPTY_PATH)
         assertThat(preferences.periodicBackups.value.periodInDays).isEqualTo(0)
-        assertThat(viewModel.showRefreshBackupsFolderAfterThemeChange).isFalse()
-        assertThat(viewModel.previousBackupsFolder).isNull()
     }
 
     @Test
-    fun onAction_setTheme_updatesThemeAndDynamicColorsInUiState() {
+    fun onAction_setTheme_updatesThemeAndDynamicColorsInUiState() = runTest {
         viewModel.onAction(SettingsAction.SetTheme(Theme.DARK, true))
-        waitUntil {
-            viewModel.uiState.value.preferences.theme == Theme.DARK &&
-                viewModel.uiState.value.preferences.useDynamicColors
-        }
+        val uiState =
+            viewModel.uiState.awaitFirst {
+                it.preferences.theme == Theme.DARK && it.preferences.useDynamicColors
+            }
 
-        assertThat(viewModel.uiState.value.preferences.theme).isEqualTo(Theme.DARK)
-        assertThat(viewModel.uiState.value.preferences.useDynamicColors).isTrue()
+        assertThat(uiState.preferences.theme).isEqualTo(Theme.DARK)
+        assertThat(uiState.preferences.useDynamicColors).isTrue()
     }
 
     @Test
-    fun onAction_dialogWorkflow_setsAndDismissesActiveDialog() {
+    fun onAction_dialogWorkflow_setsAndDismissesActiveDialog() = runTest {
         assertThat(viewModel.uiState.value.activeDialog).isNull()
 
         viewModel.onAction(SettingsAction.ShowNotesViewDialog)
-        waitUntil { viewModel.uiState.value.activeDialog != null }
-        assertThat(viewModel.uiState.value.activeDialog)
+        val openedState = viewModel.uiState.awaitFirst { it.activeDialog != null }
+        assertThat(openedState.activeDialog)
             .isInstanceOf(SettingsDialogState.SingleSelection::class.java)
 
         viewModel.onAction(SettingsAction.DismissDialog)
-        waitUntil { viewModel.uiState.value.activeDialog == null }
-        assertThat(viewModel.uiState.value.activeDialog).isNull()
+        val dismissedState = viewModel.uiState.awaitFirst { it.activeDialog == null }
+        assertThat(dismissedState.activeDialog).isNull()
     }
 
     @Test
-    fun onAction_updateAutoRemoveDays_updatesPreference() {
+    fun onAction_updateAutoRemoveDays_updatesPreference() = runTest {
         viewModel.onAction(SettingsAction.UpdateAutoRemoveDays(7))
-        waitUntil { preferences.autoRemoveDeletedNotesAfterDays.value == 7 }
+        val updatedDays = preferences.autoRemoveDeletedNotesAfterDays.flow.awaitFirst { it == 7 }
 
-        assertThat(preferences.autoRemoveDeletedNotesAfterDays.value).isEqualTo(7)
+        assertThat(updatedDays).isEqualTo(7)
     }
 }

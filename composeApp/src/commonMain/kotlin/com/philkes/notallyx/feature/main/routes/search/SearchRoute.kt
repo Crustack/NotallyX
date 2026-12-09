@@ -21,11 +21,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.philkes.notallyx.Res
+import com.philkes.notallyx.back
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.search
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,7 +56,8 @@ fun SearchRoute(
                 notes.filter { note ->
                     note.title.contains(keyword, ignoreCase = true) ||
                         note.body.contains(keyword, ignoreCase = true) ||
-                        note.items.any { it.body.contains(keyword, ignoreCase = true) }
+                        note.items.any { it.body.contains(keyword, ignoreCase = true) } ||
+                        note.labels.any { it.contains(keyword, ignoreCase = true) }
                 }
             }
         }
@@ -72,10 +77,18 @@ fun SearchRoute(
         modifier = modifier.fillMaxSize().testTag(TestTags.NAV_SEARCH),
         topBar = {
             TopAppBar(
-                title = { Text("Search", style = MaterialTheme.typography.titleMedium) },
+                title = {
+                    Text(
+                        stringResource(Res.string.search),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(Res.string.back),
+                        )
                     }
                 },
                 colors =

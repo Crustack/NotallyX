@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.LabelOff
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -45,7 +46,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -53,12 +54,15 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.contains
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import com.philkes.notallyx.Res
+import com.philkes.notallyx.archived
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.DesktopPathProvider
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.deleted
 import com.philkes.notallyx.feature.editor.EditListRoute
 import com.philkes.notallyx.feature.editor.EditNoteRoute
 import com.philkes.notallyx.feature.labels.LabelsRoute
@@ -70,13 +74,20 @@ import com.philkes.notallyx.feature.main.routes.search.SearchRoute
 import com.philkes.notallyx.feature.reminder.RemindersRoute
 import com.philkes.notallyx.feature.settings.SettingsRoute
 import com.philkes.notallyx.feature.settings.toNoteCardDisplayConfig
+import com.philkes.notallyx.labels
 import com.philkes.notallyx.navigation.ListDetailScene
 import com.philkes.notallyx.navigation.LocalNavigator
 import com.philkes.notallyx.navigation.Navigator
 import com.philkes.notallyx.navigation.NotallyNavKey
 import com.philkes.notallyx.navigation.rememberListDetailSceneStrategy
 import com.philkes.notallyx.navigation.rememberNavigationState
+import com.philkes.notallyx.notes
+import com.philkes.notallyx.reminders
+import com.philkes.notallyx.search
+import com.philkes.notallyx.settings
+import com.philkes.notallyx.unlabeled
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import org.koin.core.context.GlobalContext
 
 @Composable
@@ -99,12 +110,13 @@ fun DesktopNavDisplay(
 
     val noteDao = remember(database) { database.getBaseNoteDao() }
     val labelDao = remember(database) { database.getLabelDao() }
+    val commonDao = remember(database) { database.getCommonDao() }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
 
     val keyboardModifier =
-        Modifier.focusRequester(focusRequester).focusable().onKeyEvent { event ->
+        Modifier.focusRequester(focusRequester).focusable().onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown) {
                 if ((event.isCtrlPressed || event.isMetaPressed) && event.key == Key.N) {
                     navigator.navigate(NotallyNavKey.EditNote(noteId = 0L))
@@ -124,7 +136,7 @@ fun DesktopNavDisplay(
             }
         }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(navigator.currentRoute) {
         try {
             focusRequester.requestFocus()
         } catch (_: Exception) {}
@@ -146,7 +158,7 @@ fun DesktopNavDisplay(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Description, contentDescription = null) },
-                        label = { Text("Notes") },
+                        label = { Text(stringResource(Res.string.notes)) },
                         selected = navigator.currentTopLevelRoute == NotallyNavKey.Notes,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Notes)
@@ -157,7 +169,7 @@ fun DesktopNavDisplay(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                        label = { Text("Search") },
+                        label = { Text(stringResource(Res.string.search)) },
                         selected = navigator.currentRoute is NotallyNavKey.Search,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Search())
@@ -168,7 +180,7 @@ fun DesktopNavDisplay(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null) },
-                        label = { Text("Labels") },
+                        label = { Text(stringResource(Res.string.labels)) },
                         selected = navigator.currentTopLevelRoute == NotallyNavKey.Labels,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Labels)
@@ -178,8 +190,19 @@ fun DesktopNavDisplay(
                     )
 
                     NavigationDrawerItem(
+                        icon = { Icon(Icons.Default.LabelOff, contentDescription = null) },
+                        label = { Text(stringResource(Res.string.unlabeled)) },
+                        selected = navigator.currentTopLevelRoute == NotallyNavKey.Unlabeled,
+                        onClick = {
+                            navigator.navigate(NotallyNavKey.Unlabeled)
+                            scope.launch { drawerState.close() }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                    )
+
+                    NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Notifications, contentDescription = null) },
-                        label = { Text("Reminders") },
+                        label = { Text(stringResource(Res.string.reminders)) },
                         selected = navigator.currentTopLevelRoute == NotallyNavKey.Reminders,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Reminders)
@@ -190,7 +213,7 @@ fun DesktopNavDisplay(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Archive, contentDescription = null) },
-                        label = { Text("Archive") },
+                        label = { Text(stringResource(Res.string.archived)) },
                         selected = navigator.currentTopLevelRoute == NotallyNavKey.Archived,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Archived)
@@ -201,7 +224,7 @@ fun DesktopNavDisplay(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Delete, contentDescription = null) },
-                        label = { Text("Trash") },
+                        label = { Text(stringResource(Res.string.deleted)) },
                         selected = navigator.currentTopLevelRoute == NotallyNavKey.Deleted,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Deleted)
@@ -212,7 +235,7 @@ fun DesktopNavDisplay(
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text("Settings") },
+                        label = { Text(stringResource(Res.string.settings)) },
                         selected = navigator.currentTopLevelRoute == NotallyNavKey.Settings,
                         onClick = {
                             navigator.navigate(NotallyNavKey.Settings)
@@ -235,6 +258,10 @@ fun DesktopNavDisplay(
                                 noteDao = noteDao,
                                 displayConfig = displayConfig,
                                 isGrid = preferences.notesView == NotesView.GRID,
+                                notesSort = preferences.notesSort,
+                                onNotesSortChanged = { sort ->
+                                    preferencesStore.updatePreferences { it.copy(notesSort = sort) }
+                                },
                                 onToggleGrid = { isGrid ->
                                     preferencesStore.updatePreferences {
                                         it.copy(
@@ -312,6 +339,7 @@ fun DesktopNavDisplay(
                         entry<NotallyNavKey.Labels>(metadata = ListDetailScene.topLevel()) {
                             LabelsRoute(
                                 labelDao = labelDao,
+                                commonDao = commonDao,
                                 onBack = { navigator.goBack() },
                                 onLabelClick = { label ->
                                     navigator.navigate(NotallyNavKey.Search(initialLabel = label))
@@ -371,6 +399,7 @@ fun DesktopNavDisplay(
                             EditNoteRoute(
                                 key = key,
                                 noteDao = noteDao,
+                                labelDao = labelDao,
                                 onBack = { navigator.goBack() },
                             )
                         }
@@ -380,6 +409,7 @@ fun DesktopNavDisplay(
                             EditListRoute(
                                 key = key,
                                 noteDao = noteDao,
+                                labelDao = labelDao,
                                 onBack = { navigator.goBack() },
                             )
                         }

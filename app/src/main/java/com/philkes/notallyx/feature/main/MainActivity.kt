@@ -225,7 +225,10 @@ class MainActivity : LockedActivity() {
     }
 
     private fun checkForMigrations(savedInstanceState: Bundle?) {
-        val proceed: () -> Unit = { mainActivityViewModel.startObserving() }
+        val proceed: () -> Unit = {
+            mainActivityViewModel.startObserving()
+            (application as? com.philkes.notallyx.NotallyXApplication)?.restorePinnedNotifications()
+        }
         if (preferences.dataSchemaId.value < LATEST_DATA_SCHEMA) {
             lifecycleScope.launch {
                 setMigrationProgress(MigrationProgress(R.string.migrating_data))

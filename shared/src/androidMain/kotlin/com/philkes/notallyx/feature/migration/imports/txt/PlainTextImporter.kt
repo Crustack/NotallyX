@@ -1,6 +1,7 @@
 package com.philkes.notallyx.feature.migration.imports.txt
 
 import android.app.Application
+import android.content.ContentResolver
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.philkes.notallyx.core.common.extensions.MIME_TYPE_JSON
@@ -95,9 +96,12 @@ class PlainTextImporter : ExternalImporter {
             }
         }
         val file =
-            if (source.pathSegments.firstOrNull() == "tree") {
-                DocumentFile.fromTreeUri(app, source)
-            } else DocumentFile.fromSingleUri(app, source)
+            when {
+                source.scheme == ContentResolver.SCHEME_FILE ->
+                    source.path?.let { DocumentFile.fromFile(File(it)) }
+                source.pathSegments.firstOrNull() == "tree" -> DocumentFile.fromTreeUri(app, source)
+                else -> DocumentFile.fromSingleUri(app, source)
+            }
         file?.let { readTxtFiles(it) }
         return Pair(notes, null)
     }

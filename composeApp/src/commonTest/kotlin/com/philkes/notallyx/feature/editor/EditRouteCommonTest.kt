@@ -1,12 +1,22 @@
 package com.philkes.notallyx.feature.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
@@ -20,6 +30,7 @@ import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.edit
 import com.philkes.notallyx.italic
+import com.philkes.notallyx.labels
 import com.philkes.notallyx.link
 import com.philkes.notallyx.monospace
 import com.philkes.notallyx.next
@@ -29,8 +40,10 @@ import com.philkes.notallyx.redo
 import com.philkes.notallyx.save
 import com.philkes.notallyx.search
 import com.philkes.notallyx.strikethrough
+import com.philkes.notallyx.tap_for_more_options
 import com.philkes.notallyx.test.CommonComposeUiTestBase
 import com.philkes.notallyx.undo
+import com.philkes.notallyx.unpin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -59,6 +72,7 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
         onNodeWithTag(TestTags.NOTE_BODY_INPUT).performTextInput("Buy milk, bread, and apples.")
 
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
 
         assertTrue("Expected onBack to be called after saving note", backCalled)
 
@@ -86,11 +100,15 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Initial Title").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertTextContains("Initial Title")
         onNodeWithTag(TestTags.NOTE_BODY_INPUT).assertTextContains("Initial Body")
 
         onNodeWithTag(TestTags.NOTE_BODY_INPUT).performTextInput(" with appended text")
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
 
         assertTrue("Expected onBack callback", backCalled)
 
@@ -103,8 +121,8 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
     }
 
     @Test
-    fun deleteExistingNote_removesFromDatabaseAfterConfirmation() = runUiTest {
-        val noteId = insertNote(title = "Note to delete", body = "Delete me")
+    fun deleteExistingNote_movesNoteToTrash() = runUiTest {
+        val noteId = insertNote(title = "Note to trash", body = "Move me to trash")
         var backCalled = false
 
         setContent {
@@ -117,11 +135,56 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Note to trash").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertTextContains("Note to trash")
+
         onNodeWithTag(TestTags.DELETE_NOTE_BUTTON).performClick()
-        onNodeWithTag("ConfirmDialog_Confirm").performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
 
-        assertTrue("Expected onBack to be called after deleting note", backCalled)
+        assertTrue("Expected onBack to be called after moving note to trash", backCalled)
+
+        runBlocking {
+            val note = noteDao.get(noteId)
+            assertNotNull(note)
+            assertEquals(Folder.DELETED, note?.folder)
+        }
+    }
+
+    @Test
+    fun deleteTrashedNote_removesFromDatabaseAfterConfirmation() = runUiTest {
+        val noteId =
+            insertNote(
+                title = "Trashed note to delete",
+                body = "Delete me permanently",
+                folder = Folder.DELETED,
+            )
+        var backCalled = false
+
+        setContent {
+            NotallyXTheme {
+                EditNoteRoute(
+                    noteId = noteId,
+                    noteDao = noteDao,
+                    onBack = { backCalled = true },
+                )
+            }
+        }
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Trashed note to delete").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertTextContains("Trashed note to delete")
+
+        onNodeWithTag(TestTags.DELETE_NOTE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
+
+        assertTrue("Expected onBack to be called after permanently deleting note", backCalled)
 
         runBlocking {
             val note = noteDao.get(noteId)
@@ -133,18 +196,31 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
     fun pinAndUnpinNote_persistsPinStateToDatabase() = runUiTest {
         val noteId = insertNote(title = "Pin Test", body = "Testing pin", pinned = false)
         var backCalled = false
+        var openEditor by mutableStateOf(true)
+        var editorKey by mutableStateOf(0)
 
         setContent {
             NotallyXTheme {
-                EditNoteRoute(
-                    noteId = noteId,
-                    noteDao = noteDao,
-                    onBack = { backCalled = true },
-                )
+                if (openEditor) {
+                    key(editorKey) {
+                        EditNoteRoute(
+                            noteId = noteId,
+                            noteDao = noteDao,
+                            onBack = { backCalled = true },
+                        )
+                    }
+                }
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Pin Test").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertTextContains("Pin Test")
+
+        // Pin the note and save
         onNodeWithContentDescriptionRes(Res.string.pin).performClick()
+        onNodeWithContentDescriptionRes(Res.string.unpin).assertIsDisplayed()
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
 
@@ -152,6 +228,27 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             val note = noteDao.get(noteId)
             assertNotNull(note)
             assertEquals(true, note?.pinned)
+        }
+
+        // Reopen the note, verify pinned state loaded, then unpin and save
+        openEditor = false
+        waitForIdle()
+        backCalled = false
+        editorKey++
+        openEditor = true
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithContentDescriptionRes(Res.string.unpin).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithContentDescriptionRes(Res.string.unpin).performClick()
+        onNodeWithContentDescriptionRes(Res.string.pin).assertIsDisplayed()
+        onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
+
+        runBlocking {
+            val note = noteDao.get(noteId)
+            assertNotNull(note)
+            assertEquals(false, note?.pinned)
         }
     }
 
@@ -170,6 +267,9 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Color Test").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithTag(TestTags.COLOR_PICKER_BUTTON).performClick()
         onNodeWithContentDescription(Color.CORAL.toColorString()).performClick()
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
@@ -343,6 +443,9 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Search In Note").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithContentDescriptionRes(Res.string.search).performClick()
         onNodeWithContentDescriptionRes(Res.string.search).performTextInput("apple")
 
@@ -360,11 +463,14 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun noteLabelsAssignment_persistsToDatabase() = runUiTest {
+        insertLabel("Personal")
+        insertLabel("Finance")
+        insertLabel("Work")
         val noteId =
             insertNote(
                 title = "Labeled Note",
                 body = "Content",
-                labels = listOf("Personal", "Finance"),
+                labels = listOf("Personal"),
             )
         var backCalled = false
 
@@ -373,13 +479,39 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
                 EditNoteRoute(
                     noteId = noteId,
                     noteDao = noteDao,
+                    labelDao = labelDao,
                     onBack = { backCalled = true },
                 )
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Personal").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Personal").assertIsDisplayed()
-        onNodeWithText("Finance").assertIsDisplayed()
+
+        // Open More options -> Labels dialog and toggle labels via UI
+        onNodeWithContentDescriptionRes(Res.string.tap_for_more_options).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTextRes(Res.string.labels).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTextRes(Res.string.labels).performScrollTo().performClick()
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Add "Work" and remove "Personal"
+        onNode(hasText("Work") and hasAnyAncestor(isDialog())).performClick()
+        onNode(hasText("Personal") and hasAnyAncestor(isDialog())).performClick()
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).performClick()
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).fetchSemanticsNodes().isEmpty()
+        }
+
+        onNodeWithText("Work").assertIsDisplayed()
+        onNodeWithText("Personal").assertDoesNotExist()
 
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
@@ -387,7 +519,7 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
         runBlocking {
             val note = noteDao.get(noteId)
             assertNotNull(note)
-            assertEquals(listOf("Personal", "Finance"), note?.labels)
+            assertEquals(listOf("Work"), note?.labels)
         }
     }
 }

@@ -6,9 +6,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.philkes.notallyx.Res
 import com.philkes.notallyx.core.ui.components.SampleNotes
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.empty_list
 import com.philkes.notallyx.feature.labels.LabelData
 import com.philkes.notallyx.feature.labels.LabelsAction
 import com.philkes.notallyx.feature.labels.LabelsScreen
@@ -43,7 +45,7 @@ class NotesGridScreenTest : CommonComposeUiTestBase() {
         }
 
         onNodeWithTag(TestTags.EMPTY_NOTES).assertIsDisplayed()
-        onNodeWithText("No notes yet").assertIsDisplayed()
+        onNodeWithContentDescriptionRes(Res.string.empty_list).assertIsDisplayed()
     }
 
     @Test
@@ -158,6 +160,6 @@ class NotesGridScreenTest : CommonComposeUiTestBase() {
             }
         }
 
-        onNodeWithTag("ConfirmDialog_Confirm").assertIsDisplayed()
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).assertIsDisplayed()
     }
 }

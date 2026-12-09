@@ -53,7 +53,7 @@ fun UnlabeledRoute(
         }
 
     Scaffold(
-        modifier = modifier.fillMaxSize().testTag(TestTags.NAV_NOTES),
+        modifier = modifier.fillMaxSize().testTag(TestTags.NAV_UNLABELED),
         topBar = {
             TopAppBar(
                 title = {
@@ -65,7 +65,10 @@ fun UnlabeledRoute(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag(TestTags.NAVIGATION),
+                    ) {
                         Icon(Icons.Default.Menu, contentDescription = "Menu")
                     }
                 },

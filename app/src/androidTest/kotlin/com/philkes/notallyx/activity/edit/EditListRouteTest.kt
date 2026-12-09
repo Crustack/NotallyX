@@ -21,9 +21,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -54,20 +56,21 @@ class EditListRouteTest : UiTestBase() {
     private fun SemanticsNodeInteraction.scrollToIfNeeded(): SemanticsNodeInteraction {
         try {
             performScrollTo()
-        } catch (ignored: Throwable) {
-            // Ignore if node is already fully visible or parent has no scroll action
+        } catch (_: AssertionError) {
+            // Node has no scrollable ancestor or is already visible
+        } catch (_: IllegalStateException) {
+            // Parent does not support ScrollTo semantics
         }
         return this
     }
 
     private fun ComposeTestRule.scrollToTop() {
-        try {
-            onNode(hasScrollAction()).performTouchInput {
+        val scrollables = onAllNodes(hasScrollAction()).fetchSemanticsNodes()
+        if (scrollables.isNotEmpty()) {
+            onAllNodes(hasScrollAction()).onFirst().performTouchInput {
                 repeat(5) { swipeDown(startY = centerY, endY = bottom - 10f) }
             }
             waitForIdle()
-        } catch (ignored: Throwable) {
-            // Ignore if no scroll container is active
         }
     }
 
@@ -191,8 +194,18 @@ class EditListRouteTest : UiTestBase() {
 
         // Test pressing Enter key to create empty item, then Backspace to delete it and return
         // focus to "Bananas"
+        val itemCountBeforeEmpty =
+            composeTestRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size
         composeTestRule.onAllNodes(hasSetTextAction()).onLast().performImeAction()
         composeTestRule.onAllNodes(hasSetTextAction()).onLast().assertIsFocused()
+        composeTestRule.onAllNodes(hasSetTextAction()).onLast().performKeyInput {
+            pressKey(androidx.compose.ui.input.key.Key.Backspace)
+        }
+        composeTestRule.waitUntil(5_000) {
+            composeTestRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size ==
+                itemCountBeforeEmpty
+        }
+        composeTestRule.onAllNodes(itemNode("Bananas")).onFirst().assertIsFocused()
 
         composeTestRule.onNodeWithText(addItemLabel).scrollToIfNeeded().performClick()
         composeTestRule.onAllNodes(hasSetTextAction()).onLast().assertIsFocused()

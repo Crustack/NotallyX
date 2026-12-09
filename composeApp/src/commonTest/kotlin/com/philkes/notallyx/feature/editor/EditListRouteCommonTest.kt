@@ -1,9 +1,18 @@
 package com.philkes.notallyx.feature.editor
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.check_all_items
@@ -66,6 +76,7 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
         onNodeWithText("Eggs").assertIsDisplayed()
 
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
 
         assertTrue("Expected onBack to be called after saving checklist", backCalled)
 
@@ -85,47 +96,11 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun editExistingList_togglesItemAndDeletesItem() = runUiTest {
-        val now = System.currentTimeMillis()
-        val listNote =
-            BaseNote(
-                id = 0L,
-                type = Type.LIST,
-                folder = Folder.NOTES,
-                color = BaseNote.COLOR_DEFAULT,
+        val noteId =
+            insertChecklistNote(
                 title = "Packing List",
-                pinned = false,
-                timestamp = now,
-                modifiedTimestamp = now,
-                labels = emptyList(),
-                body = "",
-                spans = emptyList(),
-                items =
-                    listOf(
-                        ListItem(
-                            id = 0,
-                            body = "Passport",
-                            checked = false,
-                            isChild = false,
-                            order = 0,
-                            children = mutableListOf(),
-                        ),
-                        ListItem(
-                            id = 1,
-                            body = "Extra Shoes",
-                            checked = false,
-                            isChild = false,
-                            order = 1,
-                            children = mutableListOf(),
-                        ),
-                    ),
-                images = emptyList(),
-                files = emptyList(),
-                audios = emptyList(),
-                reminders = emptyList(),
-                viewMode = NoteViewMode.EDIT,
-                isPinnedToStatus = false,
+                itemBodies = listOf("Passport", "Extra Shoes"),
             )
-        val noteId = runBlocking { noteDao.insert(listNote) }
         var backCalled = false
 
         setContent {
@@ -138,6 +113,9 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Passport").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Passport").assertIsDisplayed()
         onNodeWithText("Extra Shoes").assertIsDisplayed()
 
@@ -162,40 +140,13 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
     }
 
     @Test
-    fun deleteExistingList_removesFromDatabaseAfterConfirmation() = runUiTest {
-        val now = System.currentTimeMillis()
-        val listNote =
-            BaseNote(
-                id = 0L,
-                type = Type.LIST,
+    fun deleteExistingList_movesListToTrash() = runUiTest {
+        val noteId =
+            insertChecklistNote(
+                title = "Checklist to trash",
+                itemBodies = listOf("Item 1"),
                 folder = Folder.NOTES,
-                color = BaseNote.COLOR_DEFAULT,
-                title = "Checklist to delete",
-                pinned = false,
-                timestamp = now,
-                modifiedTimestamp = now,
-                labels = emptyList(),
-                body = "",
-                spans = emptyList(),
-                items =
-                    listOf(
-                        ListItem(
-                            id = 0,
-                            body = "Item 1",
-                            checked = false,
-                            isChild = false,
-                            order = 0,
-                            children = mutableListOf(),
-                        )
-                    ),
-                images = emptyList(),
-                files = emptyList(),
-                audios = emptyList(),
-                reminders = emptyList(),
-                viewMode = NoteViewMode.EDIT,
-                isPinnedToStatus = false,
             )
-        val noteId = runBlocking { noteDao.insert(listNote) }
         var backCalled = false
 
         setContent {
@@ -208,8 +159,53 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Item 1").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Item 1").assertIsDisplayed()
+
         onNodeWithTag(TestTags.DELETE_NOTE_BUTTON).performClick()
-        onNodeWithTag("ConfirmDialog_Confirm").performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
+
+        assertTrue("Expected onBack to be called after moving checklist to trash", backCalled)
+
+        runBlocking {
+            val note = noteDao.get(noteId)
+            assertNotNull(note)
+            assertEquals(Folder.DELETED, note?.folder)
+        }
+    }
+
+    @Test
+    fun deleteTrashedList_removesFromDatabaseAfterConfirmation() = runUiTest {
+        val noteId =
+            insertChecklistNote(
+                title = "Trashed checklist",
+                itemBodies = listOf("Item 1"),
+                folder = Folder.DELETED,
+            )
+        var backCalled = false
+
+        setContent {
+            NotallyXTheme {
+                EditListRoute(
+                    noteId = noteId,
+                    noteDao = noteDao,
+                    onBack = { backCalled = true },
+                )
+            }
+        }
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Item 1").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Item 1").assertIsDisplayed()
+
+        onNodeWithTag(TestTags.DELETE_NOTE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
 
         assertTrue("Expected onBack to be called after deleting checklist", backCalled)
@@ -222,39 +218,11 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun pinAndColorChecklist_persistsToDatabase() = runUiTest {
-        val now = System.currentTimeMillis()
-        val listNote =
-            BaseNote(
-                id = 0L,
-                type = Type.LIST,
-                folder = Folder.NOTES,
-                color = BaseNote.COLOR_DEFAULT,
+        val noteId =
+            insertChecklistNote(
                 title = "Shopping List",
-                pinned = false,
-                timestamp = now,
-                modifiedTimestamp = now,
-                labels = emptyList(),
-                body = "",
-                spans = emptyList(),
-                items =
-                    listOf(
-                        ListItem(
-                            id = 0,
-                            body = "Milk",
-                            checked = false,
-                            isChild = false,
-                            order = 0,
-                            children = mutableListOf(),
-                        )
-                    ),
-                images = emptyList(),
-                files = emptyList(),
-                audios = emptyList(),
-                reminders = emptyList(),
-                viewMode = NoteViewMode.EDIT,
-                isPinnedToStatus = false,
+                itemBodies = listOf("Milk"),
             )
-        val noteId = runBlocking { noteDao.insert(listNote) }
         var backCalled = false
 
         setContent {
@@ -267,6 +235,9 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Shopping List").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertTextContains("Shopping List")
         onNodeWithContentDescriptionRes(Res.string.pin).performClick()
         onNodeWithTag(TestTags.COLOR_PICKER_BUTTON).performClick()
@@ -284,55 +255,11 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun checklistBulkActions_checkAllUncheckAllDeleteChecked() = runUiTest {
-        val now = System.currentTimeMillis()
-        val listNote =
-            BaseNote(
-                id = 0L,
-                type = Type.LIST,
-                folder = Folder.NOTES,
-                color = BaseNote.COLOR_DEFAULT,
+        val noteId =
+            insertChecklistNote(
                 title = "Bulk Actions List",
-                pinned = false,
-                timestamp = now,
-                modifiedTimestamp = now,
-                labels = emptyList(),
-                body = "",
-                spans = emptyList(),
-                items =
-                    listOf(
-                        ListItem(
-                            id = 0,
-                            body = "Alpha",
-                            checked = false,
-                            isChild = false,
-                            order = 0,
-                            children = mutableListOf(),
-                        ),
-                        ListItem(
-                            id = 1,
-                            body = "Beta",
-                            checked = false,
-                            isChild = false,
-                            order = 1,
-                            children = mutableListOf(),
-                        ),
-                        ListItem(
-                            id = 2,
-                            body = "Gamma",
-                            checked = false,
-                            isChild = false,
-                            order = 2,
-                            children = mutableListOf(),
-                        ),
-                    ),
-                images = emptyList(),
-                files = emptyList(),
-                audios = emptyList(),
-                reminders = emptyList(),
-                viewMode = NoteViewMode.EDIT,
-                isPinnedToStatus = false,
+                itemBodies = listOf("Alpha", "Beta", "Gamma"),
             )
-        val noteId = runBlocking { noteDao.insert(listNote) }
         var backCalled = false
 
         setContent {
@@ -345,9 +272,16 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Alpha").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Alpha").assertIsDisplayed()
+        listOf("Alpha", "Beta", "Gamma").forEach { itemBody ->
+            onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription(itemBody))
+                .assertIsOff()
+        }
 
-        // Check all
+        // Check all and assert every checkbox transitions to checked
         onNodeWithContentDescriptionRes(Res.string.tap_for_more_options).performClick()
         waitUntil {
             onAllNodesWithTextRes(Res.string.check_all_items).fetchSemanticsNodes().isNotEmpty()
@@ -356,8 +290,12 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
         waitUntil {
             onAllNodesWithTextRes(Res.string.check_all_items).fetchSemanticsNodes().isEmpty()
         }
+        listOf("Alpha", "Beta", "Gamma").forEach { itemBody ->
+            onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription(itemBody))
+                .assertIsOn()
+        }
 
-        // Uncheck all
+        // Uncheck all and assert every checkbox transitions back to unchecked
         onNodeWithContentDescriptionRes(Res.string.tap_for_more_options).performClick()
         waitUntil {
             onAllNodesWithTextRes(Res.string.uncheck_all_items).fetchSemanticsNodes().isNotEmpty()
@@ -366,9 +304,20 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
         waitUntil {
             onAllNodesWithTextRes(Res.string.uncheck_all_items).fetchSemanticsNodes().isEmpty()
         }
+        listOf("Alpha", "Beta", "Gamma").forEach { itemBody ->
+            onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription(itemBody))
+                .assertIsOff()
+        }
 
-        // Check Alpha only
-        onAllNodesWithTag(TestTags.CHECKLIST_ITEM_CHECKBOX)[0].performClick()
+        // Check Alpha only and assert selective checked state
+        onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription("Alpha"))
+            .performClick()
+        onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription("Alpha"))
+            .assertIsOn()
+        onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription("Beta"))
+            .assertIsOff()
+        onNode(hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and hasContentDescription("Gamma"))
+            .assertIsOff()
 
         // Delete checked items
         onNodeWithContentDescriptionRes(Res.string.tap_for_more_options).performClick()
@@ -381,6 +330,9 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
         waitUntil {
             onAllNodesWithTextRes(Res.string.delete_checked_items).fetchSemanticsNodes().isEmpty()
         }
+        onNodeWithText("Alpha").assertDoesNotExist()
+        onNodeWithText("Beta").assertIsDisplayed()
+        onNodeWithText("Gamma").assertIsDisplayed()
 
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
@@ -395,60 +347,53 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun parentChildIndentation_swipesIndentAndOutdent() = runUiTest {
-        val now = System.currentTimeMillis()
-        val listNote =
-            BaseNote(
-                id = 0L,
-                type = Type.LIST,
-                folder = Folder.NOTES,
-                color = BaseNote.COLOR_DEFAULT,
+        val noteId =
+            insertChecklistNote(
                 title = "Indentation List",
-                pinned = false,
-                timestamp = now,
-                modifiedTimestamp = now,
-                labels = emptyList(),
-                body = "",
-                spans = emptyList(),
-                items =
-                    listOf(
-                        ListItem(
-                            id = 0,
-                            body = "Parent Item",
-                            checked = false,
-                            isChild = false,
-                            order = 0,
-                            children = mutableListOf(),
-                        ),
-                        ListItem(
-                            id = 1,
-                            body = "Child Item",
-                            checked = false,
-                            isChild = false,
-                            order = 1,
-                            children = mutableListOf(),
-                        ),
-                    ),
-                images = emptyList(),
-                files = emptyList(),
-                audios = emptyList(),
-                reminders = emptyList(),
-                viewMode = NoteViewMode.EDIT,
-                isPinnedToStatus = false,
+                itemBodies = listOf("Parent Item", "Child Item"),
             )
-        val noteId = runBlocking { noteDao.insert(listNote) }
         var backCalled = false
+        var openEditor by mutableStateOf(true)
+        var editorKey by mutableStateOf(0)
 
         setContent {
             NotallyXTheme {
-                EditListRoute(
-                    noteId = noteId,
-                    noteDao = noteDao,
-                    onBack = { backCalled = true },
-                )
+                if (openEditor) {
+                    key(editorKey) {
+                        EditListRoute(
+                            noteId = noteId,
+                            noteDao = noteDao,
+                            onBack = { backCalled = true },
+                        )
+                    }
+                }
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Child Item").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Child Item").assertIsDisplayed()
+        val initialCheckboxLeft =
+            onNode(
+                    hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and
+                        hasContentDescription("Child Item")
+                )
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .left
+
+        // Swipe right to indent "Child Item"
         onNodeWithText("Child Item").performTouchInput { swipeRight() }
+        waitUntil(timeoutMillis = 5_000) {
+            onNode(
+                    hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and
+                        hasContentDescription("Child Item")
+                )
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .left > initialCheckboxLeft
+        }
 
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
@@ -457,6 +402,36 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             val note = noteDao.get(noteId)
             assertNotNull(note)
             assertEquals(true, note?.items?.get(1)?.isChild)
+        }
+
+        // Reopen and swipe left to outdent "Child Item"
+        openEditor = false
+        waitForIdle()
+        backCalled = false
+        editorKey++
+        openEditor = true
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.CHECKLIST_ITEM_CHECKBOX).fetchSemanticsNodes().size == 2
+        }
+        onNodeWithText("Child Item").performTouchInput { swipeLeft() }
+        waitUntil(timeoutMillis = 5_000) {
+            onNode(
+                    hasTestTag(TestTags.CHECKLIST_ITEM_CHECKBOX) and
+                        hasContentDescription("Child Item")
+                )
+                .fetchSemanticsNode()
+                .boundsInRoot
+                .left <= initialCheckboxLeft
+        }
+
+        onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
+
+        runBlocking {
+            val note = noteDao.get(noteId)
+            assertNotNull(note)
+            assertEquals(false, note?.items?.get(1)?.isChild)
         }
     }
 
@@ -481,15 +456,29 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             onAllNodesWithTag(TestTags.CHECKLIST_ITEM_INPUT)[i - 1].performTextInput("Item $i")
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Item 1").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Item 1").assertIsDisplayed()
         onNodeWithText("Item 4").assertIsDisplayed()
 
-        // Undo 2 item creations
-        onNodeWithContentDescriptionRes(Res.string.undo).performClick()
-        onNodeWithContentDescriptionRes(Res.string.undo).performClick()
+        // Each item creation consists of 2 recorded actions (add + text input):
+        // Undo 4 actions to roll back Item 4 and Item 3 completely
+        repeat(4) { onNodeWithContentDescriptionRes(Res.string.undo).performClick() }
 
-        // Redo 1 item creation
-        onNodeWithContentDescriptionRes(Res.string.redo).performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Item 1").fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Item 1").assertIsDisplayed()
+        onNodeWithText("Item 2").assertIsDisplayed()
+        onNodeWithText("Item 3").assertDoesNotExist()
+        onNodeWithText("Item 4").assertDoesNotExist()
+
+        // Redo 2 actions to restore Item 3 (add + text input)
+        repeat(2) { onNodeWithContentDescriptionRes(Res.string.redo).performClick() }
+
+        onNodeWithText("Item 3").assertIsDisplayed()
+        onNodeWithText("Item 4").assertDoesNotExist()
 
         onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
         waitUntil(timeoutMillis = 5_000) { backCalled }
@@ -498,7 +487,8 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             val notes = noteDao.getByFolder(Folder.NOTES).first()
             val note = notes.first { it.title == "Deep Undo List" }
             assertNotNull(note)
-            assertTrue("Expected at least 1 item", note.items.isNotEmpty())
+            assertEquals(3, note.items.size)
+            assertEquals(listOf("Item 1", "Item 2", "Item 3"), note.items.map { it.body })
         }
     }
 
@@ -557,6 +547,9 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Buy coffee").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Buy coffee").assertIsDisplayed()
 
         onNodeWithContentDescriptionRes(Res.string.tap_for_more_options).performClick()

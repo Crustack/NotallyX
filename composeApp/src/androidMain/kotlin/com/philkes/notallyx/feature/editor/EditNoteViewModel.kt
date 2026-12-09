@@ -462,8 +462,15 @@ class EditNoteViewModel(
 
     private fun init(key: NotallyNavKey.EditNote) {
         viewModelScope.launch {
-            if (isInitialized && (key.noteId == null || key.noteId == id)) {
-                return@launch
+            if (isInitialized) {
+                if (key.noteId == null || key.noteId == id) {
+                    return@launch
+                }
+                title = _title.value
+                body = _bodyValue.value
+                if (isModified() && !isEmpty()) {
+                    saveNoteAndBroadcast(checkBackupOnSave = false)
+                }
             }
             isInitialized = true
             _isLoading.value = true
@@ -553,6 +560,9 @@ class EditNoteViewModel(
     }
 
     fun saveOnExitIfNeeded() {
+        if (!isInitialized || _isLoading.value) return
+        title = _title.value
+        body = _bodyValue.value
         if (isModified() && !isEmpty()) {
             updateModel()
             runBlocking(Dispatchers.IO) {

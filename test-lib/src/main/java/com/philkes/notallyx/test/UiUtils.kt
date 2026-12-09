@@ -103,89 +103,6 @@ import org.hamcrest.Matchers.equalTo
 import org.hamcrest.Matchers.not
 import org.hamcrest.TypeSafeMatcher
 
-fun onLabelItem(labelText: String): ViewInteraction =
-    onView(
-        allOf(
-            withId(R.id.LabelText),
-            withText(labelText),
-            withParent(withParent(withId(R.id.MainListView))),
-            isDisplayed(),
-        )
-    )
-
-fun childAtPosition(parentMatcher: Matcher<View>, position: Int): Matcher<View> {
-
-    return object : TypeSafeMatcher<View>() {
-        override fun describeTo(description: Description) {
-            description.appendText("Child at position $position in parent ")
-            parentMatcher.describeTo(description)
-        }
-
-        public override fun matchesSafely(view: View): Boolean {
-            val parent = view.parent
-            return parent is ViewGroup &&
-                parentMatcher.matches(parent) &&
-                view == parent.getChildAt(position)
-        }
-    }
-}
-
-/**
- * Checks whether the item containing [text] matches the expected [checked] state, with optional
- * assertions for list [position] and child indentation ([isChild]).
- *
- * @param text The text inside the item's EditText
- * @param checked Expected state of the CheckBox (default: true)
- * @param position Optional adapter position index to verify list order
- * @param isChild Optional flag to check if item is indented (true = VISIBLE, false =
- *   GONE/INVISIBLE)
- */
-fun ViewInteraction.checkListItem(
-    position: Int,
-    text: String,
-    checked: Boolean? = null,
-    isChild: Boolean? = null,
-): ViewInteraction {
-    checkPositionHasText(position, text)
-    checked?.let { this.checkIsPositionItemChecked(position, it) }
-    return this
-}
-
-fun ViewInteraction.checkIsPositionItemChecked(position: Int, checked: Boolean = true) =
-    check(
-        matches(
-            atPosition(
-                position = position,
-                itemMatcher =
-                    hasDescendant(
-                        allOf(withId(R.id.CheckBox), if (checked) isChecked() else isNotChecked())
-                    ),
-            )
-        )
-    )
-
-fun ViewInteraction.checkPositionHasText(position: Int, text: String) =
-    check(
-        matches(atPosition(position = position, itemMatcher = allOf(hasDescendant(withText(text)))))
-    )
-
-// Custom matcher to target a specific position in a RecyclerView
-fun atPosition(position: Int, itemMatcher: Matcher<View>): Matcher<View> {
-    return object : BoundedMatcher<View, RecyclerView>(RecyclerView::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has item at position $position: ")
-            itemMatcher.describeTo(description)
-        }
-
-        override fun matchesSafely(recyclerView: RecyclerView): Boolean {
-            val viewHolder =
-                recyclerView.findViewHolderForAdapterPosition(position)
-                    ?: return false // Returns false if position doesn't exist or isn't bound
-            return itemMatcher.matches(viewHolder.itemView)
-        }
-    }
-}
-
 /**
  * Drags the receiver [SemanticsNodeInteraction] to a position relative to [targetNode].
  *
@@ -529,6 +446,24 @@ fun createBaseNote(
 fun onDisplayView(viewMatcher: Matcher<View>) = onView(allOf(viewMatcher, isDisplayed()))
 
 fun navigateTo(navKey: NotallyNavKey) {
+    if (navKey is NotallyNavKey.DisplayLabel) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val appName = context.getString(R.string.app_name)
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val menuButton = device.findObject(By.desc(appName))
+        if (menuButton != null) {
+            menuButton.click()
+        } else {
+            onView(withContentDescription(appName)).perform(click())
+        }
+        val item = device.findObject(By.text(navKey.label))
+        if (item != null) {
+            item.click()
+        } else {
+            onView(withText(navKey.label)).perform(click())
+        }
+        return
+    }
     val stringResId =
         when (navKey) {
             is NotallyNavKey.Notes -> R.string.notes
@@ -563,6 +498,16 @@ fun navigateTo(stringResId: Int) {
 }
 
 fun ComposeTestRule.navigateTo(navKey: NotallyNavKey) {
+    if (navKey is NotallyNavKey.DisplayLabel) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        onNodeWithContentDescription(context.getString(R.string.app_name)).performClick()
+        onNode(
+                hasText(navKey.label) and
+                    SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
+            )
+            .performClick()
+        return
+    }
     val stringResId =
         when (navKey) {
             is NotallyNavKey.Notes -> R.string.notes
@@ -905,168 +850,6 @@ fun lockAndUnlockDevice() {
     device.pressMenu()
 }
 
-fun moveCursorToEnd(): ViewAction {
-    return object : ViewAction {
-        override fun getConstraints(): Matcher<View> {
-            return isAssignableFrom(EditText::class.java)
-        }
-
-        override fun getDescription(): String {
-            return "Move cursor to end of EditText"
-        }
-
-        override fun perform(uiController: UiController?, view: View?) {
-            val editText = view as EditText
-            editText.setSelection(editText.text.length)
-        }
-    }
-}
-
-fun ViewInteraction.typeTextAtEnd(text: String): ViewInteraction {
-    return perform(click(), moveCursorToEnd(), typeText(text), closeSoftKeyboard())
-}
-
-fun setSelection(start: Int, end: Int): ViewAction {
-    return object : ViewAction {
-        override fun getConstraints(): Matcher<View> {
-            return isAssignableFrom(EditText::class.java)
-        }
-
-        override fun getDescription(): String {
-            return "Set selection ($start, $end)"
-        }
-
-        override fun perform(uiController: UiController?, view: View?) {
-            val editText = view as EditText
-            editText.setSelection(start, end)
-        }
-    }
-}
-
-fun hasBoldSpan(start: Int, end: Int): Matcher<View> {
-    return object : BoundedMatcher<View, EditText>(EditText::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has bold span from $start to $end")
-        }
-
-        override fun matchesSafely(editText: EditText): Boolean {
-            val editable = editText.text as? Spanned ?: return false
-            val styleSpans = editable.getSpans(0, editable.length, StyleSpan::class.java)
-            return styleSpans.any { span ->
-                span.style == Typeface.BOLD &&
-                    editable.getSpanStart(span) == start &&
-                    editable.getSpanEnd(span) == end
-            }
-        }
-    }
-}
-
-fun hasItalicSpan(start: Int, end: Int): Matcher<View> {
-    return object : BoundedMatcher<View, EditText>(EditText::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has italic span from $start to $end")
-        }
-
-        override fun matchesSafely(editText: EditText): Boolean {
-            val editable = editText.text as? Spanned ?: return false
-            val styleSpans = editable.getSpans(0, editable.length, StyleSpan::class.java)
-            return styleSpans.any { span ->
-                span.style == Typeface.ITALIC &&
-                    editable.getSpanStart(span) == start &&
-                    editable.getSpanEnd(span) == end
-            }
-        }
-    }
-}
-
-fun hasStrikethroughSpan(start: Int, end: Int): Matcher<View> {
-    return object : BoundedMatcher<View, EditText>(EditText::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has strikethrough span from $start to $end")
-        }
-
-        override fun matchesSafely(editText: EditText): Boolean {
-            val editable = editText.text as? Spanned ?: return false
-            val spans = editable.getSpans(0, editable.length, StrikethroughSpan::class.java)
-            return spans.any { span ->
-                editable.getSpanStart(span) == start && editable.getSpanEnd(span) == end
-            }
-        }
-    }
-}
-
-fun hasMonospaceSpan(start: Int, end: Int): Matcher<View> {
-    return object : BoundedMatcher<View, EditText>(EditText::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has monospace span from $start to $end")
-        }
-
-        override fun matchesSafely(editText: EditText): Boolean {
-            val editable = editText.text as? Spanned ?: return false
-            val spans = editable.getSpans(0, editable.length, TypefaceSpan::class.java)
-            return spans.any { span ->
-                span.family == "monospace" &&
-                    editable.getSpanStart(span) == start &&
-                    editable.getSpanEnd(span) == end
-            }
-        }
-    }
-}
-
-fun hasUrlSpan(start: Int, end: Int, url: String? = null): Matcher<View> {
-    return object : BoundedMatcher<View, EditText>(EditText::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has url span from $start to $end with url $url")
-        }
-
-        override fun matchesSafely(editText: EditText): Boolean {
-            val editable = editText.text as? Spanned ?: return false
-            val spans = editable.getSpans(0, editable.length, URLSpan::class.java)
-            return spans.any { span ->
-                (url == null || span.url == url) &&
-                    editable.getSpanStart(span) == start &&
-                    editable.getSpanEnd(span) == end
-            }
-        }
-    }
-}
-
-fun hasNoSpans(start: Int = 0, end: Int = -1): Matcher<View> {
-    return object : BoundedMatcher<View, EditText>(EditText::class.java) {
-        override fun describeTo(description: Description) {
-            description.appendText("has no formatting spans")
-        }
-
-        override fun matchesSafely(editText: EditText): Boolean {
-            val editable = editText.text as? Spanned ?: return true
-            val effectiveEnd = if (end == -1) editable.length else end
-            val spans =
-                editable.getSpans(start, effectiveEnd, Any::class.java).filter {
-                    it is StyleSpan ||
-                        it is StrikethroughSpan ||
-                        it is TypefaceSpan ||
-                        it is URLSpan
-                }
-            return spans.isEmpty()
-        }
-    }
-}
-
-fun waitUntilNoDialogShown(timeoutMs: Long = 5000, pollIntervalMs: Long = 100) {
-    val endTime = System.currentTimeMillis() + timeoutMs
-
-    while (System.currentTimeMillis() < endTime) {
-        try {
-            onView(isRoot()).inRoot(isDialog()).check(matches(not(isDisplayed())))
-            Thread.sleep(pollIntervalMs)
-        } catch (e: NoMatchingRootException) {
-            return
-        }
-    }
-
-    throw AssertionError("Timed out after ${timeoutMs}ms waiting for dialog window to dismiss.")
-}
-
 private fun SpanStyle.hasFormatting(): Boolean {
     return (fontWeight != null && fontWeight!!.weight >= FontWeight.Bold.weight) ||
         fontStyle == FontStyle.Italic ||
@@ -1237,4 +1020,42 @@ fun SemanticsNodeInteraction.performClickOnSubtext(substring: String): Semantics
     require(index != -1) { "Substring '$substring' not found in '${annotatedString.text}'" }
     val boundingBox = layout.getBoundingBox(index)
     return performTouchInput { click(boundingBox.center) }
+}
+
+/**
+ * Verifies that rendered note cards containing [expectedTitlesInOrder] appear in exact visual
+ * reading order (top-to-bottom, then left-to-right within grid rows).
+ */
+fun ComposeTestRule.assertNoteCardsOrdered(
+    vararg expectedTitlesInOrder: String,
+    timeoutMillis: Long = 5_000,
+) {
+    waitUntil(timeoutMillis) {
+        expectedTitlesInOrder.all { title ->
+            onAllNodes(hasText(title), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+    val positioned =
+        expectedTitlesInOrder.map { title ->
+            val bounds =
+                onAllNodes(hasText(title), useUnmergedTree = true)
+                    .fetchSemanticsNodes()
+                    .first()
+                    .boundsInRoot
+            title to bounds
+        }
+    val actualOrder =
+        positioned
+            .sortedWith(
+                compareBy<Pair<String, androidx.compose.ui.geometry.Rect>> {
+                        (it.second.top / 20f).toInt()
+                    }
+                    .thenBy { it.second.left }
+            )
+            .map { it.first }
+    org.junit.Assert.assertEquals(
+        "Expected rendered note order ${expectedTitlesInOrder.toList()} but got $actualOrder",
+        expectedTitlesInOrder.toList(),
+        actualOrder,
+    )
 }

@@ -5,15 +5,17 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.v2.runComposeUiTest
 import com.philkes.notallyx.core.database.DatabaseDriverFactory
 import com.philkes.notallyx.core.database.DesktopDatabaseDriverFactory
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.DesktopPathProvider
 import com.philkes.notallyx.core.platform.PathProvider
+import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
@@ -28,6 +30,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
@@ -89,12 +92,43 @@ abstract class CommonComposeUiTestBase : BaseComposeTest() {
         if (GlobalContext.getOrNull() != null) {
             stopKoin()
         }
+        runCatching { database.close() }
         NotallyDatabase.clearInstance()
         tempDir.deleteRecursively()
     }
 
     fun runUiTest(block: ComposeUiTest.() -> Unit) {
         runComposeUiTest(block = block)
+    }
+
+    /**
+     * Verifies rendered note cards appear in the exact visual reading order (top-to-bottom, then
+     * left-to-right for grid rows) matching [expectedTitlesInOrder].
+     */
+    protected fun ComposeUiTest.assertNoteCardsOrdered(vararg expectedTitlesInOrder: String) {
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size ==
+                expectedTitlesInOrder.size
+        }
+        val positioned = expectedTitlesInOrder.map { title ->
+            val bounds =
+                onNodeWithText(title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            title to bounds
+        }
+        val actualOrder =
+            positioned
+                .sortedWith(
+                    compareBy<Pair<String, androidx.compose.ui.geometry.Rect>> {
+                            (it.second.top / 20f).toInt()
+                        }
+                        .thenBy { it.second.left }
+                )
+                .map { it.first }
+        assertEquals(
+            "Expected rendered note order ${expectedTitlesInOrder.toList()} but got $actualOrder",
+            expectedTitlesInOrder.toList(),
+            actualOrder,
+        )
     }
 
     protected fun insertNote(

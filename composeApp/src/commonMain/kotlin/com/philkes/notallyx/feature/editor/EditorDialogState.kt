@@ -71,6 +71,12 @@ sealed interface EditorDialogState {
         val onEdit: () -> Unit,
         val onRemove: () -> Unit,
     ) : EditorDialogState
+
+    data class SelectLabels(
+        val allLabels: List<String>,
+        val selectedLabels: List<String>,
+        val onConfirm: (List<String>) -> Unit,
+    ) : EditorDialogState
 }
 
 sealed interface EditorBottomSheetState {

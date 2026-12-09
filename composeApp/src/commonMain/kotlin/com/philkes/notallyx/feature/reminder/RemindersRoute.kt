@@ -85,7 +85,7 @@ fun RemindersRoute(
         )
 
     Scaffold(
-        modifier = modifier.fillMaxSize().testTag(TestTags.NAV_DRAWER),
+        modifier = modifier.fillMaxSize().testTag(TestTags.NAV_REMINDERS),
         topBar = {
             TopAppBar(
                 title = {

@@ -4,7 +4,6 @@ import android.app.Notification
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
-import com.philkes.notallyx.feature.editor.refreshStatusBarPin
 import com.philkes.notallyx.feature.main.MainActivity
 import com.philkes.notallyx.feature.reminder.PinnedNotificationManager
 import com.philkes.notallyx.test.UiTestBase
@@ -38,7 +37,7 @@ class MainActivityTest : UiTestBase() {
                 isPinnedToStatus = true,
             )
         runBlocking {
-            withContext(Dispatchers.Main) {
+            withContext(Dispatchers.IO) {
                 val baseNoteDao = database.getBaseNoteDao()
                 pinned1 = pinned1.copy(id = baseNoteDao.insert(pinned1))
                 pinned2 = pinned2.copy(id = baseNoteDao.insert(pinned2))
@@ -48,29 +47,27 @@ class MainActivityTest : UiTestBase() {
             }
         }
         val scenario = ActivityScenario.launch(MainActivity::class.java)
-
-        scenario.onActivity { activity ->
-            activity.refreshStatusBarPin(pinned1)
-            activity.refreshStatusBarPin(pinned2)
+        try {
+            waitUntil(10_000) {
+                PinnedNotificationManager.getPinnedNotifications(context).size == 2
+            }
+            val pinnedNotifications = PinnedNotificationManager.getPinnedNotifications(context)
+            assertTrue(
+                "Notification for every pinned Note shown on MainActivity startup",
+                setOf(pinned1, pinned2).all { pinnedNote ->
+                    pinnedNotifications.any {
+                        it!!.id.toLong() == pinnedNote.id &&
+                            pinnedNote.title.contains(
+                                it.notification.extras.getString(Notification.EXTRA_TITLE)!!
+                            ) &&
+                            pinnedNote.body.contains(
+                                it.notification.extras.getString(Notification.EXTRA_TEXT)!!
+                            )
+                    }
+                },
+            )
+        } finally {
+            scenario.close()
         }
-
-        waitUntil(10_000) { PinnedNotificationManager.getPinnedNotifications(context).size == 2 }
-        val pinnedNotifications = PinnedNotificationManager.getPinnedNotifications(context)
-        assertTrue(
-            "Notification for every pinned Note shown",
-            setOf(pinned1, pinned2).all { pinnedNote ->
-                pinnedNotifications.any {
-                    it!!.id.toLong() == pinnedNote.id &&
-                        pinnedNote.title.contains(
-                            it.notification.extras.getString(Notification.EXTRA_TITLE)!!
-                        ) &&
-                        pinnedNote.body.contains(
-                            it.notification.extras.getString(Notification.EXTRA_TEXT)!!
-                        )
-                }
-            },
-        )
-
-        scenario.close()
     }
 }

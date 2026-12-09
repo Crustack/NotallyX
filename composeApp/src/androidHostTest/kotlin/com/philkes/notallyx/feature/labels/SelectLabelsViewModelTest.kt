@@ -6,13 +6,15 @@ import com.philkes.notallyx.test.fakes.FakeDatabaseDriverFactory
 import com.philkes.notallyx.test.fakes.FakePathProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
 import org.junit.Before
@@ -51,45 +53,44 @@ class SelectLabelsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
-        val end = System.currentTimeMillis() + 3000
-        while (!condition() && System.currentTimeMillis() < end) {
-            Thread.sleep(10)
-        }
-    }
+    private suspend fun <T> Flow<T>.awaitFirst(predicate: (T) -> Boolean): T =
+        withContext(Dispatchers.Default) { withTimeout(5_000) { first(predicate) } }
 
     @Test
     fun selectLabelsFlow() = runTest {
         val viewModel = SelectLabelsViewModel(preferences, dbFlow, pathProvider)
 
         viewModel.onAction(SelectLabelsAction.Init(listOf("Personal")))
-        waitUntil { viewModel.uiState.value.selectedLabels.contains("Personal") }
-        assertThat(viewModel.uiState.value.selectedLabels).containsExactly("Personal")
+        val initState = viewModel.uiState.awaitFirst { it.selectedLabels.contains("Personal") }
+        assertThat(initState.selectedLabels).containsExactly("Personal")
 
         viewModel.onAction(SelectLabelsAction.ToggleLabel("Work", true))
-        waitUntil { viewModel.uiState.value.selectedLabels.contains("Work") }
-        assertThat(viewModel.uiState.value.selectedLabels)
-            .containsExactlyInAnyOrder("Personal", "Work")
+        val toggledOnState = viewModel.uiState.awaitFirst { it.selectedLabels.contains("Work") }
+        assertThat(toggledOnState.selectedLabels).containsExactlyInAnyOrder("Personal", "Work")
 
         viewModel.onAction(SelectLabelsAction.ToggleLabel("Personal", false))
-        waitUntil { !viewModel.uiState.value.selectedLabels.contains("Personal") }
-        assertThat(viewModel.uiState.value.selectedLabels).containsExactly("Work")
+        val toggledOffState =
+            viewModel.uiState.awaitFirst { !it.selectedLabels.contains("Personal") }
+        assertThat(toggledOffState.selectedLabels).containsExactly("Work")
 
         viewModel.onAction(SelectLabelsAction.RequestAddLabel)
-        waitUntil { viewModel.uiState.value.activeDialog == LabelDialogState.Add }
-        assertThat(viewModel.uiState.value.activeDialog).isEqualTo(LabelDialogState.Add)
+        val addDialogState =
+            viewModel.uiState.awaitFirst { it.activeDialog == LabelDialogState.Add }
+        assertThat(addDialogState.activeDialog).isEqualTo(LabelDialogState.Add)
 
         viewModel.onAction(SelectLabelsAction.ConfirmAddLabel("Urgent"))
-        waitUntil {
-            viewModel.uiState.value.activeDialog == null &&
-                runBlocking { database.getLabelDao().exists("Urgent") }
-        }
-        assertThat(viewModel.uiState.value.activeDialog).isNull()
-        assertThat(runBlocking { database.getLabelDao().exists("Urgent") }).isTrue()
-        assertThat(viewModel.uiState.value.selectedLabels).contains("Urgent")
+        val afterAddState =
+            viewModel.uiState.awaitFirst {
+                it.activeDialog == null &&
+                    it.selectedLabels.contains("Urgent") &&
+                    it.labels.any { label -> label.value == "Urgent" }
+            }
+        assertThat(afterAddState.activeDialog).isNull()
+        assertThat(database.getLabelDao().exists("Urgent")).isTrue()
+        assertThat(afterAddState.selectedLabels).contains("Urgent")
 
         viewModel.onAction(SelectLabelsAction.BackClicked)
-        val effect = viewModel.sideEffects.first()
+        val effect = viewModel.sideEffects.awaitFirst { true }
         assertThat(effect).isInstanceOf(SelectLabelsSideEffect.FinishWithResult::class.java)
         assertThat((effect as SelectLabelsSideEffect.FinishWithResult).selectedLabels)
             .containsExactlyInAnyOrder("Work", "Urgent")

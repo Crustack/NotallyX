@@ -8,6 +8,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -53,6 +54,8 @@ fun EditListRoute(
     }
 
     LaunchedEffect(key) { viewModel.onAction(EditListAction.Init(key)) }
+
+    DisposableEffect(key) { onDispose { viewModel.saveOnExitIfNeeded() } }
 
     // --- Activity Result Launchers ---
     val addImagesLauncher =

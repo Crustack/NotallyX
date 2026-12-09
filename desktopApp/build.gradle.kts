@@ -61,8 +61,8 @@ compose.desktop {
 
 tasks.register("verifyDesktopBuild") {
     group = "verification"
-    description = "Verifies desktop application compilation and assembly output."
-    dependsOn(tasks.named("desktopJar"), tasks.named("assemble"))
+    description = "Verifies desktop application compilation, tests, and assembly output."
+    dependsOn(tasks.named("desktopTest"), tasks.named("desktopJar"), tasks.named("assemble"))
 }
 
 configurations

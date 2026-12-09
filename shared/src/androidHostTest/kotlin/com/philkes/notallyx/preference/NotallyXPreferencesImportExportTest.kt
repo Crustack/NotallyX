@@ -1,6 +1,8 @@
 package com.philkes.notallyx.preference
 
 import android.app.Application
+import android.content.Context
+import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.philkes.notallyx.core.common.extensions.getDefaultSharedPreferences
 import com.philkes.notallyx.core.preference.DateFormat
@@ -9,13 +11,18 @@ import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.LegacyNotallyXPreferences
 import com.philkes.notallyx.core.preference.ListItemSort
 import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.preference.NotesSort
 import com.philkes.notallyx.core.preference.NotesSortBy
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.preference.SortDirection
 import com.philkes.notallyx.core.preference.Theme
 import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.feature.migration.backup.exportPreferences
+import com.philkes.notallyx.feature.migration.backup.importPreferences
 import com.philkes.notallyx.test.FakeAndroidKeyStore
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -241,5 +248,141 @@ class NotallyXPreferencesImportExportTest {
 
         assertThat(LegacyNotallyXPreferences.isLegacyJson(legacy)).isTrue()
         assertThat(LegacyNotallyXPreferences.isLegacyJson(modern)).isFalse()
+    }
+
+    @Test
+    fun `PreferenceBackupExtensions exportPreferences and import round trip restores preferences`() {
+        val tempDir = Files.createTempDirectory("prefs-backup-roundtrip").toFile()
+        try {
+            runBlocking {
+                preferences.userDataStore.updateData { current ->
+                    current.copy(
+                        theme = Theme.DARK,
+                        notesView = NotesView.GRID,
+                        maxItems = 8,
+                        maxLines = 5,
+                        backupOnSave = true,
+                        labelsHidden = setOf("Work", "Private"),
+                        notesSorting = NotesSort(NotesSortBy.TITLE, SortDirection.ASC),
+                    )
+                }
+                preferences.userPreferencesFlow.first {
+                    it.theme == Theme.DARK && it.notesView == NotesView.GRID && it.maxItems == 8
+                }
+            }
+
+            val exportFile = File(tempDir, "notallyx_prefs.json")
+            val exported = application.exportPreferences(preferences, exportFile.toUri())
+            assertThat(exported).isTrue()
+            assertThat(exportFile).exists()
+
+            val exportedJson = Json.parseToJsonElement(exportFile.readText()).jsonObject
+            assertThat(exportedJson.containsKey("biometricLock")).isFalse()
+            assertThat(exportedJson.containsKey("databaseEncryptionKey")).isFalse()
+            assertThat(exportedJson.containsKey("theme")).isTrue()
+
+            // Reset preferences back to defaults, then re-import from the exported URI
+            preferences.reset()
+            val resetData = runBlocking { preferences.userDataStore.data.first() }
+            assertThat(resetData.theme).isEqualTo(Theme.FOLLOW_SYSTEM)
+            assertThat(resetData.notesView).isEqualTo(NotesView.LIST)
+
+            val imported = preferences.import(application, exportFile.toUri())
+            assertThat(imported).isTrue()
+
+            val restored = runBlocking { preferences.userDataStore.data.first() }
+            assertThat(restored.theme).isEqualTo(Theme.DARK)
+            assertThat(restored.notesView).isEqualTo(NotesView.GRID)
+            assertThat(restored.maxItems).isEqualTo(8)
+            assertThat(restored.maxLines).isEqualTo(5)
+            assertThat(restored.backupOnSave).isTrue()
+            assertThat(restored.labelsHidden).containsExactlyInAnyOrder("Work", "Private")
+            assertThat(restored.notesSorting.sortedBy).isEqualTo(NotesSortBy.TITLE)
+            assertThat(restored.notesSorting.sortDirection).isEqualTo(SortDirection.ASC)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `PreferenceBackupExtensions importPreferences writes typed values and respects ignore set`() {
+        val tempDir = Files.createTempDirectory("prefs-backup-sharedprefs").toFile()
+        try {
+            val jsonFile =
+                File(tempDir, "shared_prefs_backup.json").apply {
+                    writeText(
+                        """
+                        {
+                            "theme": "DARK",
+                            "backupOnSave": true,
+                            "maxItems": 9,
+                            "periodicBackupLastExecution": 1700000000000,
+                            "textSizeOverview": 18.5,
+                            "labelsHidden": ["Alpha", "Beta"],
+                            "nullKey": null,
+                            "biometricLock": "ENABLED"
+                        }
+                        """
+                            .trimIndent()
+                    )
+                }
+
+            val targetPrefs =
+                application.getSharedPreferences("import_backup_ext_test", Context.MODE_PRIVATE)
+            targetPrefs.edit().clear().commit()
+
+            val result =
+                application.importPreferences(
+                    jsonFile = jsonFile.toUri(),
+                    to = targetPrefs.edit(),
+                    ignore = setOf("biometricLock"),
+                )
+
+            assertThat(result).isTrue()
+            assertThat(targetPrefs.getString("theme", null)).isEqualTo("DARK")
+            assertThat(targetPrefs.getBoolean("backupOnSave", false)).isTrue()
+            assertThat(targetPrefs.getInt("maxItems", -1)).isEqualTo(9)
+            assertThat(targetPrefs.getLong("periodicBackupLastExecution", -1L))
+                .isEqualTo(1700000000000L)
+            assertThat(targetPrefs.getFloat("textSizeOverview", -1f)).isEqualTo(18.5f)
+            assertThat(targetPrefs.getStringSet("labelsHidden", emptySet()))
+                .containsExactlyInAnyOrder("Alpha", "Beta")
+            assertThat(targetPrefs.contains("nullKey")).isFalse()
+            assertThat(targetPrefs.contains("biometricLock")).isFalse()
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `PreferenceBackupExtensions returns false for malformed or missing files`() {
+        val tempDir = Files.createTempDirectory("prefs-backup-errors").toFile()
+        try {
+            val malformedFile = File(tempDir, "broken.json").apply { writeText("{not valid json") }
+            val missingFile = File(tempDir, "does_not_exist.json")
+            val targetPrefs =
+                application.getSharedPreferences("import_backup_err_test", Context.MODE_PRIVATE)
+
+            assertThat(
+                    application.importPreferences(
+                        malformedFile.toUri(),
+                        targetPrefs.edit(),
+                        emptySet(),
+                    )
+                )
+                .isFalse()
+            assertThat(
+                    application.importPreferences(
+                        missingFile.toUri(),
+                        targetPrefs.edit(),
+                        emptySet(),
+                    )
+                )
+                .isFalse()
+            assertThat(preferences.import(application, malformedFile.toUri())).isFalse()
+            assertThat(preferences.import(application, missingFile.toUri())).isFalse()
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

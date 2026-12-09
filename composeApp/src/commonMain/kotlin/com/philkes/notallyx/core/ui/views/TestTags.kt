@@ -34,6 +34,8 @@ object TestTags {
     const val NAV_ARCHIVED = "NavArchived"
     const val NAV_DELETED = "NavDeleted"
     const val NAV_SETTINGS = "NavSettings"
+    const val NAV_REMINDERS = "NavReminders"
+    const val NAV_UNLABELED = "NavUnlabeled"
 
     // Search
     const val SEARCH_INPUT = "SearchInput"
@@ -48,6 +50,12 @@ object TestTags {
     // Deleted & Archived
     const val DELETE_ALL_BUTTON = "DeleteAllButton"
     const val RESTORE_NOTE_BUTTON = "RestoreNoteButton"
+    const val UNARCHIVE_SELECTED_BUTTON = "UnarchiveSelectedButton"
+    const val RESTORE_SELECTED_BUTTON = "RestoreSelectedButton"
+
+    // Dialogs
+    const val CONFIRM_DIALOG_CONFIRM = "ConfirmDialog_Confirm"
+    const val CONFIRM_DIALOG_CANCEL = "ConfirmDialog_Cancel"
 
     // Settings
     const val SETTINGS_LIST = "SettingsList"

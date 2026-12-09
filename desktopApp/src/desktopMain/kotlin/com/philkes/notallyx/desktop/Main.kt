@@ -14,10 +14,8 @@ import com.philkes.notallyx.desktop.di.desktopAppModules
 import java.awt.Dimension
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
-import kotlinx.coroutines.runBlocking
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
-import org.koin.core.context.stopKoin
 
 fun main() = application {
     if (GlobalContext.getOrNull() == null) {
@@ -34,10 +32,7 @@ fun main() = application {
 
     Window(
         onCloseRequest = {
-            runBlocking { database.checkpoint() }
-            if (GlobalContext.getOrNull() != null) {
-                stopKoin()
-            }
+            DesktopAppLifecycle.shutdown(database)
             exitApplication()
         },
         title = "NotallyX",
@@ -49,16 +44,13 @@ fun main() = application {
             val listener =
                 object : WindowAdapter() {
                     override fun windowClosing(e: WindowEvent?) {
-                        runBlocking { database.checkpoint() }
+                        DesktopAppLifecycle.checkpoint(database)
                     }
                 }
             window.addWindowListener(listener)
             onDispose {
                 window.removeWindowListener(listener)
-                runBlocking { database.checkpoint() }
-                if (GlobalContext.getOrNull() != null) {
-                    stopKoin()
-                }
+                DesktopAppLifecycle.shutdown(database)
             }
         }
 

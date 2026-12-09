@@ -1,27 +1,48 @@
 package com.philkes.notallyx.desktop.test
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.sp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.ascending
+import com.philkes.notallyx.back
+import com.philkes.notallyx.core.preference.DateFormat
+import com.philkes.notallyx.core.preference.NotesSort
+import com.philkes.notallyx.core.preference.NotesSortBy
 import com.philkes.notallyx.core.preference.NotesView
+import com.philkes.notallyx.core.preference.SortDirection
 import com.philkes.notallyx.core.preference.Theme
+import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.dark
-import com.philkes.notallyx.desktop.DesktopPreferencesStore
-import com.philkes.notallyx.feature.settings.PreferencesUiModel
+import com.philkes.notallyx.data.model.extensions.formatDate
+import com.philkes.notallyx.date
+import com.philkes.notallyx.date_format_overview
+import com.philkes.notallyx.descending
+import com.philkes.notallyx.grid
+import com.philkes.notallyx.max_items_to_display
+import com.philkes.notallyx.max_lines_to_display
 import com.philkes.notallyx.save
+import com.philkes.notallyx.settings
 import com.philkes.notallyx.super_dark
+import com.philkes.notallyx.text_size_overview
+import com.philkes.notallyx.time
+import com.philkes.notallyx.title
+import java.util.Date
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,147 +50,294 @@ import org.junit.Test
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsWorkflowTest : DesktopComposeUiTestBase() {
 
-    @Test
-    fun theme_changingThemeInSettingsUI_updatesPreferencesAndDisplay() = runDesktopAppTest {
-        // Open navigation drawer and navigate to Settings
-        onNodeWithTag(TestTags.NAVIGATION).performClick()
-        onNode(hasAnyAncestor(hasTestTag(TestTags.NAV_DRAWER)) and hasText("Settings"))
-            .performClick()
-
-        onNodeWithTag(TestTags.NAV_SETTINGS).assertIsDisplayed()
-        onNodeWithTag(TestTags.SETTINGS_LIST).assertIsDisplayed()
-
-        // Open Theme dialog
-        onNodeWithTag(TestTags.SETTINGS_THEME).performClick()
-        onNodeWithTextRes(Res.string.dark).assertIsDisplayed()
-
-        // Select Dark theme and confirm
-        onNodeWithTextRes(Res.string.dark).performClick()
-        onNodeWithTextRes(Res.string.save).performClick()
-
-        // Verify preferences were updated in store
-        assertEquals(Theme.DARK, preferencesStore.preferences.value.theme)
-
-        // Change to Super Dark
-        onNodeWithTag(TestTags.SETTINGS_THEME).performClick()
-        onNodeWithTextRes(Res.string.super_dark).performClick()
-        onNodeWithTextRes(Res.string.save).performClick()
-
-        assertEquals(Theme.SUPER_DARK, preferencesStore.preferences.value.theme)
-
-        // Navigate back to Notes
-        onNodeWithContentDescription("Back").performClick()
-        onNodeWithTag(TestTags.EMPTY_NOTES).assertIsDisplayed()
+    private fun ComposeUiTest.setSettingsSlider(titleRes: StringResource, targetValue: Float) {
+        val title = runBlocking { getString(titleRes) }
+        onNode(
+                hasAnyDescendant(hasTestTag("${TestTags.THUMB}_$title")) and
+                    SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress),
+                useUnmergedTree = true,
+            )
+            .performScrollTo()
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(targetValue) }
     }
 
     @Test
-    fun maxItems_changingPreference_updatesChecklistOverviewDisplay() = runDesktopAppTest {
+    fun themeAndNotesView_viaSettingsUi_updateDisplayAndPersistAfterRestart() {
+        insertNote(title = "Card One", body = "First note")
+        insertNote(title = "Card Two", body = "Second note")
+
+        runDesktopAppTest {
+            waitForText("Card One")
+            waitForText("Card Two")
+
+            // Default view is LIST: cards stack vertically at same left edge
+            val listBounds1 =
+                onNodeWithText("Card One", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val listBounds2 =
+                onNodeWithText("Card Two", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(listBounds1.left, listBounds2.left, 4f)
+
+            // Open Settings via drawer
+            openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTag(TestTags.NAV_SETTINGS).assertIsDisplayed()
+            onNodeWithTag(TestTags.SETTINGS_LIST).assertIsDisplayed()
+
+            // Toggle Notes View from LIST -> GRID
+            onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performScrollTo().performClick()
+            assertEquals(NotesView.GRID, preferencesStore.preferences.value.notesView)
+            onNodeWithTextRes(Res.string.grid).assertIsDisplayed()
+
+            // Change Theme to Dark, then Super Dark
+            onNodeWithTag(TestTags.SETTINGS_THEME).performScrollTo().performClick()
+            onNodeWithTextRes(Res.string.dark).performClick()
+            onNodeWithTextRes(Res.string.save).performClick()
+            assertEquals(Theme.DARK, preferencesStore.preferences.value.theme)
+
+            onNodeWithTag(TestTags.SETTINGS_THEME).performScrollTo().performClick()
+            onNodeWithTextRes(Res.string.super_dark).performClick()
+            onNodeWithTextRes(Res.string.save).performClick()
+            assertEquals(Theme.SUPER_DARK, preferencesStore.preferences.value.theme)
+
+            // Return to Notes and verify GRID layout places cards side-by-side
+            onNodeWithContentDescriptionRes(Res.string.back).performClick()
+            onNodeWithTag(TestTags.NAV_NOTES).assertIsDisplayed()
+            val gridBounds1 =
+                onNodeWithText("Card One", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val gridBounds2 =
+                onNodeWithText("Card Two", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(gridBounds1.top, gridBounds2.top, 10f)
+            assertTrue(
+                "Expected side-by-side grid columns",
+                kotlin.math.abs(gridBounds1.left - gridBounds2.left) > 100f,
+            )
+        }
+
+        // Cold restart and verify Theme + Grid view persist
+        restartDesktopApp()
+
+        runDesktopAppTest {
+            assertEquals(Theme.SUPER_DARK, preferencesStore.preferences.value.theme)
+            assertEquals(NotesView.GRID, preferencesStore.preferences.value.notesView)
+
+            waitForText("Card One")
+            waitForText("Card Two")
+            val restoredBounds1 =
+                onNodeWithText("Card One", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val restoredBounds2 =
+                onNodeWithText("Card Two", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(restoredBounds1.top, restoredBounds2.top, 10f)
+            assertTrue(kotlin.math.abs(restoredBounds1.left - restoredBounds2.left) > 100f)
+        }
+    }
+
+    @Test
+    fun notesSort_viaSettingsUi_ordersCardsAndPersistsAfterRestart() {
+        insertNote(title = "Zebra", body = "Zebra body")
+        insertNote(title = "Apple", body = "Apple body")
+        insertNote(title = "Mango", body = "Mango body")
+
+        runDesktopAppTest {
+            waitForText("Zebra")
+
+            // Set Title Ascending in Settings UI
+            openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTag(TestTags.SETTINGS_SORTING).performScrollTo().performClick()
+            onNodeWithTextRes(Res.string.title).performClick()
+            onNodeWithTextRes(Res.string.ascending).performClick()
+            onNodeWithTextRes(Res.string.save).performClick()
+
+            assertEquals(
+                NotesSort(NotesSortBy.TITLE, SortDirection.ASC),
+                preferencesStore.preferences.value.notesSort,
+            )
+
+            onNodeWithContentDescriptionRes(Res.string.back).performClick()
+            assertNoteCardsOrdered("Apple", "Mango", "Zebra")
+
+            // Set Title Descending in Settings UI
+            openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTag(TestTags.SETTINGS_SORTING).performScrollTo().performClick()
+            onNodeWithTextRes(Res.string.title).performClick()
+            onNodeWithTextRes(Res.string.descending).performClick()
+            onNodeWithTextRes(Res.string.save).performClick()
+
+            onNodeWithContentDescriptionRes(Res.string.back).performClick()
+            assertNoteCardsOrdered("Zebra", "Mango", "Apple")
+        }
+
+        restartDesktopApp()
+
+        runDesktopAppTest {
+            assertEquals(
+                NotesSort(NotesSortBy.TITLE, SortDirection.DESC),
+                preferencesStore.preferences.value.notesSort,
+            )
+            assertNoteCardsOrdered("Zebra", "Mango", "Apple")
+        }
+    }
+
+    @Test
+    fun maxItemsAndMaxLines_viaSettingsUi_updateOverviewAndPersistAfterRestart() {
+        val multilineBody = "First Line\nSecond Line\nThird Line\nFourth Line"
         insertChecklistNote(
             title = "Checklist Tasks",
             itemBodies = listOf("Task 1", "Task 2", "Task 3", "Task 4", "Task 5"),
         )
-
-        // Default maxItems is 4
-        waitForText("Checklist Tasks")
-        onNodeWithText("Task 1", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 2", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 3", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 4", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 5").assertDoesNotExist()
-
-        // Update maxItems to 2
-        preferencesStore.updatePreferences { it.copy(maxItems = 2) }
-
-        onNodeWithText("Task 1", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 2", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 3").assertDoesNotExist()
-        onNodeWithText("Task 4").assertDoesNotExist()
-        onNodeWithText("Task 5").assertDoesNotExist()
-
-        // Update maxItems to 5
-        preferencesStore.updatePreferences { it.copy(maxItems = 5) }
-
-        onNodeWithText("Task 1", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 2", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 3", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 4", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText("Task 5", useUnmergedTree = true).assertIsDisplayed()
-    }
-
-    @Test
-    fun maxLines_changingPreference_updatesNoteBodyDisplay() = runDesktopAppTest {
-        val multilineBody = "First Line\nSecond Line\nThird Line\nFourth Line"
         insertNote(title = "Multiline Note", body = multilineBody)
 
-        waitForText("Multiline Note")
-        onNodeWithText(multilineBody, useUnmergedTree = true).assertIsDisplayed()
+        runDesktopAppTest {
+            waitForText("Checklist Tasks")
+            waitForText("Multiline Note")
 
-        // Setting maxLines to 0 hides note body in overview when note has a title
-        preferencesStore.updatePreferences { it.copy(maxLines = 0) }
+            // Default maxItems is 4; default maxLines is 8
+            onNodeWithText("Task 1", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Task 4", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Task 5", useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText(multilineBody, useUnmergedTree = true).assertIsDisplayed()
 
-        onNodeWithText("Multiline Note", useUnmergedTree = true).assertIsDisplayed()
-        onNodeWithText(multilineBody).assertDoesNotExist()
+            // Set maxItems = 2 and maxLines = 0 strictly via Settings UI sliders
+            openDrawerAndNavigate(Res.string.settings)
+            setSettingsSlider(Res.string.max_items_to_display, 2f)
+            setSettingsSlider(Res.string.max_lines_to_display, 0f)
 
-        // Restoring maxLines restores note body in overview
-        preferencesStore.updatePreferences { it.copy(maxLines = 8) }
+            assertEquals(2, preferencesStore.preferences.value.maxItems)
+            assertEquals(0, preferencesStore.preferences.value.maxLines)
 
-        onNodeWithText(multilineBody, useUnmergedTree = true).assertIsDisplayed()
+            // Return to Notes and verify live display updates
+            onNodeWithContentDescriptionRes(Res.string.back).performClick()
+            onNodeWithText("Task 1", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Task 2", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Task 3", useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Multiline Note", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText(multilineBody, useUnmergedTree = true).assertDoesNotExist()
+        }
+
+        // Cold restart and verify both settings and visual truncation persist
+        restartDesktopApp()
+
+        runDesktopAppTest {
+            assertEquals(2, preferencesStore.preferences.value.maxItems)
+            assertEquals(0, preferencesStore.preferences.value.maxLines)
+
+            waitForText("Checklist Tasks")
+            onNodeWithText("Task 1", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Task 2", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Task 3", useUnmergedTree = true).assertDoesNotExist()
+            onNodeWithText("Multiline Note", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText(multilineBody, useUnmergedTree = true).assertDoesNotExist()
+        }
     }
 
     @Test
-    fun textSizeOverview_changingPreference_updatesNoteCardTextSize() = runDesktopAppTest {
+    fun textSizeOverview_viaSettingsUi_updatesNoteCardFontSizeAndPersistsAfterRestart() {
         insertNote(title = "Scalable Title Note", body = "Body Text")
 
-        waitForText("Scalable Title Note")
+        runDesktopAppTest {
+            waitForText("Scalable Title Note")
 
-        val initialLayouts = mutableListOf<TextLayoutResult>()
-        onNodeWithText("Scalable Title Note", useUnmergedTree = true).performSemanticsAction(
-            SemanticsActions.GetTextLayoutResult
-        ) {
-            it(initialLayouts)
+            val initialLayouts = mutableListOf<TextLayoutResult>()
+            onNodeWithText("Scalable Title Note", useUnmergedTree = true).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) {
+                it(initialLayouts)
+            }
+            assertEquals(1, initialLayouts.size)
+            val initialFontSize = initialLayouts.first().layoutInput.style.fontSize
+            assertEquals(16.sp, initialFontSize)
+
+            // Adjust textSizeOverview slider in Settings UI to 24f
+            openDrawerAndNavigate(Res.string.settings)
+            setSettingsSlider(Res.string.text_size_overview, 24f)
+            assertEquals(24f, preferencesStore.preferences.value.textSizeOverview)
+
+            // Return to Notes and verify updated font size via GetTextLayoutResult
+            onNodeWithContentDescriptionRes(Res.string.back).performClick()
+            waitForText("Scalable Title Note")
+
+            val updatedLayouts = mutableListOf<TextLayoutResult>()
+            onNodeWithText("Scalable Title Note", useUnmergedTree = true).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) {
+                it(updatedLayouts)
+            }
+            assertEquals(1, updatedLayouts.size)
+            val updatedFontSize = updatedLayouts.first().layoutInput.style.fontSize
+            assertEquals(24.sp, updatedFontSize)
+            assertTrue(updatedFontSize.value > initialFontSize.value)
         }
 
-        assertEquals(1, initialLayouts.size)
-        val initialFontSize = initialLayouts.first().layoutInput.style.fontSize
-        assertEquals(16.sp, initialFontSize)
+        // Cold restart and verify font size persists
+        restartDesktopApp()
 
-        // Update textSizeOverview to 24f
-        preferencesStore.updatePreferences { it.copy(textSizeOverview = 24f) }
+        runDesktopAppTest {
+            assertEquals(24f, preferencesStore.preferences.value.textSizeOverview)
+            waitForText("Scalable Title Note")
 
-        val updatedLayouts = mutableListOf<TextLayoutResult>()
-        onNodeWithText("Scalable Title Note", useUnmergedTree = true).performSemanticsAction(
-            SemanticsActions.GetTextLayoutResult
-        ) {
-            it(updatedLayouts)
+            val restoredLayouts = mutableListOf<TextLayoutResult>()
+            onNodeWithText("Scalable Title Note", useUnmergedTree = true).performSemanticsAction(
+                SemanticsActions.GetTextLayoutResult
+            ) {
+                it(restoredLayouts)
+            }
+            assertEquals(1, restoredLayouts.size)
+            assertEquals(24.sp, restoredLayouts.first().layoutInput.style.fontSize)
         }
-
-        assertEquals(1, updatedLayouts.size)
-        val updatedFontSize = updatedLayouts.first().layoutInput.style.fontSize
-        assertEquals(24.sp, updatedFontSize)
-        assertTrue(updatedFontSize.value > initialFontSize.value)
     }
 
     @Test
-    fun settingsPreferences_persistAcrossStoreRestarts() {
-        val testPrefs =
-            PreferencesUiModel(
-                theme = Theme.SUPER_DARK,
-                maxItems = 3,
-                maxLines = 2,
-                textSizeOverview = 22f,
-                notesView = NotesView.GRID,
+    fun dateTimeFormat_viaSettingsUi_updatesNoteCardAndPersistsAfterRestart() {
+        val noteId = insertNote(title = "Dated Note", body = "Timestamp check")
+        val noteTimestamp = runBlocking { noteDao.get(noteId)!!.timestamp }
+        val expectedFormatted =
+            Date(noteTimestamp).formatDate(DateFormat.SHORT_ISO, TimeFormat.TWENTY_FOUR_H)
+
+        runDesktopAppTest {
+            waitForText("Dated Note")
+
+            // Change DateFormat to SHORT_ISO and TimeFormat to TWENTY_FOUR_H in Settings UI
+            openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTextRes(Res.string.date_format_overview).performScrollTo().performClick()
+
+            onNodeWithTextRes(Res.string.date).performClick()
+            onNodeWithTag(TestTags.DATE_FORMAT_ITEM_PREFIX + DateFormat.SHORT_ISO.name)
+                .performClick()
+
+            onNodeWithTextRes(Res.string.time).performClick()
+            onNodeWithTag(TestTags.TIME_FORMAT_ITEM_PREFIX + TimeFormat.TWENTY_FOUR_H.name)
+                .performClick()
+
+            onNodeWithTextRes(Res.string.save).performClick()
+
+            assertEquals(
+                DateFormat.SHORT_ISO,
+                preferencesStore.preferences.value.dateFormatOverview,
+            )
+            assertEquals(
+                TimeFormat.TWENTY_FOUR_H,
+                preferencesStore.preferences.value.timeFormatOverview,
             )
 
-        preferencesStore.setPreferences(testPrefs)
+            // Return to Notes and assert formatted date+time renders on card
+            onNodeWithContentDescriptionRes(Res.string.back).performClick()
+            waitForText("Dated Note")
+            onNodeWithText(expectedFormatted, substring = true, useUnmergedTree = true)
+                .assertIsDisplayed()
+        }
 
-        // Instantiate a second store pointing to the same pathProvider
-        val secondStore = DesktopPreferencesStore(pathProvider)
+        restartDesktopApp()
 
-        val loaded = secondStore.preferences.value
-        assertEquals(Theme.SUPER_DARK, loaded.theme)
-        assertEquals(3, loaded.maxItems)
-        assertEquals(2, loaded.maxLines)
-        assertEquals(22f, loaded.textSizeOverview)
-        assertEquals(NotesView.GRID, loaded.notesView)
+        runDesktopAppTest {
+            assertEquals(
+                DateFormat.SHORT_ISO,
+                preferencesStore.preferences.value.dateFormatOverview,
+            )
+            assertEquals(
+                TimeFormat.TWENTY_FOUR_H,
+                preferencesStore.preferences.value.timeFormatOverview,
+            )
+            waitForText("Dated Note")
+            onNodeWithText(expectedFormatted, substring = true, useUnmergedTree = true)
+                .assertIsDisplayed()
+        }
     }
 }

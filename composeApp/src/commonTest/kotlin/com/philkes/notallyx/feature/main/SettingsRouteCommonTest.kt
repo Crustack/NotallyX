@@ -7,19 +7,36 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.philkes.notallyx.Res
-import com.philkes.notallyx.cancel
+import com.philkes.notallyx.ascending
 import com.philkes.notallyx.color
+import com.philkes.notallyx.core.preference.DateFormat
+import com.philkes.notallyx.core.preference.NotesSort
+import com.philkes.notallyx.core.preference.NotesSortBy
+import com.philkes.notallyx.core.preference.NotesView
+import com.philkes.notallyx.core.preference.SortDirection
+import com.philkes.notallyx.core.preference.Theme
+import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.dark
+import com.philkes.notallyx.date
+import com.philkes.notallyx.date_format
 import com.philkes.notallyx.date_format_overview
+import com.philkes.notallyx.feature.settings.PreferencesUiModel
 import com.philkes.notallyx.feature.settings.SettingsRoute
+import com.philkes.notallyx.grid
 import com.philkes.notallyx.images_hidden_in_overview_title
 import com.philkes.notallyx.labels_hidden_in_overview_title
+import com.philkes.notallyx.list
 import com.philkes.notallyx.modified_date
 import com.philkes.notallyx.notes_sorted_by
+import com.philkes.notallyx.save
 import com.philkes.notallyx.test.CommonComposeUiTestBase
 import com.philkes.notallyx.theme
 import com.philkes.notallyx.theme_use_dynamic_colors
+import com.philkes.notallyx.time
+import com.philkes.notallyx.title
+import org.junit.Assert.assertEquals
 import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -27,10 +44,14 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
 
     @Test
     fun settingsScreen_rendersOptionsAndAllowsToggling() = runUiTest {
+        var updatedPrefs: PreferencesUiModel? = null
+
         setContent {
             NotallyXTheme {
                 SettingsRoute(
                     database = database,
+                    initialPreferences = PreferencesUiModel(notesView = NotesView.LIST),
+                    onPreferencesChanged = { updatedPrefs = it },
                     onBack = {},
                 )
             }
@@ -40,18 +61,30 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
         onNodeWithTag(TestTags.SETTINGS_LIST).assertIsDisplayed()
         onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).assertIsDisplayed()
         onNodeWithTag(TestTags.SETTINGS_THEME).assertIsDisplayed()
+        onNodeWithTextRes(Res.string.list).assertIsDisplayed()
 
-        // Toggle notes view
+        // Toggle notes view from LIST to GRID
         onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performClick()
-        onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).assertIsDisplayed()
+        assertEquals(NotesView.GRID, updatedPrefs?.notesView)
+        onNodeWithTextRes(Res.string.grid).assertIsDisplayed()
+
+        // Toggle notes view back from GRID to LIST
+        onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performClick()
+        assertEquals(NotesView.LIST, updatedPrefs?.notesView)
+        onNodeWithTextRes(Res.string.list).assertIsDisplayed()
     }
 
     @Test
-    fun settingsScreen_themeDialog_rendersThemeOptionsAndDismisses() = runUiTest {
+    fun settingsScreen_themeDialog_selectsAndSavesThemeAndDynamicColors() = runUiTest {
+        var updatedPrefs: PreferencesUiModel? = null
+
         setContent {
             NotallyXTheme {
                 SettingsRoute(
                     database = database,
+                    initialPreferences =
+                        PreferencesUiModel(theme = Theme.FOLLOW_SYSTEM, useDynamicColors = false),
+                    onPreferencesChanged = { updatedPrefs = it },
                     onBack = {},
                 )
             }
@@ -61,17 +94,29 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
         onAllNodesWithTextRes(Res.string.theme).assertCountEquals(2)
         onNodeWithTextRes(Res.string.theme_use_dynamic_colors).assertIsDisplayed()
 
-        onNodeWithTextRes(Res.string.cancel).performClick()
+        onNodeWithTextRes(Res.string.dark).performClick()
+        onNodeWithTag(TestTags.SETTINGS_THEME_DYNAMIC_COLORS).performClick()
+        onNodeWithTextRes(Res.string.save).performClick()
+
         onNodeWithTextRes(Res.string.theme_use_dynamic_colors).assertDoesNotExist()
-        onNodeWithTag(TestTags.SETTINGS_THEME).assertIsDisplayed()
+        assertEquals(Theme.DARK, updatedPrefs?.theme)
+        assertEquals(true, updatedPrefs?.useDynamicColors)
+        onNodeWithTextRes(Res.string.dark).assertIsDisplayed()
     }
 
     @Test
-    fun settingsScreen_sortingDialog_rendersSortOptions() = runUiTest {
+    fun settingsScreen_sortingDialog_selectsAndSavesSortOrder() = runUiTest {
+        var updatedPrefs: PreferencesUiModel? = null
+
         setContent {
             NotallyXTheme {
                 SettingsRoute(
                     database = database,
+                    initialPreferences =
+                        PreferencesUiModel(
+                            notesSort = NotesSort(NotesSortBy.MODIFIED_DATE, SortDirection.DESC)
+                        ),
+                    onPreferencesChanged = { updatedPrefs = it },
                     onBack = {},
                 )
             }
@@ -82,17 +127,28 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
         onNodeWithTextRes(Res.string.modified_date).assertIsDisplayed()
         onNodeWithTextRes(Res.string.color).assertIsDisplayed()
 
-        onNodeWithTextRes(Res.string.cancel).performClick()
+        onNodeWithTextRes(Res.string.title).performClick()
+        onNodeWithTextRes(Res.string.ascending).performClick()
+        onNodeWithTextRes(Res.string.save).performClick()
+
         onNodeWithTextRes(Res.string.color).assertDoesNotExist()
-        onNodeWithTag(TestTags.SETTINGS_SORTING).assertIsDisplayed()
+        assertEquals(NotesSort(NotesSortBy.TITLE, SortDirection.ASC), updatedPrefs?.notesSort)
     }
 
     @Test
     fun cardDisplayPreferences_togglesVisibilitySettings() = runUiTest {
+        var updatedPrefs: PreferencesUiModel? = null
+
         setContent {
             NotallyXTheme {
                 SettingsRoute(
                     database = database,
+                    initialPreferences =
+                        PreferencesUiModel(
+                            labelTagsHiddenInOverview = false,
+                            imagesHiddenInOverview = false,
+                        ),
+                    onPreferencesChanged = { updatedPrefs = it },
                     onBack = {},
                 )
             }
@@ -102,27 +158,53 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
             .performScrollTo()
             .assertIsDisplayed()
         onNodeWithTextRes(Res.string.labels_hidden_in_overview_title).performClick()
+        assertEquals(true, updatedPrefs?.labelTagsHiddenInOverview)
 
         onNodeWithTextRes(Res.string.images_hidden_in_overview_title)
             .performScrollTo()
             .assertIsDisplayed()
         onNodeWithTextRes(Res.string.images_hidden_in_overview_title).performClick()
+        assertEquals(true, updatedPrefs?.imagesHiddenInOverview)
+
+        onNodeWithTextRes(Res.string.labels_hidden_in_overview_title)
+            .performScrollTo()
+            .performClick()
+        assertEquals(false, updatedPrefs?.labelTagsHiddenInOverview)
     }
 
     @Test
-    fun dateFormatSettings_showsDateTimeDialogAndDismisses() = runUiTest {
+    fun dateFormatSettings_selectsAndSavesDateTimeFormat() = runUiTest {
+        var updatedPrefs: PreferencesUiModel? = null
+
         setContent {
             NotallyXTheme {
                 SettingsRoute(
                     database = database,
+                    initialPreferences =
+                        PreferencesUiModel(
+                            dateFormatOverview = DateFormat.NONE,
+                            timeFormatOverview = TimeFormat.NONE,
+                        ),
+                    onPreferencesChanged = { updatedPrefs = it },
                     onBack = {},
                 )
             }
         }
 
         onNodeWithTextRes(Res.string.date_format_overview).performScrollTo().performClick()
+        onNodeWithTextRes(Res.string.date_format).assertIsDisplayed()
 
-        onNodeWithTextRes(Res.string.cancel).performClick()
-        onNodeWithTextRes(Res.string.date_format_overview).assertIsDisplayed()
+        onNodeWithTextRes(Res.string.date).performClick()
+        onNodeWithTag(TestTags.DATE_FORMAT_ITEM_PREFIX + DateFormat.SHORT_ISO.name).performClick()
+
+        onNodeWithTextRes(Res.string.time).performClick()
+        onNodeWithTag(TestTags.TIME_FORMAT_ITEM_PREFIX + TimeFormat.TWENTY_FOUR_H.name)
+            .performClick()
+
+        onNodeWithTextRes(Res.string.save).performClick()
+
+        onNodeWithTextRes(Res.string.date_format).assertDoesNotExist()
+        assertEquals(DateFormat.SHORT_ISO, updatedPrefs?.dateFormatOverview)
+        assertEquals(TimeFormat.TWENTY_FOUR_H, updatedPrefs?.timeFormatOverview)
     }
 }

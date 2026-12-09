@@ -434,9 +434,11 @@ When modifying Room entities (`BaseNote`, `Label`, etc.):
 # Run all multi-module unit tests (:shared, :composeApp, :app)
 ./gradlew test
 
-# Or run per-module unit tests:
-./gradlew :shared:testAndroidHostTest
-./gradlew :composeApp:testAndroidHostTest
+# Or run per-module unit & Desktop E2E tests:
+./gradlew :shared:testAndroidHostTest :shared:desktopTest
+./gradlew :composeApp:testAndroidHostTest :composeApp:desktopTest
+./gradlew :desktopApp:desktopTest
+./gradlew :desktopApp:verifyDesktopBuild
 ./gradlew :app:testDebugUnitTest
 
 # Roborazzi screenshot tests

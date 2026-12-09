@@ -4,16 +4,23 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.performClick
 import com.philkes.notallyx.core.database.DatabaseDriverFactory
 import com.philkes.notallyx.core.database.DesktopDatabaseDriverFactory
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.DesktopPathProvider
 import com.philkes.notallyx.core.platform.PathProvider
+import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
@@ -21,7 +28,9 @@ import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.NoteViewMode
+import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.desktop.DesktopAppLifecycle
 import com.philkes.notallyx.desktop.DesktopNavDisplay
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
 import com.philkes.notallyx.desktop.di.desktopPlatformModule
@@ -31,6 +40,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
@@ -40,6 +50,8 @@ import org.koin.dsl.module
 /** Base test harness for Compose UI testing in `:desktopApp/src/desktopTest`. */
 @OptIn(ExperimentalTestApi::class)
 abstract class DesktopComposeUiTestBase {
+
+    protected open val useFileBackedDb: Boolean = true
 
     protected lateinit var tempDir: File
     protected lateinit var pathProvider: PathProvider
@@ -61,10 +73,14 @@ abstract class DesktopComposeUiTestBase {
                     "notallyx-desktop-test-${System.nanoTime()}",
                 )
                 .apply { mkdirs() }
+        openDesktopSession()
+    }
+
+    protected fun openDesktopSession() {
         pathProvider = DesktopPathProvider(baseDirOverride = tempDir)
         preferencesStore = DesktopPreferencesStore(pathProvider)
         driverFactory = DesktopDatabaseDriverFactory(pathProvider)
-        database = NotallyDatabase.createDatabase(driverFactory, inMemory = true)
+        database = NotallyDatabase.createDatabase(driverFactory, inMemory = !useFileBackedDb)
         NotallyDatabase.postInstance(database)
 
         if (GlobalContext.getOrNull() != null) {
@@ -82,22 +98,74 @@ abstract class DesktopComposeUiTestBase {
         startKoin { modules(desktopPlatformModule, testDatabaseModule) }
     }
 
+    /**
+     * Simulates a full Desktop app shutdown and cold restart against the same on-disk [tempDir]:
+     * checkpoints WAL, closes Room, stops Koin, reloads [DesktopPreferencesStore] from disk, and
+     * reopens [NotallyDatabase].
+     */
+    protected fun restartDesktopApp() {
+        DesktopAppLifecycle.shutdown(database, closeDatabase = true)
+        openDesktopSession()
+    }
+
     @After
     open fun tearDown() {
-        if (GlobalContext.getOrNull() != null) {
-            stopKoin()
-        }
-        NotallyDatabase.clearInstance()
+        runCatching { DesktopAppLifecycle.shutdown(database, closeDatabase = true) }
         tempDir.deleteRecursively()
     }
 
-    protected fun runDesktopAppTest(block: ComposeUiTest.() -> Unit) {
-        androidx.compose.ui.test.v2.runComposeUiTest {
+    protected fun runDesktopAppTest(
+        width: Int = 1024,
+        height: Int = 768,
+        block: ComposeUiTest.() -> Unit,
+    ) {
+        androidx.compose.ui.test.v2.runDesktopComposeUiTest(width = width, height = height) {
             setContent {
                 DesktopNavDisplay(database = database, preferencesStore = preferencesStore)
             }
             block()
         }
+    }
+
+    protected fun ComposeUiTest.onDrawerItem(res: StringResource): SemanticsNodeInteraction {
+        val label = runBlocking { getString(res) }
+        return onNode(hasAnyAncestor(hasTestTag(TestTags.NAV_DRAWER)) and hasText(label))
+    }
+
+    protected fun ComposeUiTest.openDrawerAndNavigate(res: StringResource) {
+        onNodeWithTag(TestTags.NAVIGATION).performClick()
+        onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
+        onDrawerItem(res).performClick()
+    }
+
+    /**
+     * Verifies rendered note cards appear in the exact visual reading order (top-to-bottom, then
+     * left-to-right for grid rows) matching [expectedTitlesInOrder].
+     */
+    protected fun ComposeUiTest.assertNoteCardsOrdered(vararg expectedTitlesInOrder: String) {
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size ==
+                expectedTitlesInOrder.size
+        }
+        val positioned = expectedTitlesInOrder.map { title ->
+            val bounds =
+                onNodeWithText(title, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            title to bounds
+        }
+        val actualOrder =
+            positioned
+                .sortedWith(
+                    compareBy<Pair<String, androidx.compose.ui.geometry.Rect>> {
+                            (it.second.top / 20f).toInt()
+                        }
+                        .thenBy { it.second.left }
+                )
+                .map { it.first }
+        assertEquals(
+            "Expected rendered note order ${expectedTitlesInOrder.toList()} but got $actualOrder",
+            expectedTitlesInOrder.toList(),
+            actualOrder,
+        )
     }
 
     protected fun ComposeUiTest.waitForText(
@@ -122,6 +190,7 @@ abstract class DesktopComposeUiTestBase {
         pinned: Boolean = false,
         labels: List<String> = emptyList(),
         items: List<ListItem> = emptyList(),
+        reminders: List<Reminder> = emptyList(),
     ): Long = runBlocking {
         val now = System.currentTimeMillis()
         val note =
@@ -141,7 +210,7 @@ abstract class DesktopComposeUiTestBase {
                 images = emptyList(),
                 files = emptyList(),
                 audios = emptyList(),
-                reminders = emptyList(),
+                reminders = reminders,
                 viewMode = NoteViewMode.EDIT,
                 isPinnedToStatus = false,
             )

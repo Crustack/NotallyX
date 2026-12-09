@@ -1,17 +1,20 @@
 package com.philkes.notallyx.feature.editor
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.EditListAction as PrefEditListAction
 import com.philkes.notallyx.data.dao.BaseNoteDao
+import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.ListItem
@@ -22,8 +25,12 @@ import com.philkes.notallyx.feature.editor.screens.EditListScreen
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.SearchState
 import com.philkes.notallyx.navigation.NotallyNavKey
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun EditListRoute(
@@ -31,19 +38,22 @@ fun EditListRoute(
     noteDao: BaseNoteDao,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    labelDao: LabelDao? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var existingNote by remember { mutableStateOf<BaseNote?>(null) }
-    var title by remember { mutableStateOf("") }
-    val items = remember { mutableStateListOf<ListItem>() }
-    var color by remember { mutableStateOf(BaseNote.COLOR_DEFAULT) }
-    var pinned by remember { mutableStateOf(false) }
-    var activeDialog by remember { mutableStateOf<EditorDialogState?>(null) }
-    var activeBottomSheet by remember { mutableStateOf<EditorBottomSheetState?>(null) }
+    var existingNote by remember(noteId) { mutableStateOf<BaseNote?>(null) }
+    var title by remember(noteId) { mutableStateOf("") }
+    val items = remember(noteId) { mutableStateListOf<ListItem>() }
+    var color by remember(noteId) { mutableStateOf(BaseNote.COLOR_DEFAULT) }
+    var pinned by remember(noteId) { mutableStateOf(false) }
+    var labels by remember(noteId) { mutableStateOf(emptyList<String>()) }
+    var activeDialog by remember(noteId) { mutableStateOf<EditorDialogState?>(null) }
+    var activeBottomSheet by remember(noteId) { mutableStateOf<EditorBottomSheetState?>(null) }
+    var skipAutoSaveOnDispose by remember(noteId) { mutableStateOf(false) }
 
-    val undoStack = remember { mutableStateListOf<List<ListItem>>() }
-    val redoStack = remember { mutableStateListOf<List<ListItem>>() }
-    var searchState by remember { mutableStateOf(SearchState()) }
+    val undoStack = remember(noteId) { mutableStateListOf<List<ListItem>>() }
+    val redoStack = remember(noteId) { mutableStateListOf<List<ListItem>>() }
+    var searchState by remember(noteId) { mutableStateOf(SearchState()) }
 
     fun recordUndo() {
         undoStack.add(items.toList())
@@ -58,6 +68,7 @@ fun EditListRoute(
                 title = note.title
                 color = note.color
                 pinned = note.pinned
+                labels = note.labels
                 items.clear()
                 val loadedItems =
                     note.items.mapIndexed { index, item ->
@@ -68,41 +79,58 @@ fun EditListRoute(
         }
     }
 
-    fun saveList() {
-        if (title.isBlank() && items.isEmpty()) return
+    fun buildListToSave(): BaseNote? {
+        if (title.isBlank() && items.isEmpty()) return null
         val now = System.currentTimeMillis()
-        val noteToSave =
-            existingNote?.copy(
-                title = title,
-                items = items.toList(),
+        return existingNote?.copy(
+            title = title,
+            items = items.toList(),
+            color = color,
+            pinned = pinned,
+            labels = labels,
+            modifiedTimestamp = now,
+        )
+            ?: BaseNote(
+                id = if (noteId > 0L) noteId else 0L,
+                type = Type.LIST,
+                folder = Folder.NOTES,
                 color = color,
+                title = title,
                 pinned = pinned,
+                timestamp = now,
                 modifiedTimestamp = now,
+                labels = labels,
+                body = "",
+                spans = emptyList(),
+                items = items.toList(),
+                images = emptyList(),
+                files = emptyList(),
+                audios = emptyList(),
+                reminders = emptyList(),
+                viewMode = NoteViewMode.EDIT,
+                isPinnedToStatus = false,
             )
-                ?: BaseNote(
-                    id = if (noteId > 0L) noteId else 0L,
-                    type = Type.LIST,
-                    folder = Folder.NOTES,
-                    color = color,
-                    title = title,
-                    pinned = pinned,
-                    timestamp = now,
-                    modifiedTimestamp = now,
-                    labels = emptyList(),
-                    body = "",
-                    spans = emptyList(),
-                    items = items.toList(),
-                    images = emptyList(),
-                    files = emptyList(),
-                    audios = emptyList(),
-                    reminders = emptyList(),
-                    viewMode = NoteViewMode.EDIT,
-                    isPinnedToStatus = false,
-                )
-        scope.launch(Dispatchers.IO) {
-            val insertedId = noteDao.insertSafe(noteToSave)
-            if (existingNote == null && insertedId > 0L) {
-                existingNote = noteToSave.copy(id = insertedId)
+    }
+
+    suspend fun saveListSuspend() {
+        val noteToSave = buildListToSave() ?: return
+        val insertedId = withContext(Dispatchers.IO) { noteDao.insertSafe(noteToSave) }
+        if (existingNote == null && insertedId > 0L) {
+            existingNote = noteToSave.copy(id = insertedId)
+        }
+    }
+
+    val latestBuildList by rememberUpdatedState(::buildListToSave)
+    val latestSkipDispose by rememberUpdatedState(skipAutoSaveOnDispose)
+    DisposableEffect(noteId) {
+        onDispose {
+            if (!latestSkipDispose) {
+                val noteToSave = latestBuildList()
+                if (noteToSave != null) {
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                        runCatching { noteDao.insertSafe(noteToSave) }
+                    }
+                }
             }
         }
     }
@@ -137,6 +165,8 @@ fun EditListRoute(
             checkedItems = checkedItems,
             color = color,
             pinned = pinned,
+            labels = labels,
+            folder = existingNote?.folder ?: Folder.NOTES,
             type = Type.LIST,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty(),
@@ -271,8 +301,27 @@ fun EditListRoute(
                     }
                 }
                 is EditListAction.ActionClicked -> {
+                    activeBottomSheet = null
                     when (action.action) {
                         EditAction.PIN -> pinned = !pinned
+                        EditAction.LABELS -> {
+                            scope.launch {
+                                val allLabels =
+                                    if (labelDao != null) {
+                                        withContext(Dispatchers.IO) {
+                                            labelDao.getAll().first().map { it.value }
+                                        }
+                                    } else {
+                                        labels
+                                    }
+                                activeDialog =
+                                    EditorDialogState.SelectLabels(
+                                        allLabels = allLabels,
+                                        selectedLabels = labels,
+                                        onConfirm = { selected -> labels = selected },
+                                    )
+                            }
+                        }
                         EditAction.CONVERT -> {
                             val markdown =
                                 items.joinToString("\n") { item ->
@@ -281,7 +330,8 @@ fun EditListRoute(
                                     "$prefix- [$check] ${item.body}"
                                 }
                             val now = System.currentTimeMillis()
-                            scope.launch(Dispatchers.IO) {
+                            skipAutoSaveOnDispose = true
+                            scope.launch {
                                 val convertedNote =
                                     existingNote?.copy(
                                         type = Type.NOTE,
@@ -290,6 +340,7 @@ fun EditListRoute(
                                         items = emptyList(),
                                         color = color,
                                         pinned = pinned,
+                                        labels = labels,
                                         modifiedTimestamp = now,
                                     )
                                         ?: BaseNote(
@@ -301,7 +352,7 @@ fun EditListRoute(
                                             pinned = pinned,
                                             timestamp = now,
                                             modifiedTimestamp = now,
-                                            labels = emptyList(),
+                                            labels = labels,
                                             body = markdown,
                                             spans = emptyList(),
                                             items = emptyList(),
@@ -312,7 +363,7 @@ fun EditListRoute(
                                             viewMode = NoteViewMode.EDIT,
                                             isPinnedToStatus = false,
                                         )
-                                noteDao.insertSafe(convertedNote)
+                                withContext(Dispatchers.IO) { noteDao.insertSafe(convertedNote) }
                                 onBack()
                             }
                         }
@@ -348,12 +399,45 @@ fun EditListRoute(
                                 )
                         }
                         EditAction.DELETE -> {
+                            val targetId = existingNote?.id ?: noteId
+                            if (existingNote?.folder == Folder.DELETED) {
+                                activeDialog =
+                                    EditorDialogState.DeleteForeverConfirm(
+                                        onConfirm = {
+                                            skipAutoSaveOnDispose = true
+                                            scope.launch {
+                                                if (targetId > 0L) {
+                                                    withContext(Dispatchers.IO) {
+                                                        noteDao.delete(targetId)
+                                                    }
+                                                }
+                                                onBack()
+                                            }
+                                        }
+                                    )
+                            } else {
+                                skipAutoSaveOnDispose = true
+                                scope.launch {
+                                    if (targetId > 0L) {
+                                        withContext(Dispatchers.IO) {
+                                            noteDao.move(longArrayOf(targetId), Folder.DELETED)
+                                        }
+                                    }
+                                    onBack()
+                                }
+                            }
+                        }
+                        EditAction.DELETE_FOREVER -> {
+                            val targetId = existingNote?.id ?: noteId
                             activeDialog =
                                 EditorDialogState.DeleteForeverConfirm(
                                     onConfirm = {
-                                        scope.launch(Dispatchers.IO) {
-                                            if (noteId > 0L) {
-                                                noteDao.delete(noteId)
+                                        skipAutoSaveOnDispose = true
+                                        scope.launch {
+                                            if (targetId > 0L) {
+                                                withContext(Dispatchers.IO) {
+                                                    noteDao.delete(targetId)
+                                                }
                                             }
                                             onBack()
                                         }
@@ -370,8 +454,11 @@ fun EditListRoute(
                     activeBottomSheet = null
                 }
                 is EditListAction.BackClicked -> {
-                    saveList()
-                    onBack()
+                    skipAutoSaveOnDispose = true
+                    scope.launch {
+                        saveListSuspend()
+                        onBack()
+                    }
                 }
                 else -> {}
             }
@@ -386,10 +473,12 @@ fun EditListRoute(
     noteDao: BaseNoteDao,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    labelDao: LabelDao? = null,
 ) =
     EditListRoute(
         noteId = key.noteId ?: 0L,
         noteDao = noteDao,
         onBack = onBack,
         modifier = modifier,
+        labelDao = labelDao,
     )
