@@ -45,16 +45,100 @@ kotlin {
     }
 }
 
+val rawAppVersionName = project.findProperty("app.versionName")?.toString()?.trim().orEmpty()
+val rawAppVersionCode = project.findProperty("app.versionCode")?.toString()?.trim().orEmpty()
+val desktopPackageVersion =
+    Regex("""^(\d+\.\d+\.\d+)""").find(rawAppVersionName)?.groupValues?.get(1) ?: "1.0.0"
+
+val generateDesktopVersionProperties =
+    tasks.register("generateDesktopVersionProperties") {
+        val outputDir = layout.buildDirectory.dir("generated/desktopResources")
+        val versionNameProp = rawAppVersionName.ifEmpty { desktopPackageVersion }
+        val versionCodeProp = rawAppVersionCode.ifEmpty { "1" }
+        inputs.property("versionName", versionNameProp)
+        inputs.property("versionCode", versionCodeProp)
+        outputs.dir(outputDir)
+        doLast {
+            val outFile = outputDir.get().file("notallyx_version.properties").asFile
+            outFile.parentFile.mkdirs()
+            outFile.writeText(
+                "versionName=$versionNameProp\nversionCode=$versionCodeProp\n",
+                Charsets.UTF_8,
+            )
+        }
+    }
+
+tasks.named<Copy>("desktopProcessResources") { from(generateDesktopVersionProperties) }
+
 compose.desktop {
     application {
         mainClass = "com.philkes.notallyx.desktop.MainKt"
         jvmArgs += listOf("-Xmx512m")
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm)
+            modules(
+                "java.instrument",
+                "java.naming",
+                "java.net.http",
+                "java.prefs",
+                "java.sql",
+                "java.xml",
+                "jdk.crypto.ec",
+                "jdk.unsupported",
+            )
             packageName = "NotallyX"
-            packageVersion = "1.0.0"
-            description = "NotallyX Desktop"
+            packageVersion = desktopPackageVersion
+            description = "Minimalistic, offline-first note-taking app"
+            copyright = "© NotallyX contributors"
             vendor = "NotallyX"
+            licenseFile.set(rootProject.file("LICENSE.md"))
+
+            windows {
+                iconFile.set(project.file("packaging/icons/icon.ico"))
+                menuGroup = "NotallyX"
+                shortcut = true
+                dirChooser = true
+                perUserInstall = true
+                upgradeUuid = "8f4b7e2c-5c3a-4b91-9e1d-3a6c2f8d4e10"
+            }
+
+            linux {
+                iconFile.set(project.file("packaging/icons/icon.png"))
+                packageName = "notallyx"
+                debMaintainer = "crustack@users.noreply.github.com"
+                menuGroup = "Office"
+                appCategory = "Office"
+                rpmLicenseType = "GPLv3"
+                shortcut = true
+            }
+
+            macOS {
+                iconFile.set(project.file("packaging/icons/icon.icns"))
+                bundleID = "com.philkes.notallyx"
+                dockName = "NotallyX"
+                appCategory = "public.app-category.productivity"
+
+                val macSignIdentity = System.getenv("MACOS_SIGN_IDENTITY").orEmpty()
+                if (macSignIdentity.isNotBlank()) {
+                    signing {
+                        sign.set(true)
+                        identity.set(macSignIdentity)
+                    }
+                }
+
+                val appleId = System.getenv("MACOS_NOTARIZATION_APPLE_ID").orEmpty()
+                val applePassword = System.getenv("MACOS_NOTARIZATION_PASSWORD").orEmpty()
+                val appleTeamId = System.getenv("MACOS_NOTARIZATION_TEAM_ID").orEmpty()
+                if (
+                    appleId.isNotBlank() && applePassword.isNotBlank() && appleTeamId.isNotBlank()
+                ) {
+                    notarization {
+                        this.appleID.set(appleId)
+                        password.set(applePassword)
+                        teamID.set(appleTeamId)
+                    }
+                }
+            }
         }
     }
 }
