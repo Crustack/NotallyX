@@ -577,13 +577,15 @@ class NotallyXPreferences(
     }
 
     fun updateWidget(id: Int, noteId: Long, noteType: Type) {
-        scope.launch {
-            userDataStore.updateData {
-                it.copy(
-                    widgets = it.widgets + (id to noteId),
-                    widgetNoteTypes = it.widgetNoteTypes + (id to noteType),
-                )
-            }
+        scope.launch { updateWidgetSuspend(id, noteId, noteType) }
+    }
+
+    suspend fun updateWidgetSuspend(id: Int, noteId: Long, noteType: Type) {
+        userDataStore.updateData {
+            it.copy(
+                widgets = it.widgets + (id to noteId),
+                widgetNoteTypes = it.widgetNoteTypes + (id to noteType),
+            )
         }
     }
 

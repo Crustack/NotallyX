@@ -87,6 +87,24 @@ class NoteWidget : GlanceAppWidget() {
                 AppWidgetManager.INVALID_APPWIDGET_ID
             }
 
+        val initialNoteId =
+            if (appWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                preferences.getWidgetData(appWidgetId)
+            } else {
+                0L
+            }
+        val initialNote =
+            withContext(Dispatchers.IO) {
+                if (initialNoteId != 0L) {
+                    runCatching {
+                        NotallyDatabase.getDatabase(app).value?.getBaseNoteDao()?.get(initialNoteId)
+                    }
+                        .getOrNull()
+                } else {
+                    null
+                }
+            }
+
         provideContent {
             val prefs = currentState<Preferences>()
             var noteId = prefs[NoteIdKey] ?: 0L
@@ -100,12 +118,21 @@ class NoteWidget : GlanceAppWidget() {
             val locked = preferences.isLockEnabled && lockedState.value
 
             val noteState =
-                produceState<BaseNote?>(initialValue = null, key1 = noteId, key2 = updatedAt) {
+                produceState<BaseNote?>(
+                    initialValue = if (noteId == initialNoteId) initialNote else null,
+                    key1 = noteId,
+                    key2 = updatedAt,
+                ) {
                     value =
                         withContext(Dispatchers.IO) {
                             if (noteId != 0L) {
-                                val database = NotallyDatabase.getDatabase(app).value
-                                database?.getBaseNoteDao()?.get(noteId)
+                                runCatching {
+                                    NotallyDatabase.getDatabase(app)
+                                        .value
+                                        ?.getBaseNoteDao()
+                                        ?.get(noteId)
+                                }
+                                    .getOrNull()
                             } else null
                         }
                 }
