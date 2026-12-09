@@ -1062,10 +1062,16 @@ class EditNoteViewModel(
                             app.viewFile(fileUri, ExportMimeType.PDF.mimeType)
                         }
                     } else {
+                        runCatching {
+                            DocumentFile.fromSingleUri(app, fileUri)?.let { doc ->
+                                if (doc.length() == 0L) doc.delete()
+                            }
+                        }
                         app.log(
                             "EditNoteViewModel",
                             stackTrace = result.exceptionOrNull()?.message,
                         )
+                        app.showToast(R.string.pdf_export_failed)
                     }
                 }
                 else -> {

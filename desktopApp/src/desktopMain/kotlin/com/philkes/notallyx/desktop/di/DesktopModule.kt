@@ -24,7 +24,7 @@ import com.philkes.notallyx.feature.media.audio.AudioPlayer
 import com.philkes.notallyx.feature.media.audio.AudioRecorder
 import com.philkes.notallyx.feature.media.audio.NoOpAudioPlayer
 import com.philkes.notallyx.feature.media.audio.NoOpAudioRecorder
-import com.philkes.notallyx.feature.migration.backup.NoOpPdfExporter
+import com.philkes.notallyx.feature.migration.backup.DesktopPdfExporter
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
 import com.philkes.notallyx.feature.reminder.NoOpReminderScheduler
 import com.philkes.notallyx.feature.reminder.ReminderScheduler
@@ -43,7 +43,7 @@ val desktopPlatformModule = module {
     single<ReminderScheduler> { NoOpReminderScheduler() }
     single<AudioPlayer> { NoOpAudioPlayer() }
     single<AudioRecorder> { NoOpAudioRecorder() }
-    single<PdfExporter> { NoOpPdfExporter() }
+    single<PdfExporter> { DesktopPdfExporter() }
     single<DesktopPreferencesStore> { DesktopPreferencesStore(get()) }
 }
 

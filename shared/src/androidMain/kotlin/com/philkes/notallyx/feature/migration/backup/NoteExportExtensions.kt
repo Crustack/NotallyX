@@ -7,8 +7,9 @@ import androidx.documentfile.provider.DocumentFile
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.extensions.createFileSafe
 import com.philkes.notallyx.core.common.extensions.getCurrentImagesDirectory
-import com.philkes.notallyx.core.common.extensions.getExportedPath
+import com.philkes.notallyx.core.common.extensions.openTruncatingOutputStream
 import com.philkes.notallyx.core.common.result.Progress
+import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.extensions.toHtml
@@ -61,6 +62,41 @@ fun exportPdfFileFolder(
         .let { exportPdfFile(app, note, it, progress, counter, total, pdfPrintListener) }
 }
 
+suspend fun exportPdfFileFolderSuspend(
+    app: ContextWrapper,
+    note: BaseNote,
+    folder: DocumentFile,
+    pdfExporter: PdfExporter,
+    fileName: String = note.title,
+): Result<DocumentFile> {
+    val validFileName = fileName.ifBlank { app.getString(R.string.note) }
+    val filePath = "$validFileName.${ExportMimeType.PDF.fileExtension}"
+    val finalName =
+        if (folder.findFile(filePath)?.exists() == true) {
+            findFreeDuplicateFileName(folder, validFileName, ExportMimeType.PDF.fileExtension)
+        } else {
+            validFileName
+        }
+    val outputFile =
+        folder.createFileSafe(
+            ExportMimeType.PDF.mimeType,
+            finalName,
+            ".${ExportMimeType.PDF.fileExtension}",
+        )
+    val html =
+        note.toHtml(
+            NotallyXPreferences.getInstance(app).showDateCreated(),
+            app.getCurrentImagesDirectory(),
+        )
+    val result = pdfExporter.exportHtmlToPdf(html, PlatformUri(outputFile.uri.toString()))
+    return if (result.isSuccess) {
+        Result.success(outputFile)
+    } else {
+        runCatching { if (outputFile.length() == 0L) outputFile.delete() }
+        Result.failure(result.exceptionOrNull() ?: java.io.IOException("PDF export failed"))
+    }
+}
+
 fun exportPdfFile(
     app: ContextWrapper,
     note: BaseNote,
@@ -70,7 +106,9 @@ fun exportPdfFile(
     total: Int? = null,
     pdfPrintListener: PdfPrintListener? = null,
 ) {
-    val tempFile = DocumentFile.fromFile(File(app.getExportedPath(), "temp.pdf"))
+    val exportedDir = File(app.cacheDir, "exported").apply { mkdirs() }
+    val rawTempFile = File.createTempFile("export_", ".pdf", exportedDir)
+    val tempFile = DocumentFile.fromFile(rawTempFile)
     val html =
         note.toHtml(
             NotallyXPreferences.getInstance(app).showDateCreated(),
@@ -81,21 +119,37 @@ fun exportPdfFile(
         html,
         object : PdfPrintListener {
             override fun onSuccess(file: DocumentFile) {
-                app.contentResolver.openOutputStream(outputFile.uri)?.use { outStream ->
-                    app.contentResolver.openInputStream(file.uri)?.copyTo(outStream)
-                }
-                if (progress != null) {
-                    progress.value =
-                        BackupProgress(current = counter!!.incrementAndGet(), total = total!!)
-                    if (counter.get() == total) {
-                        pdfPrintListener?.onSuccess(file)
+                try {
+                    val input =
+                        app.contentResolver.openInputStream(file.uri)
+                            ?: throw java.io.IOException("Could not open rendered PDF")
+                    input.use { inStream ->
+                        app.contentResolver.openTruncatingOutputStream(outputFile.uri).use {
+                            outStream ->
+                            inStream.copyTo(outStream)
+                            outStream.flush()
+                        }
                     }
-                } else {
-                    pdfPrintListener?.onSuccess(file)
+                    if (progress != null) {
+                        progress.value =
+                            BackupProgress(current = counter!!.incrementAndGet(), total = total!!)
+                        if (counter.get() == total) {
+                            pdfPrintListener?.onSuccess(outputFile)
+                        }
+                    } else {
+                        pdfPrintListener?.onSuccess(outputFile)
+                    }
+                } catch (e: Exception) {
+                    runCatching { if (outputFile.length() == 0L) outputFile.delete() }
+                    pdfPrintListener?.onFailure(e.message ?: "Failed to copy PDF")
+                } finally {
+                    runCatching { rawTempFile.delete() }
                 }
             }
 
             override fun onFailure(message: CharSequence?) {
+                runCatching { rawTempFile.delete() }
+                runCatching { if (outputFile.length() == 0L) outputFile.delete() }
                 pdfPrintListener?.onFailure(message)
             }
         },

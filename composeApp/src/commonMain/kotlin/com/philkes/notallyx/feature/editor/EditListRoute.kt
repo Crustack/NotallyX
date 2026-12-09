@@ -11,8 +11,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.philkes.notallyx.core.platform.FileStorage
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.EditListAction as PrefEditListAction
+import com.philkes.notallyx.core.ui.platform.FilePicker
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
@@ -20,10 +22,16 @@ import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Type
+import com.philkes.notallyx.data.model.extensions.toHtml
+import com.philkes.notallyx.data.model.extensions.toJson
+import com.philkes.notallyx.data.model.extensions.toMarkdown
+import com.philkes.notallyx.data.model.extensions.toTxt
 import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.feature.editor.screens.EditListScreen
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.SearchState
+import com.philkes.notallyx.feature.migration.ExportMimeType
+import com.philkes.notallyx.feature.migration.backup.PdfExporter
 import com.philkes.notallyx.navigation.NotallyNavKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +47,9 @@ fun EditListRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     labelDao: LabelDao? = null,
+    pdfExporter: PdfExporter? = null,
+    filePicker: FilePicker? = null,
+    fileStorage: FileStorage? = null,
 ) {
     val scope = rememberCoroutineScope()
     var existingNote by remember(noteId) { mutableStateOf<BaseNote?>(null) }
@@ -303,6 +314,68 @@ fun EditListRoute(
                 is EditListAction.ActionClicked -> {
                     activeBottomSheet = null
                     when (action.action) {
+                        EditAction.EXPORT -> {
+                            activeBottomSheet =
+                                EditorBottomSheetState.Export(
+                                    onExport = { mimeType ->
+                                        activeBottomSheet = null
+                                        scope.launch {
+                                            val noteToExport = buildListToSave() ?: return@launch
+                                            val defaultName =
+                                                "${noteToExport.title.ifBlank { "list" }}.${mimeType.fileExtension}"
+                                            val targetUri =
+                                                filePicker?.createDocument(
+                                                    defaultName,
+                                                    mimeType.mimeType,
+                                                ) ?: return@launch
+                                            withContext(Dispatchers.IO) {
+                                                when (mimeType) {
+                                                    ExportMimeType.PDF -> {
+                                                        pdfExporter?.exportHtmlToPdf(
+                                                            noteToExport.toHtml(
+                                                                showDateCreated = true,
+                                                                imagesRootFolder = null,
+                                                            ),
+                                                            targetUri,
+                                                        )
+                                                    }
+                                                    ExportMimeType.TXT ->
+                                                        fileStorage
+                                                            ?.openOutputStream(targetUri)
+                                                            ?.bufferedWriter()
+                                                            ?.use { it.write(noteToExport.toTxt()) }
+                                                    ExportMimeType.MD ->
+                                                        fileStorage
+                                                            ?.openOutputStream(targetUri)
+                                                            ?.bufferedWriter()
+                                                            ?.use {
+                                                                it.write(noteToExport.toMarkdown())
+                                                            }
+                                                    ExportMimeType.HTML ->
+                                                        fileStorage
+                                                            ?.openOutputStream(targetUri)
+                                                            ?.bufferedWriter()
+                                                            ?.use {
+                                                                it.write(
+                                                                    noteToExport.toHtml(
+                                                                        showDateCreated = true,
+                                                                        imagesRootFolder = null,
+                                                                    )
+                                                                )
+                                                            }
+                                                    ExportMimeType.JSON ->
+                                                        fileStorage
+                                                            ?.openOutputStream(targetUri)
+                                                            ?.bufferedWriter()
+                                                            ?.use {
+                                                                it.write(noteToExport.toJson())
+                                                            }
+                                                }
+                                            }
+                                        }
+                                    }
+                                )
+                        }
                         EditAction.PIN -> pinned = !pinned
                         EditAction.LABELS -> {
                             scope.launch {
@@ -474,6 +547,9 @@ fun EditListRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     labelDao: LabelDao? = null,
+    pdfExporter: PdfExporter? = null,
+    filePicker: FilePicker? = null,
+    fileStorage: FileStorage? = null,
 ) =
     EditListRoute(
         noteId = key.noteId ?: 0L,
@@ -481,4 +557,7 @@ fun EditListRoute(
         onBack = onBack,
         modifier = modifier,
         labelDao = labelDao,
+        pdfExporter = pdfExporter,
+        filePicker = filePicker,
+        fileStorage = fileStorage,
     )

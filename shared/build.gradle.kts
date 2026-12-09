@@ -81,7 +81,7 @@ kotlin {
             implementation(libs.androidx.core.testing)
         }
 
-        named("desktopMain") { dependencies {} }
+        named("desktopMain") { dependencies { implementation(libs.openhtmltopdf.pdfbox) } }
 
         named("desktopTest") {
             dependencies {

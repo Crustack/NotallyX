@@ -430,6 +430,7 @@
     <string name="view_note">View note</string>
     <string name="weekly">Weekly</string>
     <string name="weeks">Weeks</string>
+    <string name="pdf_export_failed">Failed to export note to PDF</string>
     <string name="wrong_password">Wrong password provided</string>
     <string name="yearly">Yearly</string>
     <string name="years">Years</string>

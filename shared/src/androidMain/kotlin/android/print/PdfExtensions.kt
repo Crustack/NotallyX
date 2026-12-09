@@ -2,27 +2,61 @@ package android.print
 
 import android.content.ContentResolver
 import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.documentfile.provider.DocumentFile
 import com.philkes.notallyx.core.common.extensions.nameWithoutExtension
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "PdfExtensions"
+private val PDF_MAGIC_HEADER = "%PDF-".toByteArray(Charsets.US_ASCII)
 
 /**
  * Needs to be in android.print package to access the package private methods of
- * [PrintDocumentAdapter]
+ * [PrintDocumentAdapter].
  */
 fun Context.printPdf(file: DocumentFile, content: String, pdfPrintListener: PdfPrintListener) {
     val webView = WebView(this)
-    webView.loadDataWithBaseURL(null, content, "text/html", "utf-8", null)
+    val pageHandled = AtomicBoolean(false)
+    val completed = AtomicBoolean(false)
+
+    fun finishSuccess(target: DocumentFile) {
+        if (completed.compareAndSet(false, true)) {
+            runCatching { webView.destroy() }
+            pdfPrintListener.onSuccess(target)
+        }
+    }
+
+    fun finishFailure(message: CharSequence?) {
+        if (completed.compareAndSet(false, true)) {
+            runCatching { webView.destroy() }
+            pdfPrintListener.onFailure(message ?: "PDF export failed")
+        }
+    }
+
+    // Assign WebViewClient BEFORE loading HTML so onPageFinished is never missed.
     webView.webViewClient =
         object : WebViewClient() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                val adapter = webView.createPrintDocumentAdapter(file.nameWithoutExtension!!)
-                contentResolver.printPdf(file, adapter, pdfPrintListener)
+                if (!pageHandled.compareAndSet(false, true)) return
+                try {
+                    val docName = file.nameWithoutExtension?.ifBlank { "note" } ?: "note"
+                    val adapter = webView.createPrintDocumentAdapter(docName)
+                    contentResolver.printPdf(
+                        file = file,
+                        adapter = adapter,
+                        onSuccess = ::finishSuccess,
+                        onFailure = ::finishFailure,
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to create or run PrintDocumentAdapter", e)
+                    finishFailure(e.message ?: "Failed to render PDF")
+                }
             }
 
             @Suppress("DEPRECATION")
@@ -33,50 +67,115 @@ fun Context.printPdf(file: DocumentFile, content: String, pdfPrintListener: PdfP
                 failingUrl: String?,
             ) {
                 Log.w(TAG, "PDF WebView load error $errorCode: $description @ $failingUrl")
+                if (pageHandled.compareAndSet(false, true)) {
+                    finishFailure(description ?: "WebView error $errorCode")
+                }
             }
         }
+
+    webView.loadDataWithBaseURL(null, content, "text/html", "utf-8", null)
 }
 
 private fun ContentResolver.printPdf(
     file: DocumentFile,
     adapter: PrintDocumentAdapter,
-    pdfPrintListener: PdfPrintListener,
+    onSuccess: (DocumentFile) -> Unit,
+    onFailure: (CharSequence?) -> Unit,
 ) {
     val onLayoutResult =
         object : PrintDocumentAdapter.LayoutResultCallback() {
 
             override fun onLayoutFailed(error: CharSequence?) {
-                pdfPrintListener.onFailure(error)
+                runCatching { adapter.onFinish() }
+                onFailure(error ?: "PDF layout failed")
+            }
+
+            override fun onLayoutCancelled() {
+                runCatching { adapter.onFinish() }
+                onFailure("PDF layout cancelled")
             }
 
             override fun onLayoutFinished(info: PrintDocumentInfo?, changed: Boolean) {
-                this@printPdf.writeToFile(file, adapter, pdfPrintListener)
+                this@printPdf.writeToFile(file, adapter, onSuccess, onFailure)
             }
         }
 
+    adapter.onStart()
     adapter.onLayout(null, createPrintAttributes(), null, onLayoutResult, null)
 }
 
 private fun ContentResolver.writeToFile(
     file: DocumentFile,
     adapter: PrintDocumentAdapter,
-    pdfPrintListener: PdfPrintListener,
+    onSuccess: (DocumentFile) -> Unit,
+    onFailure: (CharSequence?) -> Unit,
 ) {
+    val fileDescriptor: ParcelFileDescriptor =
+        try {
+            openFileDescriptor(file.uri, "rwt")
+                ?: openFileDescriptor(file.uri, "rw")
+                ?: throw IOException("Could not open ParcelFileDescriptor for '${file.uri}'")
+        } catch (e: Exception) {
+            runCatching { adapter.onFinish() }
+            onFailure(e.message ?: "Failed to open PDF output descriptor")
+            return
+        }
+
     val onWriteResult =
         object : PrintDocumentAdapter.WriteResultCallback() {
 
             override fun onWriteFailed(error: CharSequence?) {
-                pdfPrintListener.onFailure(error)
+                runCatching { fileDescriptor.close() }
+                runCatching { adapter.onFinish() }
+                onFailure(error ?: "PDF write failed")
+            }
+
+            override fun onWriteCancelled() {
+                runCatching { fileDescriptor.close() }
+                runCatching { adapter.onFinish() }
+                onFailure("PDF write cancelled")
             }
 
             override fun onWriteFinished(pages: Array<out PageRange>?) {
-                pdfPrintListener.onSuccess(file)
+                // Close descriptor BEFORE validating/reading so all buffered PDF bytes are flushed.
+                runCatching { fileDescriptor.close() }
+                runCatching { adapter.onFinish() }
+                if (pages.isNullOrEmpty()) {
+                    onFailure("PDF write produced no pages")
+                    return
+                }
+                if (!hasValidPdfHeader(file.uri)) {
+                    onFailure("Generated PDF is empty or invalid")
+                    return
+                }
+                onSuccess(file)
             }
         }
 
     val pages = arrayOf(PageRange.ALL_PAGES)
-    val fileDescriptor = openFileDescriptor(file.uri, "rw")
-    adapter.onWrite(pages, fileDescriptor, null, onWriteResult)
+    try {
+        adapter.onWrite(pages, fileDescriptor, null, onWriteResult)
+    } catch (e: Exception) {
+        runCatching { fileDescriptor.close() }
+        runCatching { adapter.onFinish() }
+        onFailure(e.message ?: "PDF write threw exception")
+    }
+}
+
+fun ContentResolver.hasValidPdfHeader(uri: Uri): Boolean {
+    return runCatching {
+            openInputStream(uri)?.use { input ->
+                val header = ByteArray(PDF_MAGIC_HEADER.size)
+                var totalRead = 0
+                while (totalRead < header.size) {
+                    val read = input.read(header, totalRead, header.size - totalRead)
+                    if (read == -1) break
+                    totalRead += read
+                }
+                totalRead == PDF_MAGIC_HEADER.size && header.contentEquals(PDF_MAGIC_HEADER)
+            } ?: false
+        }
+        .getOrDefault(false)
 }
 
 private fun createPrintAttributes(): PrintAttributes {

@@ -3,7 +3,6 @@ package com.philkes.notallyx.feature.main.routes.notes
 import android.app.Activity
 import android.app.Application
 import android.net.Uri
-import android.print.PdfPrintListener
 import android.view.View
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewModelScope
@@ -26,10 +25,9 @@ import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.SearchResult
 import com.philkes.notallyx.data.model.deepCopy
+import com.philkes.notallyx.data.model.extensions.toHtml
 import com.philkes.notallyx.feature.editor.refreshStatusBarPin
 import com.philkes.notallyx.feature.migration.ExportMimeType
-import com.philkes.notallyx.feature.migration.backup.exportPdfFile
-import com.philkes.notallyx.feature.migration.backup.exportPdfFileFolder
 import com.philkes.notallyx.feature.migration.backup.exportPlainTextFile
 import com.philkes.notallyx.feature.migration.backup.exportPlainTextFileFolder
 import com.philkes.notallyx.feature.migration.progress.ExportNotesProgress
@@ -230,28 +228,35 @@ class NotesRouteViewModel(
         viewModelScope.launch(exceptionHandler) {
             when (selectedExportMimeType) {
                 ExportMimeType.PDF -> {
-                    exportPdfFile(
-                        app,
-                        note,
-                        DocumentFile.fromSingleUri(app, fileUri)!!,
-                        pdfPrintListener =
-                            object : PdfPrintListener {
-                                override fun onSuccess(file: DocumentFile) {
-                                    actionMode.close(true)
-                                    val message = app.getQuantityString(R.plurals.exported_notes, 1)
-                                    snackbarView.showFileSnackbar(
-                                        "$message to '${app.toReadablePath(fileUri)}'",
-                                        fileUri,
-                                        ExportMimeType.PDF,
-                                    )
-                                }
-
-                                override fun onFailure(message: CharSequence?) {
-                                    app.log(TAG, stackTrace = message as String?)
-                                    actionMode.close(true)
-                                }
-                            },
-                    )
+                    val pdfExporter =
+                        com.philkes.notallyx.feature.migration.backup.AndroidPdfExporter(app)
+                    val html =
+                        note.toHtml(
+                            preferences.showDateCreated(),
+                            app.getCurrentImagesDirectory(),
+                        )
+                    val result =
+                        pdfExporter.exportHtmlToPdf(
+                            html,
+                            com.philkes.notallyx.core.platform.PlatformUri(fileUri.toString()),
+                        )
+                    actionMode.close(true)
+                    if (result.isSuccess) {
+                        val message = app.getQuantityString(R.plurals.exported_notes, 1)
+                        snackbarView.showFileSnackbar(
+                            "$message to '${app.toReadablePath(fileUri)}'",
+                            fileUri,
+                            ExportMimeType.PDF,
+                        )
+                    } else {
+                        runCatching {
+                            DocumentFile.fromSingleUri(app, fileUri)?.let { doc ->
+                                if (doc.length() == 0L) doc.delete()
+                            }
+                        }
+                        app.log(TAG, throwable = result.exceptionOrNull())
+                        app.showToast(R.string.pdf_export_failed)
+                    }
                 }
                 else -> {
                     exportPlainTextFile(
@@ -284,36 +289,33 @@ class NotesRouteViewModel(
             progress.value = ExportNotesProgress(total = notes.size)
             when (selectedExportMimeType) {
                 ExportMimeType.PDF -> {
+                    val folder = DocumentFile.fromTreeUri(app, folderUri)!!
+                    val pdfExporter =
+                        com.philkes.notallyx.feature.migration.backup.AndroidPdfExporter(app)
+                    var failedCount = 0
                     for (note in notes) {
-                        exportPdfFileFolder(
-                            app,
-                            note,
-                            DocumentFile.fromTreeUri(app, folderUri)!!,
-                            progress = progress,
-                            counter = counter,
-                            total = notes.size,
-                            pdfPrintListener =
-                                object : PdfPrintListener {
-                                    override fun onSuccess(file: DocumentFile) {
-                                        actionMode.close(true)
-                                        progress.value = ExportNotesProgress(inProgress = false)
-                                        val message =
-                                            app.getQuantityString(
-                                                R.plurals.exported_notes,
-                                                counter.get(),
-                                            )
-                                        snackbarView.showSnackbar(
-                                            "$message to '${app.toReadablePath(folderUri)}'"
-                                        )
-                                    }
-
-                                    override fun onFailure(message: CharSequence?) {
-                                        app.log(TAG, stackTrace = message as String?)
-                                        actionMode.close(true)
-                                        progress.value = ExportNotesProgress(inProgress = false)
-                                    }
-                                },
-                        )
+                        val res =
+                            com.philkes.notallyx.feature.migration.backup
+                                .exportPdfFileFolderSuspend(app, note, folder, pdfExporter)
+                        if (res.isSuccess) {
+                            progress.value =
+                                ExportNotesProgress(
+                                    current = counter.incrementAndGet(),
+                                    total = notes.size,
+                                )
+                        } else {
+                            failedCount++
+                            app.log(TAG, throwable = res.exceptionOrNull())
+                        }
+                    }
+                    actionMode.close(true)
+                    progress.value = ExportNotesProgress(inProgress = false)
+                    if (counter.get() > 0) {
+                        val message = app.getQuantityString(R.plurals.exported_notes, counter.get())
+                        snackbarView.showSnackbar("$message to '${app.toReadablePath(folderUri)}'")
+                    }
+                    if (failedCount > 0) {
+                        app.showToast(R.string.pdf_export_failed)
                     }
                 }
                 else -> {

@@ -396,20 +396,28 @@ fun DesktopNavDisplay(
 
                         entry<NotallyNavKey.EditNote>(metadata = ListDetailScene.detailPane()) { key
                             ->
+                            val koin = org.koin.mp.KoinPlatform.getKoin()
                             EditNoteRoute(
                                 key = key,
                                 noteDao = noteDao,
                                 labelDao = labelDao,
+                                pdfExporter = koin.get(),
+                                filePicker = koin.get(),
+                                fileStorage = koin.get(),
                                 onBack = { navigator.goBack() },
                             )
                         }
 
                         entry<NotallyNavKey.EditList>(metadata = ListDetailScene.detailPane()) { key
                             ->
+                            val koin = org.koin.mp.KoinPlatform.getKoin()
                             EditListRoute(
                                 key = key,
                                 noteDao = noteDao,
                                 labelDao = labelDao,
+                                pdfExporter = koin.get(),
+                                filePicker = koin.get(),
+                                fileStorage = koin.get(),
                                 onBack = { navigator.goBack() },
                             )
                         }
