@@ -373,12 +373,17 @@ fun EditNoteRoute(
                             query = action.query,
                             resultsCount = count,
                             resultPos = 0,
+                            scrollTrigger = searchState.scrollTrigger + 1,
                         )
                 }
                 is EditNoteAction.NextSearchResult -> {
                     if (searchState.resultsCount > 0) {
                         val nextPos = (searchState.resultPos + 1) % searchState.resultsCount
-                        searchState = searchState.copy(resultPos = nextPos)
+                        searchState =
+                            searchState.copy(
+                                resultPos = nextPos,
+                                scrollTrigger = searchState.scrollTrigger + 1,
+                            )
                     }
                 }
                 is EditNoteAction.PrevSearchResult -> {
@@ -386,7 +391,11 @@ fun EditNoteRoute(
                         val prevPos =
                             if (searchState.resultPos <= 0) searchState.resultsCount - 1
                             else searchState.resultPos - 1
-                        searchState = searchState.copy(resultPos = prevPos)
+                        searchState =
+                            searchState.copy(
+                                resultPos = prevPos,
+                                scrollTrigger = searchState.scrollTrigger + 1,
+                            )
                     }
                 }
                 is EditNoteAction.CloseSearch -> {

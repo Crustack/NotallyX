@@ -1,6 +1,7 @@
 package com.philkes.notallyx.feature.editor.screens
 
 import androidx.compose.ui.text.input.TextFieldValue
+import com.philkes.notallyx.core.common.extensions.findAllOccurrences
 import com.philkes.notallyx.core.preference.DateFormat
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.NotesSortBy
@@ -19,7 +20,46 @@ data class SearchState(
     val query: String = "",
     val resultsCount: Int = 0,
     val resultPos: Int = 0,
+    val scrollTrigger: Int = 0,
 )
+
+/**
+ * Counts occurrences of [query] across checklist items individually without joining item bodies,
+ * preventing false cross-item matches.
+ */
+fun countChecklistMatches(items: List<ListItem>, query: String): Int {
+    if (query.isEmpty()) return 0
+    return items.sumOf { it.body.findAllOccurrences(query).size }
+}
+
+/**
+ * Resolves the target flat index inside the unified checklist LazyColumn for the [resultPos]-th
+ * occurrence across [activeItems] followed by [checkedItems].
+ */
+fun resolveChecklistMatchLazyIndex(
+    activeItems: List<ListItem>,
+    checkedItems: List<ListItem>,
+    query: String,
+    resultPos: Int,
+    hasAddItemRow: Boolean = true,
+    hasCheckedDivider: Boolean = checkedItems.isNotEmpty(),
+): Int? {
+    if (query.isEmpty() || resultPos < 0) return null
+    var remaining = resultPos
+    for ((index, item) in activeItems.withIndex()) {
+        val count = item.body.findAllOccurrences(query).size
+        if (remaining < count) return index
+        remaining -= count
+    }
+    val checkedStartOffset =
+        activeItems.size + (if (hasAddItemRow) 1 else 0) + (if (hasCheckedDivider) 1 else 0)
+    for ((index, item) in checkedItems.withIndex()) {
+        val count = item.body.findAllOccurrences(query).size
+        if (remaining < count) return checkedStartOffset + index
+        remaining -= count
+    }
+    return null
+}
 
 data class EditNoteState(
     val title: String = "",

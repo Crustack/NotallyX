@@ -87,7 +87,12 @@ fun EditNoteScreen(
     val scrollState = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
-    LaunchedEffect(searchState.isActive, searchState.query, searchState.resultPos) {
+    LaunchedEffect(
+        searchState.isActive,
+        searchState.query,
+        searchState.resultPos,
+        searchState.scrollTrigger,
+    ) {
         if (
             searchState.isActive && searchState.query.isNotEmpty() && searchState.resultsCount > 0
         ) {

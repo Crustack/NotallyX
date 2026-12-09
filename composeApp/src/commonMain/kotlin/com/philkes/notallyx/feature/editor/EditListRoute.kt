@@ -30,6 +30,7 @@ import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.feature.editor.screens.EditListScreen
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.SearchState
+import com.philkes.notallyx.feature.editor.screens.countChecklistMatches
 import com.philkes.notallyx.feature.migration.ExportMimeType
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
 import com.philkes.notallyx.navigation.NotallyNavKey
@@ -299,7 +300,9 @@ fun EditListRoute(
                         }
                         PrefEditListAction.UNCHECK_ALL -> {
                             recordUndo()
-                            val updated = items.map { it.copy(checked = false) }
+                            val updated = items.map {
+                                it.copy(checked = false, checkedTimestamp = null)
+                            }
                             items.clear()
                             items.addAll(updated)
                             activeBottomSheet = null
@@ -311,9 +314,55 @@ fun EditListRoute(
                         }
                     }
                 }
+                is EditListAction.SearchQueryChanged -> {
+                    val count = countChecklistMatches(items, action.query)
+                    searchState =
+                        SearchState(
+                            isActive = true,
+                            query = action.query,
+                            resultsCount = count,
+                            resultPos = 0,
+                            scrollTrigger = searchState.scrollTrigger + 1,
+                        )
+                }
+                is EditListAction.NextSearchResult -> {
+                    if (searchState.resultsCount > 0) {
+                        val nextPos = (searchState.resultPos + 1) % searchState.resultsCount
+                        searchState =
+                            searchState.copy(
+                                resultPos = nextPos,
+                                scrollTrigger = searchState.scrollTrigger + 1,
+                            )
+                    }
+                }
+                is EditListAction.PrevSearchResult -> {
+                    if (searchState.resultsCount > 0) {
+                        val prevPos =
+                            if (searchState.resultPos <= 0) searchState.resultsCount - 1
+                            else searchState.resultPos - 1
+                        searchState =
+                            searchState.copy(
+                                resultPos = prevPos,
+                                scrollTrigger = searchState.scrollTrigger + 1,
+                            )
+                    }
+                }
+                is EditListAction.CloseSearch -> {
+                    searchState = SearchState(isActive = false)
+                }
                 is EditListAction.ActionClicked -> {
                     activeBottomSheet = null
                     when (action.action) {
+                        EditAction.SEARCH -> {
+                            searchState =
+                                SearchState(
+                                    isActive = !searchState.isActive,
+                                    query = "",
+                                    resultsCount = 0,
+                                    resultPos = 0,
+                                    scrollTrigger = searchState.scrollTrigger + 1,
+                                )
+                        }
                         EditAction.EXPORT -> {
                             activeBottomSheet =
                                 EditorBottomSheetState.Export(

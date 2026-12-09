@@ -42,9 +42,17 @@ internal fun createSearchHighlightListItemTransformation(
     index: Int,
     searchState: SearchState,
     item: ListItem,
+    isCheckedSection: Boolean = false,
 ): SearchHighlightVisualTransformation {
     val priorCount =
-        noteState.items.take(index).sumOf { it.body.findAllOccurrences(searchState.query).size }
+        if (!isCheckedSection) {
+            noteState.items.take(index).sumOf { it.body.findAllOccurrences(searchState.query).size }
+        } else {
+            noteState.items.sumOf { it.body.findAllOccurrences(searchState.query).size } +
+                noteState.checkedItems.take(index).sumOf {
+                    it.body.findAllOccurrences(searchState.query).size
+                }
+        }
     val countInThisItem = item.body.findAllOccurrences(searchState.query).size
     val selectedInThisItem =
         if (

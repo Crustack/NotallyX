@@ -11,7 +11,6 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.viewModelScope
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.extensions.SUBFOLDER_FILES
-import com.philkes.notallyx.core.common.extensions.findAllOccurrences
 import com.philkes.notallyx.core.common.extensions.getUriForFile
 import com.philkes.notallyx.core.common.extensions.log
 import com.philkes.notallyx.core.common.extensions.resolveAttachmentFile
@@ -686,20 +685,41 @@ class EditListViewModel(
         }
     }
 
+    private fun orderedSearchItems(): List<ListItem> {
+        val cloned = items.cloneList()
+        return when (preferences.listItemSorting.value) {
+            ListItemSort.NO_AUTO_SORT -> cloned
+            ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP -> {
+                val (checked, active) = cloned.splitByChecked()
+                active + checked.sortedByDescending { it.checkedTimestamp ?: 0L }
+            }
+            else -> {
+                val (checked, active) = cloned.splitByChecked()
+                active + checked
+            }
+        }
+    }
+
     private fun updateSearchResults(query: String) {
         if (query.isEmpty()) {
             _searchState.update { it.copy(resultsCount = 0, resultPos = 0) }
             return
         }
-        val text = items.joinToString(" ") { it.body }
-        val occurrences = text.findAllOccurrences(query)
-        val count = occurrences.size
+        val count =
+            com.philkes.notallyx.feature.editor.screens.countChecklistMatches(
+                orderedSearchItems(),
+                query,
+            )
         _searchState.update { current ->
             val pos =
                 if (count > 0) {
                     if (current.resultPos >= count) count - 1 else current.resultPos
                 } else 0
-            current.copy(resultsCount = count, resultPos = pos)
+            current.copy(
+                resultsCount = count,
+                resultPos = pos,
+                scrollTrigger = current.scrollTrigger + 1,
+            )
         }
     }
 
@@ -711,7 +731,10 @@ class EditListViewModel(
     private fun onNextSearchResult() {
         _searchState.update { current ->
             if (current.resultsCount > 0) {
-                current.copy(resultPos = (current.resultPos + 1) % current.resultsCount)
+                current.copy(
+                    resultPos = (current.resultPos + 1) % current.resultsCount,
+                    scrollTrigger = current.scrollTrigger + 1,
+                )
             } else current
         }
     }
@@ -721,7 +744,7 @@ class EditListViewModel(
             if (current.resultsCount > 0) {
                 val newPos =
                     if (current.resultPos > 0) current.resultPos - 1 else current.resultsCount - 1
-                current.copy(resultPos = newPos)
+                current.copy(resultPos = newPos, scrollTrigger = current.scrollTrigger + 1)
             } else current
         }
     }

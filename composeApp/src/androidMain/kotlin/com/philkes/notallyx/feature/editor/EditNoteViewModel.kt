@@ -672,7 +672,11 @@ class EditNoteViewModel(
                 if (count > 0) {
                     if (current.resultPos >= count) count - 1 else current.resultPos
                 } else 0
-            current.copy(resultsCount = count, resultPos = pos)
+            current.copy(
+                resultsCount = count,
+                resultPos = pos,
+                scrollTrigger = current.scrollTrigger + 1,
+            )
         }
     }
 
@@ -684,7 +688,10 @@ class EditNoteViewModel(
     private fun onNextSearchResult() {
         _searchState.update { current ->
             if (current.resultsCount > 0) {
-                current.copy(resultPos = (current.resultPos + 1) % current.resultsCount)
+                current.copy(
+                    resultPos = (current.resultPos + 1) % current.resultsCount,
+                    scrollTrigger = current.scrollTrigger + 1,
+                )
             } else current
         }
     }
@@ -694,7 +701,7 @@ class EditNoteViewModel(
             if (current.resultsCount > 0) {
                 val newPos =
                     if (current.resultPos > 0) current.resultPos - 1 else current.resultsCount - 1
-                current.copy(resultPos = newPos)
+                current.copy(resultPos = newPos, scrollTrigger = current.scrollTrigger + 1)
             } else current
         }
     }

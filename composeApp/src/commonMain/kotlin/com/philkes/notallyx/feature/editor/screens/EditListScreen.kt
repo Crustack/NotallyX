@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.add
 import com.philkes.notallyx.add_item
-import com.philkes.notallyx.core.common.extensions.findAllOccurrences
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.ui.components.parseNoteColor
 import com.philkes.notallyx.core.ui.views.TestTags
@@ -117,22 +116,26 @@ fun EditListScreen(
     // Drag and Drop
     val listState = rememberLazyListState()
 
-    LaunchedEffect(searchState.isActive, searchState.query, searchState.resultPos) {
+    LaunchedEffect(
+        searchState.isActive,
+        searchState.query,
+        searchState.resultPos,
+        searchState.scrollTrigger,
+    ) {
         if (
             searchState.isActive && searchState.query.isNotEmpty() && searchState.resultsCount > 0
         ) {
-            var remaining = searchState.resultPos
-            var matchedIndex = -1
-            for ((index, item) in noteState.items.withIndex()) {
-                val count = item.body.findAllOccurrences(searchState.query).size
-                if (remaining < count) {
-                    matchedIndex = index
-                    break
-                }
-                remaining -= count
-            }
-            if (matchedIndex != -1) {
-                listState.animateScrollToItem(matchedIndex)
+            val targetLazyIndex =
+                resolveChecklistMatchLazyIndex(
+                    activeItems = noteState.items,
+                    checkedItems = noteState.checkedItems,
+                    query = searchState.query,
+                    resultPos = searchState.resultPos,
+                    hasAddItemRow = true,
+                    hasCheckedDivider = noteState.checkedItems.isNotEmpty(),
+                )
+            if (targetLazyIndex != null) {
+                listState.animateScrollToItem(targetLazyIndex)
             }
         }
     }
@@ -204,6 +207,7 @@ fun EditListScreen(
                                 index,
                                 searchState,
                                 item,
+                                isCheckedSection = false,
                             )
                         } else {
                             VisualTransformation.None
@@ -243,6 +247,7 @@ fun EditListScreen(
                         deleteContentDescription = stringResource(Res.string.delete),
                     )
                 }
+
                 // Add Item Button
                 item(key = "add_item_row") {
                     Row(
@@ -280,7 +285,19 @@ fun EditListScreen(
                         key = { index, item ->
                             if (item.id >= 0) "checked_${item.id}" else "checked_item_$index"
                         },
-                    ) { _, item ->
+                    ) { checkedIndex, item ->
+                        val checkedVisualTransformation =
+                            if (searchState.isActive && searchState.query.isNotEmpty()) {
+                                createSearchHighlightListItemTransformation(
+                                    noteState,
+                                    checkedIndex,
+                                    searchState,
+                                    item,
+                                    isCheckedSection = true,
+                                )
+                            } else {
+                                VisualTransformation.None
+                            }
                         ChecklistItemRow(
                             value = item.body,
                             onValueChange = { newText ->
@@ -291,6 +308,7 @@ fun EditListScreen(
                                 changeHandlers.onItemCheckedChange(item, checked)
                             },
                             isChild = item.isChild,
+                            visualTransformation = checkedVisualTransformation,
                             focusRequester = if (item.id == itemToFocusId) focusRequester else null,
                             onEnterKey = { wrappedClickHandlers.onAddItemClick() },
                             onBackspaceOnEmpty = { changeHandlers.onItemDelete(item) },
