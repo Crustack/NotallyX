@@ -73,8 +73,11 @@ abstract class CommonDao(private val database: NotallyDatabase) {
         }
         val labelDao = database.getLabelDao()
         val maxOrder = labelDao.getMaxOrder() ?: -1
+        val sortedLabels = labels.distinctBy { it.value }.sortedBy { it.value }
         labelDao.insert(
-            labels.mapIndexed { index, label -> Label(label.value, maxOrder + 1 + index) }
+            sortedLabels.mapIndexed { index, label ->
+                Label(label.value, maxOrder + sortedLabels.size - index)
+            }
         )
         return ImportResult(
             inserted = insertedCount,
@@ -165,8 +168,11 @@ abstract class CommonDao(private val database: NotallyDatabase) {
 
         val labelDaoForRemap = database.getLabelDao()
         val maxOrderForRemap = labelDaoForRemap.getMaxOrder() ?: -1
+        val sortedLabelsForRemap = labels.distinctBy { it.value }.sortedBy { it.value }
         labelDaoForRemap.insert(
-            labels.mapIndexed { index, label -> Label(label.value, maxOrderForRemap + 1 + index) }
+            sortedLabelsForRemap.mapIndexed { index, label ->
+                Label(label.value, maxOrderForRemap + sortedLabelsForRemap.size - index)
+            }
         )
         return ImportResult(
             inserted = insertedCount,

@@ -59,12 +59,11 @@ class NotesImporter(private val app: Application, private val database: NotallyD
                 }
             val labelDao = database.getLabelDao()
             val maxOrder = labelDao.getMaxOrder() ?: -1
+            val sortedLabels = notes.flatMap { it.labels }.distinct().sorted()
             labelDao.insert(
-                notes
-                    .flatMap { it.labels }
-                    .distinct()
-                    .sorted()
-                    .mapIndexed { index, value -> Label(value, maxOrder + 1 + index) }
+                sortedLabels.mapIndexed { index, value ->
+                    Label(value, maxOrder + sortedLabels.size - index)
+                }
             )
             val files = notes.flatMap { it.files }.distinct()
             val images = notes.flatMap { it.images }.distinct()
