@@ -53,6 +53,7 @@ import java.io.IOException
 import java.util.Date
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -145,6 +146,10 @@ suspend fun ContextWrapper.createBackup(): Result {
                 return@withLock Result.success(
                     Data.Builder().putString(OUTPUT_DATA_BACKUP_URI, zipDocument.uri.path!!).build()
                 )
+            } catch (e: CancellationException) {
+                Log.d(TAG, "Periodic backup cancelled by system/caller; cleaning up quietly")
+                runCatching { zipDocument?.takeIf { it.exists() }?.delete() }
+                throw e
             } catch (e: Exception) {
                 log(TAG, msg = "Failed creating backup to '$path'", throwable = e)
                 try {
@@ -266,6 +271,9 @@ suspend fun ContextWrapper.autoBackupOnSave(
             )
             Log.d(TAG, "Finished auto backup")
             log(TAG, msg = "Finished backup to '${folder.uri}/$ON_SAVE_BACKUP_FILE.zip'")
+        } catch (e: CancellationException) {
+            Log.d(TAG, "Auto backup on save cancelled; cleaning up staging directory quietly")
+            throw e
         } catch (e: Exception) {
             try {
                 log(
@@ -464,6 +472,8 @@ private fun ContextWrapper.requireBackupFolder(path: String, msg: String): Docum
             return null
         }
         folder
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         log(TAG, msg = msg, throwable = e)
         tryPostErrorNotification(BackupFolderNotExistsException(path, e))
@@ -537,6 +547,7 @@ fun WorkManager.scheduleAutoBackup(context: ContextWrapper, periodInDays: Long) 
 }
 
 internal fun ContextWrapper.tryPostErrorNotification(e: Throwable) {
+    if (e is CancellationException) return
     fun postErrorNotification(e: Throwable) {
         getSystemService<NotificationManager>()?.let { manager ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
