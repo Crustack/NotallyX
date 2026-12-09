@@ -36,6 +36,8 @@ fun SettingsRoute(
     modifier: Modifier = Modifier,
     initialPreferences: PreferencesUiModel = PreferencesUiModel(),
     onPreferencesChanged: ((PreferencesUiModel) -> Unit)? = null,
+    onExportSettings: (() -> Unit)? = null,
+    onImportSettings: (() -> Unit)? = null,
     onBack: () -> Unit = {},
 ) {
     var preferences by remember(initialPreferences) { mutableStateOf(initialPreferences) }
@@ -192,6 +194,12 @@ fun SettingsRoute(
                 updatePreferences(
                     preferences.copy(dataInPublicFolder = !preferences.dataInPublicFolder)
                 )
+            }
+            is SettingsAction.RequestExportSettings -> {
+                onExportSettings?.invoke()
+            }
+            is SettingsAction.RequestImportSettings -> {
+                onImportSettings?.invoke()
             }
             else -> {}
         }

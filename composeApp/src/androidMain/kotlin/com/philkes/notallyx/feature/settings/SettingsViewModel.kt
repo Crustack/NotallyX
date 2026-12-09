@@ -88,6 +88,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -1368,7 +1369,7 @@ class SettingsViewModel(
         }
     }
 
-    private fun finishImportPreferences(
+    private suspend fun finishImportPreferences(
         oldBackupsFolder: String,
         themeBefore: Theme,
         useDynamicColorsBefore: Boolean,
@@ -1376,13 +1377,13 @@ class SettingsViewModel(
         askForUriPermissions: (uri: Uri) -> Unit,
         callback: () -> Unit,
     ) {
-        val backupFolder = preferences.backupsFolder.getFreshValue()
-        val hasUseDynamicColorsChange =
-            useDynamicColorsBefore != preferences.useDynamicColors.getFreshValue()
+        val freshPrefs = preferences.userDataStore.data.first()
+        val backupFolder = freshPrefs.backupsFolder
+        val hasUseDynamicColorsChange = useDynamicColorsBefore != freshPrefs.useDynamicColors
         if (oldBackupsFolder != backupFolder) {
             showRefreshBackupsFolderAfterThemeChange = true
             previousBackupsFolder = oldBackupsFolder
-            if (themeBefore == preferences.theme.getFreshValue() && !hasUseDynamicColorsChange) {
+            if (themeBefore == freshPrefs.theme && !hasUseDynamicColorsChange) {
                 refreshBackupsFolder(
                     backupFolder,
                     oldBackupsFolder,
@@ -1393,7 +1394,7 @@ class SettingsViewModel(
             showRefreshBackupsFolderAfterThemeChange = false
             previousBackupsFolder = null
         }
-        val startView = preferences.startView.getFreshValue()
+        val startView = freshPrefs.startView
         if (oldStartView != startView) {
             refreshStartView(startView, oldStartView)
         }

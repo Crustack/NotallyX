@@ -346,4 +346,25 @@ class DataStoreMigrationTest {
         // Verify legacy prefs were cleared
         assertThat(legacyPrefs.all).isEmpty()
     }
+
+    @Test
+    fun `SharedPreferencesToUserPreferencesMigration safely migrates integer-stored float settings without ClassCastException`() =
+        runTest {
+            val sp = context.getSharedPreferences("test_int_float_migration", Context.MODE_PRIVATE)
+            sp.edit(commit = true) {
+                clear()
+                putInt("textSizeNoteEditor", 16)
+                putInt("textSizeOverview", 18)
+                putInt("periodicBackupLastExecution", 123456)
+                putInt("maxLinesToDisplayInTitle", 0)
+            }
+
+            val migration = SharedPreferencesToUserPreferencesMigration(context) { sp }
+            val migrated = migration.migrate(UserPreferences())
+
+            assertThat(migrated.textSizeNoteEditor).isEqualTo(16.0f)
+            assertThat(migrated.textSizeOverview).isEqualTo(18.0f)
+            assertThat(migrated.periodicBackupLastExecution).isEqualTo(123456L)
+            assertThat(migrated.maxTitle).isEqualTo(1)
+        }
 }

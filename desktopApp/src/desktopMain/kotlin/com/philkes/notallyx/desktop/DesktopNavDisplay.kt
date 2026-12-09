@@ -384,11 +384,49 @@ fun DesktopNavDisplay(
                         }
 
                         entry<NotallyNavKey.Settings>(metadata = ListDetailScene.topLevel()) {
+                            val filePicker: com.philkes.notallyx.core.ui.platform.FilePicker =
+                                org.koin.mp.KoinPlatform.getKoin().get()
+                            val fileStorage: com.philkes.notallyx.core.platform.FileStorage =
+                                org.koin.mp.KoinPlatform.getKoin().get()
                             SettingsRoute(
                                 database = database,
                                 initialPreferences = preferences,
                                 onPreferencesChanged = { updated ->
                                     preferencesStore.setPreferences(updated)
+                                },
+                                onExportSettings = {
+                                    scope.launch {
+                                        val uri =
+                                            filePicker.createDocument(
+                                                "NotallyX_Settings.json",
+                                                "application/json",
+                                            ) ?: return@launch
+                                        kotlinx.coroutines.withContext(
+                                            kotlinx.coroutines.Dispatchers.IO
+                                        ) {
+                                            fileStorage
+                                                .openOutputStream(uri)
+                                                ?.bufferedWriter()
+                                                ?.use { it.write(preferencesStore.exportToJson()) }
+                                        }
+                                    }
+                                },
+                                onImportSettings = {
+                                    scope.launch {
+                                        val uri =
+                                            filePicker.pickFile(listOf("application/json"))
+                                                ?: return@launch
+                                        val jsonContent =
+                                            kotlinx.coroutines.withContext(
+                                                kotlinx.coroutines.Dispatchers.IO
+                                            ) {
+                                                fileStorage
+                                                    .openInputStream(uri)
+                                                    ?.bufferedReader()
+                                                    ?.use { it.readText() }
+                                            } ?: return@launch
+                                        preferencesStore.importFromJson(jsonContent)
+                                    }
                                 },
                                 onBack = { navigator.goBack() },
                             )

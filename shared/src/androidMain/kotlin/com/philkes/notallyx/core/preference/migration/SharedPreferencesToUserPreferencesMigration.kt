@@ -54,7 +54,7 @@ class SharedPreferencesToUserPreferencesMigration(
             }
         }
 
-        val sortedByName = sp.getString("notesSorting", null)
+        val sortedByName = safeString(all, "notesSorting")
         val sortedBy =
             sortedByName?.let {
                 try {
@@ -64,7 +64,7 @@ class SharedPreferencesToUserPreferencesMigration(
                 }
             } ?: currentData.notesSorting.sortedBy
 
-        val sortDirectionName = sp.getString("notesSortingDirection", null)
+        val sortDirectionName = safeString(all, "notesSortingDirection")
         val sortDirection =
             sortDirectionName?.let {
                 try {
@@ -77,95 +77,154 @@ class SharedPreferencesToUserPreferencesMigration(
         val notesSorting = NotesSort(sortedBy, sortDirection)
 
         val periodInDays =
-            sp.getInt("autoBackupPeriodDays", currentData.periodicBackups.periodInDays)
-        val maxBackups = sp.getInt("maxBackups", currentData.periodicBackups.maxBackups)
+            safeInt(all, "autoBackupPeriodDays", currentData.periodicBackups.periodInDays)
+        val maxBackups = safeInt(all, "maxBackups", currentData.periodicBackups.maxBackups)
         val periodicBackups = PeriodicBackup(periodInDays, maxBackups)
 
         val editTopActions =
-            sp.getString("editNoteActivityTopActions", null)?.let {
+            safeString(all, "editNoteActivityTopActions")?.let {
                 EditAction::class.java.deserializeEnums(it)
             } ?: currentData.editNoteActivityTopActions
 
-        val iv = sp.getString("encryption_iv", null)?.toPreservedByteArray ?: currentData.iv
+        val iv = safeString(all, "encryption_iv")?.toPreservedByteArray ?: currentData.iv
         val databaseEncryptionKey =
-            sp.getString("database_encryption_key", null)?.toPreservedByteArray
+            safeString(all, "database_encryption_key")?.toPreservedByteArray
                 ?: currentData.databaseEncryptionKey
 
-        return currentData.copy(
-            theme = sp.getEnum("theme", currentData.theme),
-            useDynamicColors = sp.getBoolean("useDynamicColors", currentData.useDynamicColors),
-            textSizeNoteEditor = sp.getFloat("textSizeNoteEditor", currentData.textSizeNoteEditor),
-            textSizeOverview = sp.getFloat("textSizeOverview", currentData.textSizeOverview),
-            dateFormatOverview = sp.getEnum("dateFormatOverview", currentData.dateFormatOverview),
-            timeFormatOverview = sp.getEnum("timeFormatOverview", currentData.timeFormatOverview),
-            dateFormatNoteView = sp.getEnum("dateFormatNoteView", currentData.dateFormatNoteView),
-            timeFormatNoteView = sp.getEnum("timeFormatNoteView", currentData.timeFormatNoteView),
-            notesView = sp.getEnum("view", currentData.notesView),
-            notesSorting = notesSorting,
-            startView = sp.getString("startView", currentData.startView) ?: currentData.startView,
-            listItemSorting = sp.getEnum("listItemSorting", currentData.listItemSorting),
-            defaultListNoteViewMode =
-                sp.getEnum("defaultListNoteViewMode", currentData.defaultListNoteViewMode),
-            maxItems = sp.getInt("maxItemsToDisplayInList.v1", currentData.maxItems),
-            maxLines = sp.getInt("maxLinesToDisplayInNote.v1", currentData.maxLines),
-            maxTitle = sp.getInt("maxLinesToDisplayInTitle", currentData.maxTitle),
-            labelsHidden =
-                sp.getStringSet("labelsHiddenInNavigation", null) ?: currentData.labelsHidden,
-            labelTagsHiddenInOverview =
-                sp.getBoolean("labelsHiddenInOverview", currentData.labelTagsHiddenInOverview),
-            imagesHiddenInOverview =
-                sp.getBoolean("imagesHiddenInOverview", currentData.imagesHiddenInOverview),
-            alwaysShowSearchBar =
-                sp.getBoolean("alwaysShowSearchBar", currentData.alwaysShowSearchBar),
-            maxLabels = sp.getInt("maxLabelsInNavigation", currentData.maxLabels),
-            backupsFolder =
-                sp.getString("autoBackup", currentData.backupsFolder) ?: currentData.backupsFolder,
-            backupOnSave = sp.getBoolean("backupOnSave", currentData.backupOnSave),
-            periodicBackups = periodicBackups,
-            periodicBackupLastExecution =
-                sp.getLong(
-                    "periodicBackupLastExecution",
-                    currentData.periodicBackupLastExecution,
-                ),
-            autoRemoveDeletedNotesAfterDays =
-                sp.getInt(
-                    "autoRemoveDeletedNotesAfterDays",
-                    currentData.autoRemoveDeletedNotesAfterDays,
-                ),
-            autoSaveAfterIdleTime =
-                sp.getInt("autoSaveAfterIdleTime", currentData.autoSaveAfterIdleTime),
-            biometricLock = sp.getEnum("biometricLock", currentData.biometricLock),
-            biometricLockEncryptsDb =
-                sp.getBoolean("biometricLockEncryptsDb", currentData.biometricLockEncryptsDb),
-            iv = iv,
-            databaseEncryptionKey = databaseEncryptionKey,
-            secureFlag = sp.getBoolean("secureFlag", currentData.secureFlag),
-            dataInPublicFolder =
-                sp.getBoolean("dataOnExternalStorage", currentData.dataInPublicFolder),
-            editNoteActivityTopActions = editTopActions,
-            editNoteActivityBottomAction =
-                sp.getEnum(
-                    "editNoteActivityBottomAction",
-                    currentData.editNoteActivityBottomAction,
-                ),
-            dataSchemaId = sp.getInt("dataSchemaId", currentData.dataSchemaId),
-            defaultNoteColor =
-                sp.getString("defaultNoteColor", currentData.defaultNoteColor)
-                    ?: currentData.defaultNoteColor,
-            widgets = widgets,
-            widgetNoteTypes = widgetNoteTypes,
-        )
+        return currentData
+            .copy(
+                theme = getEnum(all, "theme", currentData.theme),
+                useDynamicColors =
+                    safeBoolean(all, "useDynamicColors", currentData.useDynamicColors),
+                textSizeNoteEditor =
+                    safeFloat(all, "textSizeNoteEditor", currentData.textSizeNoteEditor),
+                textSizeOverview = safeFloat(all, "textSizeOverview", currentData.textSizeOverview),
+                dateFormatOverview =
+                    getEnum(all, "dateFormatOverview", currentData.dateFormatOverview),
+                timeFormatOverview =
+                    getEnum(all, "timeFormatOverview", currentData.timeFormatOverview),
+                dateFormatNoteView =
+                    getEnum(all, "dateFormatNoteView", currentData.dateFormatNoteView),
+                timeFormatNoteView =
+                    getEnum(all, "timeFormatNoteView", currentData.timeFormatNoteView),
+                notesView = getEnum(all, "view", currentData.notesView),
+                notesSorting = notesSorting,
+                startView = safeString(all, "startView") ?: currentData.startView,
+                listItemSorting = getEnum(all, "listItemSorting", currentData.listItemSorting),
+                defaultListNoteViewMode =
+                    getEnum(all, "defaultListNoteViewMode", currentData.defaultListNoteViewMode),
+                maxItems = safeInt(all, "maxItemsToDisplayInList.v1", currentData.maxItems),
+                maxLines = safeInt(all, "maxLinesToDisplayInNote.v1", currentData.maxLines),
+                maxTitle = safeInt(all, "maxLinesToDisplayInTitle", currentData.maxTitle),
+                labelsHidden =
+                    safeStringSet(all, "labelsHiddenInNavigation") ?: currentData.labelsHidden,
+                labelTagsHiddenInOverview =
+                    safeBoolean(
+                        all,
+                        "labelsHiddenInOverview",
+                        currentData.labelTagsHiddenInOverview,
+                    ),
+                imagesHiddenInOverview =
+                    safeBoolean(all, "imagesHiddenInOverview", currentData.imagesHiddenInOverview),
+                alwaysShowSearchBar =
+                    safeBoolean(all, "alwaysShowSearchBar", currentData.alwaysShowSearchBar),
+                maxLabels = safeInt(all, "maxLabelsInNavigation", currentData.maxLabels),
+                backupsFolder = safeString(all, "autoBackup") ?: currentData.backupsFolder,
+                backupOnSave = safeBoolean(all, "backupOnSave", currentData.backupOnSave),
+                periodicBackups = periodicBackups,
+                periodicBackupLastExecution =
+                    safeLong(
+                        all,
+                        "periodicBackupLastExecution",
+                        currentData.periodicBackupLastExecution,
+                    ),
+                autoRemoveDeletedNotesAfterDays =
+                    safeInt(
+                        all,
+                        "autoRemoveDeletedNotesAfterDays",
+                        currentData.autoRemoveDeletedNotesAfterDays,
+                    ),
+                autoSaveAfterIdleTime =
+                    safeInt(all, "autoSaveAfterIdleTime", currentData.autoSaveAfterIdleTime),
+                biometricLock = getEnum(all, "biometricLock", currentData.biometricLock),
+                biometricLockEncryptsDb =
+                    safeBoolean(
+                        all,
+                        "biometricLockEncryptsDb",
+                        currentData.biometricLockEncryptsDb,
+                    ),
+                iv = iv,
+                databaseEncryptionKey = databaseEncryptionKey,
+                secureFlag = safeBoolean(all, "secureFlag", currentData.secureFlag),
+                dataInPublicFolder =
+                    safeBoolean(all, "dataOnExternalStorage", currentData.dataInPublicFolder),
+                editNoteActivityTopActions = editTopActions,
+                editNoteActivityBottomAction =
+                    getEnum(
+                        all,
+                        "editNoteActivityBottomAction",
+                        currentData.editNoteActivityBottomAction,
+                    ),
+                dataSchemaId = safeInt(all, "dataSchemaId", currentData.dataSchemaId),
+                defaultNoteColor =
+                    safeString(all, "defaultNoteColor") ?: currentData.defaultNoteColor,
+                widgets = widgets,
+                widgetNoteTypes = widgetNoteTypes,
+            )
+            .sanitized()
     }
 
     override suspend fun cleanUp() {
         sharedPrefs.edit(commit = true) { clear() }
     }
 
-    private inline fun <reified T : Enum<T>> SharedPreferences.getEnum(
+    private fun safeFloat(all: Map<String, *>, key: String, defaultValue: Float): Float {
+        return when (val v = all[key]) {
+            is Number -> v.toFloat()
+            is String -> v.toFloatOrNull() ?: defaultValue
+            else -> defaultValue
+        }
+    }
+
+    private fun safeInt(all: Map<String, *>, key: String, defaultValue: Int): Int {
+        return when (val v = all[key]) {
+            is Number -> v.toInt()
+            is String -> v.toIntOrNull() ?: v.toDoubleOrNull()?.toInt() ?: defaultValue
+            else -> defaultValue
+        }
+    }
+
+    private fun safeLong(all: Map<String, *>, key: String, defaultValue: Long): Long {
+        return when (val v = all[key]) {
+            is Number -> v.toLong()
+            is String -> v.toLongOrNull() ?: v.toDoubleOrNull()?.toLong() ?: defaultValue
+            else -> defaultValue
+        }
+    }
+
+    private fun safeBoolean(all: Map<String, *>, key: String, defaultValue: Boolean): Boolean {
+        return when (val v = all[key]) {
+            is Boolean -> v
+            is String -> v.toBooleanStrictOrNull() ?: defaultValue
+            else -> defaultValue
+        }
+    }
+
+    private fun safeString(all: Map<String, *>, key: String): String? {
+        return all[key] as? String
+    }
+
+    private fun safeStringSet(all: Map<String, *>, key: String): Set<String>? {
+        val raw = all[key] as? Set<*> ?: return null
+        return raw.filterIsInstance<String>().toSet()
+    }
+
+    private inline fun <reified T : Enum<T>> getEnum(
+        all: Map<String, *>,
         key: String,
         defaultValue: T,
     ): T {
-        val str = getString(key, null) ?: return defaultValue
+        val str = safeString(all, key) ?: return defaultValue
         return try {
             java.lang.Enum.valueOf(T::class.java, str.fromCamelCaseToEnumName())
         } catch (_: Exception) {

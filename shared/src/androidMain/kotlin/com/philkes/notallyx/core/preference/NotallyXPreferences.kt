@@ -656,14 +656,44 @@ class NotallyXPreferences(
                         currentJson.forEach { (k, v) -> put(k, v) }
                         normalizedJson.forEach { (k, v) -> put(k, v) }
                     }
-                    val imported = exportJson.decodeFromJsonElement<UserPreferences>(merged)
-                    imported.copy(
-                        biometricLock = current.biometricLock,
-                        biometricLockEncryptsDb = current.biometricLockEncryptsDb,
-                        iv = current.iv,
-                        databaseEncryptionKey = current.databaseEncryptionKey,
-                        dataInPublicFolder = current.dataInPublicFolder,
-                    )
+                    val imported =
+                        try {
+                            exportJson.decodeFromJsonElement<UserPreferences>(merged)
+                        } catch (_: Exception) {
+                            // Fall back to applying normalized keys individually so one malformed
+                            // key never aborts valid imported preferences.
+                            var acc = current
+                            for ((k, v) in normalizedJson) {
+                                val candidate = runCatching {
+                                    val baseJson =
+                                        exportJson
+                                            .encodeToJsonElement(
+                                                UserPreferences.serializer(),
+                                                acc,
+                                            )
+                                            .jsonObject
+                                    val patched = buildJsonObject {
+                                        baseJson.forEach { (bk, bv) -> put(bk, bv) }
+                                        put(k, v)
+                                    }
+                                    exportJson.decodeFromJsonElement<UserPreferences>(patched)
+                                }
+                                    .getOrNull()
+                                if (candidate != null) {
+                                    acc = candidate
+                                }
+                            }
+                            acc
+                        }
+                    imported
+                        .sanitized()
+                        .copy(
+                            biometricLock = current.biometricLock,
+                            biometricLockEncryptsDb = current.biometricLockEncryptsDb,
+                            iv = current.iv,
+                            databaseEncryptionKey = current.databaseEncryptionKey,
+                            dataInPublicFolder = current.dataInPublicFolder,
+                        )
                 }
             }
             true

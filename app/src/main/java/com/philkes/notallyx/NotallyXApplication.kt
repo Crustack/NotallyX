@@ -185,7 +185,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
                 (previousBackupPassword, backupPassword) ->
                 if (preferences.backupOnSave.value) {
                     val backupPath = preferences.backupsFolder.value
-                    if (backupPath != EMPTY_PATH) {
+                    if (backupPath != EMPTY_PATH && hasBackupFolderWritePermission(backupPath)) {
                         if (
                             !modifiedNoteBackupExists(backupPath) ||
                                 (previousBackupPassword != null &&
@@ -239,6 +239,15 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         }
     }
 
+    private fun hasBackupFolderWritePermission(backupFolder: String): Boolean {
+        if (backupFolder == EMPTY_PATH) return false
+        val uri = android.net.Uri.parse(backupFolder)
+        if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) return true
+        return contentResolver.persistedUriPermissions.any { perm ->
+            perm.uri == uri && perm.isWritePermission
+        }
+    }
+
     private fun checkUpdatePeriodicBackup(
         backupFolderBefore: String?,
         backupFolder: String,
@@ -248,7 +257,11 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         val workManager = getWorkManagerSafe() ?: return
         applicationScope.launch {
             val workInfos = workManager.getWorkInfosForUniqueWorkFlow(AUTO_BACKUP_WORK_NAME).first()
-            if (backupFolder == EMPTY_PATH || periodInDays < 1) {
+            if (
+                backupFolder == EMPTY_PATH ||
+                    periodInDays < 1 ||
+                    !hasBackupFolderWritePermission(backupFolder)
+            ) {
                 if (workInfos?.containsNonCancelled() == true) {
                     workManager.cancelAutoBackup()
                 }
@@ -273,7 +286,11 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     }
 
     private fun checkUpdateAutoBackupOnSave(backupFolderBefore: String?, backupFolder: String) {
-        if (!preferences.backupOnSave.value || backupFolder == EMPTY_PATH) {
+        if (
+            !preferences.backupOnSave.value ||
+                backupFolder == EMPTY_PATH ||
+                !hasBackupFolderWritePermission(backupFolder)
+        ) {
             return
         }
         val initialBackupMissing =

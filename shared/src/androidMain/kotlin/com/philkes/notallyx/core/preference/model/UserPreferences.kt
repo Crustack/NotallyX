@@ -66,6 +66,23 @@ data class UserPreferences(
     val widgets: Map<Int, Long> = emptyMap(),
     val widgetNoteTypes: Map<Int, Type> = emptyMap(),
 ) {
+    fun sanitized(): UserPreferences =
+        copy(
+            textSizeNoteEditor =
+                if (textSizeNoteEditor.isFinite()) textSizeNoteEditor.coerceIn(10f, 36f)
+                else TEXT_SIZE_DEFAULT,
+            textSizeOverview =
+                if (textSizeOverview.isFinite()) textSizeOverview.coerceIn(10f, 36f)
+                else TEXT_SIZE_DEFAULT,
+            maxTitle = maxTitle.coerceIn(1, 10),
+            maxLines = maxLines.coerceIn(0, 100),
+            maxItems = maxItems.coerceIn(0, 100),
+            maxLabels = maxLabels.coerceIn(0, 100),
+            autoSaveAfterIdleTime =
+                if (autoSaveAfterIdleTime < 0) -1 else autoSaveAfterIdleTime.coerceIn(1, 3600),
+            autoRemoveDeletedNotesAfterDays = autoRemoveDeletedNotesAfterDays.coerceIn(0, 3650),
+        )
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false

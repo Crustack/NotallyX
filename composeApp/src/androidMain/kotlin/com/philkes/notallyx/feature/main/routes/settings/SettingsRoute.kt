@@ -50,7 +50,17 @@ fun SettingsRoute(
     val context = LocalContext.current
     val activity = LocalActivity.current as? FragmentActivity
 
-    LaunchedEffect(Unit) { notallyRouteModel.currentLabel = CURRENT_LABEL_EMPTY }
+    LaunchedEffect(Unit) {
+        notallyRouteModel.currentLabel = CURRENT_LABEL_EMPTY
+        val intent = activity?.intent
+        if (
+            intent?.getBooleanExtra(SettingsViewModel.EXTRA_SHOW_IMPORT_BACKUPS_FOLDER, false) ==
+                true
+        ) {
+            intent.removeExtra(SettingsViewModel.EXTRA_SHOW_IMPORT_BACKUPS_FOLDER)
+            settingsViewModel.onAction(SettingsAction.ClickBackupsFolder)
+        }
+    }
 
     val uiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
 

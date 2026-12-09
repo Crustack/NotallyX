@@ -1,7 +1,6 @@
 package com.philkes.notallyx.preference
 
 import android.app.Application
-import android.content.Context
 import androidx.core.net.toUri
 import androidx.test.core.app.ApplicationProvider
 import com.philkes.notallyx.core.common.extensions.getDefaultSharedPreferences
@@ -19,7 +18,6 @@ import com.philkes.notallyx.core.preference.Theme
 import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.feature.migration.backup.exportPreferences
-import com.philkes.notallyx.feature.migration.backup.importPreferences
 import com.philkes.notallyx.test.FakeAndroidKeyStore
 import java.io.File
 import java.nio.file.Files
@@ -305,80 +303,49 @@ class NotallyXPreferencesImportExportTest {
     }
 
     @Test
-    fun `PreferenceBackupExtensions importPreferences writes typed values and respects ignore set`() {
-        val tempDir = Files.createTempDirectory("prefs-backup-sharedprefs").toFile()
-        try {
-            val jsonFile =
-                File(tempDir, "shared_prefs_backup.json").apply {
-                    writeText(
-                        """
-                        {
-                            "theme": "DARK",
-                            "backupOnSave": true,
-                            "maxItems": 9,
-                            "periodicBackupLastExecution": 1700000000000,
-                            "textSizeOverview": 18.5,
-                            "labelsHidden": ["Alpha", "Beta"],
-                            "nullKey": null,
-                            "biometricLock": "ENABLED"
-                        }
-                        """
-                            .trimIndent()
-                    )
+    fun `import handles integer textSize floats JsonNull unknown widget enum and clamps out of range values`() {
+        val json =
+            """
+            {
+                "theme": "DARK",
+                "textSizeNoteEditor": 16,
+                "textSizeOverview": 2,
+                "maxTitle": 0,
+                "maxLines": -5,
+                "maxItems": 999,
+                "maxLabels": -1,
+                "startView": null,
+                "labelsHidden": null,
+                "widgetNoteTypes": {
+                    "10": "NOTE",
+                    "11": "UNKNOWN_TYPE"
                 }
+            }
+            """
+                .trimIndent()
 
-            val targetPrefs =
-                application.getSharedPreferences("import_backup_ext_test", Context.MODE_PRIVATE)
-            targetPrefs.edit().clear().commit()
+        val result = preferences.import(json)
 
-            val result =
-                application.importPreferences(
-                    jsonFile = jsonFile.toUri(),
-                    to = targetPrefs.edit(),
-                    ignore = setOf("biometricLock"),
-                )
-
-            assertThat(result).isTrue()
-            assertThat(targetPrefs.getString("theme", null)).isEqualTo("DARK")
-            assertThat(targetPrefs.getBoolean("backupOnSave", false)).isTrue()
-            assertThat(targetPrefs.getInt("maxItems", -1)).isEqualTo(9)
-            assertThat(targetPrefs.getLong("periodicBackupLastExecution", -1L))
-                .isEqualTo(1700000000000L)
-            assertThat(targetPrefs.getFloat("textSizeOverview", -1f)).isEqualTo(18.5f)
-            assertThat(targetPrefs.getStringSet("labelsHidden", emptySet()))
-                .containsExactlyInAnyOrder("Alpha", "Beta")
-            assertThat(targetPrefs.contains("nullKey")).isFalse()
-            assertThat(targetPrefs.contains("biometricLock")).isFalse()
-        } finally {
-            tempDir.deleteRecursively()
-        }
+        assertThat(result).isTrue()
+        val restored = runBlocking { preferences.userDataStore.data.first() }
+        assertThat(restored.theme).isEqualTo(Theme.DARK)
+        assertThat(restored.textSizeNoteEditor).isEqualTo(16.0f)
+        assertThat(restored.textSizeOverview).isEqualTo(10.0f)
+        assertThat(restored.maxTitle).isEqualTo(1)
+        assertThat(restored.maxLines).isEqualTo(0)
+        assertThat(restored.maxItems).isEqualTo(100)
+        assertThat(restored.maxLabels).isEqualTo(0)
+        assertThat(restored.widgetNoteTypes).containsEntry(10, Type.NOTE)
+        assertThat(restored.widgetNoteTypes).doesNotContainKey(11)
     }
 
     @Test
-    fun `PreferenceBackupExtensions returns false for malformed or missing files`() {
+    fun `NotallyXPreferences import returns false for malformed or missing files`() {
         val tempDir = Files.createTempDirectory("prefs-backup-errors").toFile()
         try {
             val malformedFile = File(tempDir, "broken.json").apply { writeText("{not valid json") }
             val missingFile = File(tempDir, "does_not_exist.json")
-            val targetPrefs =
-                application.getSharedPreferences("import_backup_err_test", Context.MODE_PRIVATE)
 
-            assertThat(
-                    application.importPreferences(
-                        malformedFile.toUri(),
-                        targetPrefs.edit(),
-                        emptySet(),
-                    )
-                )
-                .isFalse()
-            assertThat(
-                    application.importPreferences(
-                        missingFile.toUri(),
-                        targetPrefs.edit(),
-                        emptySet(),
-                    )
-                )
-                .isFalse()
             assertThat(preferences.import(application, malformedFile.toUri())).isFalse()
             assertThat(preferences.import(application, missingFile.toUri())).isFalse()
         } finally {
