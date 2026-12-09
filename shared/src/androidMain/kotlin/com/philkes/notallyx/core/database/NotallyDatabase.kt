@@ -23,6 +23,7 @@ import com.philkes.notallyx.data.dao.CommonDao
 import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Label
+import com.philkes.notallyx.feature.migration.backup.backupDatabaseFiles
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +61,14 @@ actual abstract class NotallyDatabase : RoomDatabase() {
 
         actual val instance: StateFlow<NotallyDatabase?>
             field = MutableStateFlow(null)
+
+        val startupDecryptionError: StateFlow<String?>
+            field = MutableStateFlow(null)
+
+        fun clearStartupDecryptionError() {
+            startupDecryptionError.value = null
+        }
+
         @Volatile private var replacementInProgress = false
 
         private fun isTestRunner(): Boolean =
@@ -279,7 +288,21 @@ actual abstract class NotallyDatabase : RoomDatabase() {
                             val decrypted =
                                 decryptDatabaseOnStartupIfNeeded(context, preferences, dataInPublic)
                             if (!decrypted) {
-                                initializeDecryption(context, preferences, this)
+                                val fallbackOpened = runCatching {
+                                    initializeDecryption(context, preferences, this)
+                                }
+                                    .isSuccess
+                                if (!fallbackOpened) {
+                                    val backupDir = context.backupDatabaseFiles()
+                                    getCurrentDatabaseFiles(pathProvider, dataInPublic).forEach {
+                                        runCatching { it.delete() }
+                                    }
+                                    preferences.biometricLockEncryptsDb.save(false)
+                                    startupDecryptionError.value =
+                                        backupDir?.absolutePath
+                                            ?: dbFile.parentFile?.absolutePath
+                                            ?: ""
+                                }
                             }
                         } else {
                             initializeDecryption(context, preferences, this)
@@ -323,25 +346,38 @@ actual abstract class NotallyDatabase : RoomDatabase() {
                 val parentDir = dbFile.parentFile ?: context.filesDir
                 val tempCopy = File(parentDir, "${dbFile.name}-startup-decrypt")
                 val backupCopy = File(parentDir, "${dbFile.name}-startup-decrypt-backup")
+                val walFile = File(parentDir, "${dbFile.name}-wal")
+                val shmFile = File(parentDir, "${dbFile.name}-shm")
+                val tempWal = File(parentDir, "${tempCopy.name}-wal")
+                val tempShm = File(parentDir, "${tempCopy.name}-shm")
                 dbFile.copyToLarge(tempCopy, overwrite = true)
                 dbFile.copyToLarge(backupCopy, overwrite = true)
-                decryptDatabase(context, tempCopy, passphrase)
-                getCurrentDatabaseFiles(pathProvider, dataInPublic).forEach { it.delete() }
-                tempCopy.copyToLarge(dbFile, overwrite = true, deleteSourceFile = true)
-                if (dbFile.isEncryptedDatabase(context)) {
-                    backupCopy.copyToLarge(dbFile, overwrite = true, deleteSourceFile = true)
-                    false
-                } else {
-                    backupCopy.delete()
-                    preferences.biometricLockEncryptsDb.save(false)
-                    true
+                if (walFile.exists()) walFile.copyToLarge(tempWal, overwrite = true)
+                if (shmFile.exists()) shmFile.copyToLarge(tempShm, overwrite = true)
+                try {
+                    decryptDatabase(context, tempCopy, passphrase)
+                    getCurrentDatabaseFiles(pathProvider, dataInPublic).forEach { it.delete() }
+                    tempCopy.copyToLarge(dbFile, overwrite = true, deleteSourceFile = true)
+                    if (dbFile.isEncryptedDatabase(context)) {
+                        backupCopy.copyToLarge(dbFile, overwrite = true, deleteSourceFile = true)
+                        false
+                    } else {
+                        backupCopy.delete()
+                        preferences.biometricLockEncryptsDb.save(false)
+                        true
+                    }
+                } finally {
+                    runCatching { tempWal.delete() }
+                    runCatching { tempShm.delete() }
+                    runCatching { if (tempCopy.exists()) tempCopy.delete() }
                 }
             } catch (e: Exception) {
                 AppLogger.e(
                     DATABASE_NAME,
-                    "Startup decryption migration failed, keeping encrypted fallback",
+                    "Startup decryption migration failed, preserving backup copy",
                     e,
                 )
+                runCatching { context.backupDatabaseFiles() }
                 false
             }
         }

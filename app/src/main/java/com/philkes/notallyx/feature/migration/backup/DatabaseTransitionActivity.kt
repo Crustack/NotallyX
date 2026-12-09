@@ -65,8 +65,8 @@ class DatabaseTransitionActivity : AppCompatActivity() {
                 action == DatabaseAction.ENABLE_BIOMETRIC_LOCK
             }
 
-        val cipher = pendingCipher
-        pendingCipher = null
+        val cipher = DatabaseTransitionManager.pendingCipher
+        DatabaseTransitionManager.pendingCipher = null
 
         val messageResId =
             when (action) {
@@ -176,7 +176,6 @@ class DatabaseTransitionActivity : AppCompatActivity() {
         const val EXTRA_ACTION = "notallyx.intent.extra.DATABASE_ACTION"
         const val EXTRA_ENABLE_BIOMETRIC_LOCK = "notallyx.intent.extra.ENABLE_BIOMETRIC_LOCK"
         const val EXTRA_ENCRYPT_DATABASE = "notallyx.intent.extra.ENCRYPT_DATABASE"
-        private var pendingCipher: Cipher? = null
 
         fun start(
             context: Context,
@@ -184,7 +183,7 @@ class DatabaseTransitionActivity : AppCompatActivity() {
             encryptDatabase: Boolean,
             cipher: Cipher? = null,
         ) {
-            pendingCipher = cipher
+            DatabaseTransitionManager.pendingCipher = cipher
             val action =
                 if (enableBiometricLock) DatabaseAction.ENABLE_BIOMETRIC_LOCK
                 else DatabaseAction.DISABLE_BIOMETRIC_LOCK
@@ -199,7 +198,7 @@ class DatabaseTransitionActivity : AppCompatActivity() {
         }
 
         fun start(context: Context, action: DatabaseAction, cipher: Cipher? = null) {
-            pendingCipher = cipher
+            DatabaseTransitionManager.pendingCipher = cipher
             val intent =
                 Intent(context, DatabaseTransitionActivity::class.java).apply {
                     putExtra(EXTRA_ACTION, action.name)
@@ -381,7 +380,10 @@ class DatabaseTransitionActivity : AppCompatActivity() {
             val encryptedPassphrase = preferences.databaseEncryptionKey.value
             val passphrase =
                 cipher?.doFinal(encryptedPassphrase)
-                    ?: preferences.fallbackDatabaseEncryptionKey.value!!
+                    ?: preferences.fallbackDatabaseEncryptionKey.value
+                    ?: throw DecryptionException(
+                        "Neither biometric cipher nor fallback encryption key is available to decrypt database"
+                    )
             withContext(Dispatchers.IO) {
                 NotallyDatabase.startReplacement()
                 try {

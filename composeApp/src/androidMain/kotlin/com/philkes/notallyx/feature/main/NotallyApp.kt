@@ -998,6 +998,23 @@ private fun NotallyAppDialogs(
         null -> {}
     }
 
+    val startupDecryptionBackupPath by
+        com.philkes.notallyx.core.database.NotallyDatabase.startupDecryptionError
+            .collectAsStateWithLifecycle()
+    if (startupDecryptionBackupPath != null) {
+        ErrorDialog(
+            title = stringResource(R.string.database_decryption_failed_title),
+            message =
+                stringResource(
+                    R.string.database_decryption_failed_message,
+                    startupDecryptionBackupPath.orEmpty(),
+                ),
+            onDismissRequest = {
+                com.philkes.notallyx.core.database.NotallyDatabase.clearStartupDecryptionError()
+            },
+        )
+    }
+
     val activeProgress =
         listOfNotNull(mainProgress, routeProgress, migrationProgress).firstOrNull { it.inProgress }
 

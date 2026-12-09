@@ -119,6 +119,8 @@
     <string name="data_in_public">Store data in public folder</string>
     <string name="data_in_public_message">By enabling this, the app’s internal database and attached files will be moved into the app’s public folder (Android/media/com.philkes.notallyx). In combination with file synchronization apps this can be used to synchronize NotallyX data between multiple devices.</string>
     <string name="database">Database</string>
+    <string name="database_decryption_failed_message">Your encrypted database could not be unlocked automatically. A backup copy of the original database files has been saved to \'%1$s\'. You can restore a previous backup in Settings.</string>
+    <string name="database_decryption_failed_title">Database decryption failed</string>
     <string name="database_dump_created">Raw database dump created in \'%1$s\'</string>
     <string name="date">Date</string>
     <string name="date_format">Date format</string>

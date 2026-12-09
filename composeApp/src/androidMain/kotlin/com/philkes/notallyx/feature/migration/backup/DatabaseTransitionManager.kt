@@ -241,7 +241,10 @@ object DatabaseTransitionManager {
         val encryptedPassphrase = preferences.databaseEncryptionKey.value
         val passphrase =
             cipher?.doFinal(encryptedPassphrase)
-                ?: preferences.fallbackDatabaseEncryptionKey.value!!
+                ?: preferences.fallbackDatabaseEncryptionKey.value
+                ?: throw DecryptionException(
+                    "Neither biometric cipher nor fallback encryption key is available to decrypt database"
+                )
         withContext(Dispatchers.IO) {
             NotallyDatabase.startReplacement()
             try {

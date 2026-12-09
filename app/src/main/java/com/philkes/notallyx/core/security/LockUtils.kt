@@ -18,12 +18,24 @@ fun showBiometricOrPinPrompt(
     onSuccess: (cipher: Cipher?) -> Unit,
     onFailure: (errorCode: Int?) -> Unit,
 ) {
+    val preferences = NotallyXPreferences.getInstance(context)
+    val cipher =
+        if (isForDecrypt) {
+            if (preferences.biometricLockEncryptsDb.value && cipherIv != null) {
+                runCatching { getInitializedCipherForDecryption(iv = cipherIv) }.getOrNull()
+            } else {
+                null
+            }
+        } else {
+            runCatching { getInitializedCipherForEncryption() }.getOrNull()
+        }
+    val useCryptoObject = cipher != null
     val promptInfo =
         BiometricPrompt.PromptInfo.Builder()
             .apply {
                 setTitle(context.getString(titleResId))
                 descriptionResId?.let { setDescription(context.getString(descriptionResId)) }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (!useCryptoObject && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     setAllowedAuthenticators(
                         BiometricManager.Authenticators.BIOMETRIC_STRONG or
                             BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -34,17 +46,6 @@ fun showBiometricOrPinPrompt(
                 }
             }
             .build()
-    val preferences = NotallyXPreferences.getInstance(context)
-    val cipher =
-        if (isForDecrypt) {
-            if (preferences.biometricLockEncryptsDb.value && cipherIv != null) {
-                getInitializedCipherForDecryption(iv = cipherIv)
-            } else {
-                null
-            }
-        } else {
-            getInitializedCipherForEncryption()
-        }
     val authCallback =
         object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
@@ -63,8 +64,8 @@ fun showBiometricOrPinPrompt(
             }
         }
     val prompt = BiometricPrompt(context, ContextCompat.getMainExecutor(context), authCallback)
-    if (cipher != null) {
-        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+    if (useCryptoObject) {
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher!!))
     } else {
         prompt.authenticate(promptInfo)
     }
