@@ -24,11 +24,15 @@ sealed interface SyncSettingsDialogState {
 }
 
 data class SyncSettingsUiState(
+    val backendType: SyncBackendType = SyncBackendType.WEBDAV,
     val serverUrl: String = "",
     val remoteBasePath: String = "/NotallyX",
+    val localFolderUri: String = "",
+    val localFolderDisplayName: String = "",
     val username: String = "",
     val password: String = "",
     val hasStoredPassword: Boolean = false,
+    val isEncryptionFeatureEnabled: Boolean = SyncConfig.FEATURE_FLAG_SYNC_ENCRYPTION,
     val encryptionEnabled: Boolean = false,
     val encryptionPassphrase: String = "",
     val hasStoredPassphrase: Boolean = false,
@@ -43,15 +47,34 @@ data class SyncSettingsUiState(
 ) {
     val isConfigured: Boolean
         get() =
-            serverUrl.isNotBlank() &&
-                username.isNotBlank() &&
-                (password.isNotEmpty() || hasStoredPassword)
+            when (backendType) {
+                SyncBackendType.WEBDAV ->
+                    serverUrl.isNotBlank() &&
+                        username.isNotBlank() &&
+                        (password.isNotEmpty() || hasStoredPassword)
+                SyncBackendType.LOCAL_FOLDER -> localFolderUri.isNotBlank()
+            }
+
+    val canTestOrSave: Boolean
+        get() =
+            when (backendType) {
+                SyncBackendType.WEBDAV -> serverUrl.isNotBlank()
+                SyncBackendType.LOCAL_FOLDER -> localFolderUri.isNotBlank()
+            }
 }
 
 sealed interface SyncSettingsAction {
+    data class BackendTypeSelected(val backendType: SyncBackendType) : SyncSettingsAction
+
     data class ServerUrlChanged(val value: String) : SyncSettingsAction
 
     data class RemoteBasePathChanged(val value: String) : SyncSettingsAction
+
+    data class LocalFolderPathChanged(val path: String) : SyncSettingsAction
+
+    data object ChooseLocalFolderClicked : SyncSettingsAction
+
+    data class LocalFolderPicked(val uri: String, val displayName: String) : SyncSettingsAction
 
     data class UsernameChanged(val value: String) : SyncSettingsAction
 
@@ -92,6 +115,8 @@ sealed interface SyncSettingsAction {
 
 sealed interface SyncSettingsSideEffect {
     data object NavigateBack : SyncSettingsSideEffect
+
+    data object LaunchFolderPicker : SyncSettingsSideEffect
 
     data class ShowSyncError(val error: SyncError) : SyncSettingsSideEffect
 

@@ -25,10 +25,19 @@ import kotlinx.serialization.json.Json
 const val SYNC_CONFIG_FILE_NAME = "notallyx_sync_config.json"
 
 @Serializable
+enum class SyncBackendType {
+    WEBDAV,
+    LOCAL_FOLDER,
+}
+
+@Serializable
 data class SyncConfig(
+    val backendType: SyncBackendType = SyncBackendType.WEBDAV,
     val enabled: Boolean = false,
     val serverUrl: String = "",
     val remoteBasePath: String = "/NotallyX",
+    val localFolderUri: String = "",
+    val localFolderDisplayName: String = "",
     val username: String = "",
     val allowInsecureHttp: Boolean = false,
     val encryptionEnabled: Boolean = false,
@@ -47,6 +56,8 @@ data class SyncConfig(
         return copy(
             serverUrl = normalizedUrl,
             remoteBasePath = normalizedPath,
+            localFolderUri = localFolderUri.trim(),
+            localFolderDisplayName = localFolderDisplayName.trim(),
             username = username.trim(),
             syncIntervalMinutes = validInterval,
             lastConflictCount = lastConflictCount.coerceAtLeast(0),
@@ -54,6 +65,14 @@ data class SyncConfig(
     }
 
     companion object {
+        /**
+         * Global feature flag for end-to-end encryption (E2EE) during sync. When `false`,
+         * encryption controls and passphrase prompts are hidden from the UI and sync never invokes
+         * custom client-side encryption (relying on HTTPS / local folder security). Flip to `true`
+         * to re-enable E2EE across Android and Desktop.
+         */
+        const val FEATURE_FLAG_SYNC_ENCRYPTION = false
+
         const val DEFAULT_INTERVAL_MINUTES = 30
         val ALLOWED_INTERVAL_MINUTES = setOf(0, 15, 30, 60, 360)
 

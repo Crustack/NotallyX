@@ -85,6 +85,7 @@ fun NotesRoute(
     onOpenDrawer: () -> Unit = {},
     onCreateNote: () -> Unit = { onOpenNote(0L) },
     onCreateList: () -> Unit = { onOpenList(0L) },
+    imageRoot: java.io.File? = null,
 ) {
     val scope = rememberCoroutineScope()
     val notes by noteDao.getByFolder(Folder.NOTES).collectAsState(initial = emptyList())
@@ -329,6 +330,7 @@ fun NotesRoute(
             NotesGridScreen(
                 items = filteredNotes,
                 isGrid = localIsGrid,
+                imageRoot = imageRoot,
                 displayConfig = displayConfig,
                 showSearchBar = true,
                 searchKeyword = searchQuery,

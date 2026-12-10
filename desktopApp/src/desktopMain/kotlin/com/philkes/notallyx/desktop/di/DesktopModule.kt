@@ -39,7 +39,9 @@ import com.philkes.notallyx.feature.sync.SyncCoordinator
 import com.philkes.notallyx.feature.sync.crypto.JvmSyncCrypto
 import com.philkes.notallyx.feature.sync.crypto.SyncCrypto
 import com.philkes.notallyx.feature.sync.engine.SyncEngine
+import com.philkes.notallyx.feature.sync.webdav.LocalFolderSyncClient
 import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
+import com.philkes.notallyx.feature.sync.webdav.RoutingSyncClient
 import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.core.context.GlobalContext
@@ -60,7 +62,12 @@ val desktopPlatformModule = module {
     single<PdfExporter> { DesktopPdfExporter() }
     single<DesktopPreferencesStore> { DesktopPreferencesStore(get()) }
     single<SecurePreferencesStore> { DesktopSecurePreferencesStore(get()) }
-    single<WebDavClient> { OkHttpWebDavClient() }
+    single<WebDavClient> {
+        RoutingSyncClient(
+            webDavClient = OkHttpWebDavClient(),
+            localFolderClient = LocalFolderSyncClient(),
+        )
+    }
     single<SyncCrypto> { JvmSyncCrypto() }
     single<SyncConfigStore> { DataStoreSyncConfigStore(get()) }
     single<DesktopSyncBackgroundScheduler> { DesktopSyncBackgroundScheduler() }
@@ -77,6 +84,7 @@ val desktopPlatformModule = module {
                     database = db,
                     webDavClient = get(),
                     crypto = get(),
+                    pathProvider = get(),
                 )
             },
             configStore = get(),

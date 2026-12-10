@@ -70,6 +70,10 @@ object TestTags {
 
     // Sync Settings
     const val SYNC_SETTINGS_SCREEN = "SyncSettingsScreen"
+    const val SYNC_BACKEND_WEBDAV = "SyncBackendWebDav"
+    const val SYNC_BACKEND_LOCAL_FOLDER = "SyncBackendLocalFolder"
+    const val SYNC_CHOOSE_FOLDER_BUTTON = "SyncChooseFolderButton"
+    const val SYNC_LOCAL_FOLDER_INPUT = "SyncLocalFolderInput"
     const val SYNC_SERVER_URL_INPUT = "SyncServerUrlInput"
     const val SYNC_REMOTE_PATH_INPUT = "SyncRemotePathInput"
     const val SYNC_USERNAME_INPUT = "SyncUsernameInput"

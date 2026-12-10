@@ -64,6 +64,8 @@ data class SyncSummary(
     val uploadedNotes: Int = 0,
     val downloadedNotes: Int = 0,
     val deletedNotes: Int = 0,
+    val uploadedAttachments: Int = 0,
+    val downloadedAttachments: Int = 0,
     val conflictsCreated: Int = 0,
     val labelsUpdated: Boolean = false,
     val syncedAt: Long = System.currentTimeMillis(),

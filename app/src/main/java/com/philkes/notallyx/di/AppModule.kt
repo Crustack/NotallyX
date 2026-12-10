@@ -43,7 +43,9 @@ import com.philkes.notallyx.feature.sync.SyncWorker
 import com.philkes.notallyx.feature.sync.crypto.JvmSyncCrypto
 import com.philkes.notallyx.feature.sync.crypto.SyncCrypto
 import com.philkes.notallyx.feature.sync.engine.SyncEngine
+import com.philkes.notallyx.feature.sync.webdav.AndroidLocalFolderSyncClient
 import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
+import com.philkes.notallyx.feature.sync.webdav.RoutingSyncClient
 import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.dsl.workerOf
@@ -64,7 +66,12 @@ val platformModule = module {
     single<TaskScheduler> { AndroidTaskScheduler(androidContext()) }
     single<Logger> { AndroidLogger() }
     single<BiometricAuthenticator> { SystemBiometricAuthenticator() }
-    single<WebDavClient> { OkHttpWebDavClient() }
+    single<WebDavClient> {
+        RoutingSyncClient(
+            webDavClient = OkHttpWebDavClient(),
+            localFolderClient = AndroidLocalFolderSyncClient(androidContext()),
+        )
+    }
     single<SyncCrypto> { JvmSyncCrypto() }
     single<SyncConfigStore> { DataStoreSyncConfigStore(get()) }
     single<SyncBackgroundScheduler> { AndroidSyncBackgroundScheduler(androidContext()) }
@@ -79,6 +86,7 @@ val platformModule = module {
                     database = db,
                     webDavClient = get(),
                     crypto = get(),
+                    pathProvider = get(),
                     conflictSuffixProvider = { context.getString(R.string.sync_conflict_suffix) },
                 )
             },

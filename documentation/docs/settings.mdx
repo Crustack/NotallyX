@@ -110,16 +110,13 @@ The About section at the bottom of Settings allows you to:
 - Access the online **Documentation** and **Source Code** repository.
 - View the installed **App version**.
 
-## Store Data in Public Folder
+## Synchronization
 
-By default, NotallyX uses internal (app-private) storage to store its database and media attachments.
-You can optionally choose to store app data in the public folder (`Android/media/com.philkes.notallyx`).
-This is useful if you use synchronization tools like FolderSync or Syncthing to sync NotallyX data across devices.
+NotallyX keeps each device's local SQLite database private in internal storage and synchronizes individual notes, labels, and binary attachments via **Settings → Synchronization** (supporting both **WebDAV** and **Local Folder** targets such as Syncthing or FolderSync).
 
-To switch storage location:
-1. Open Settings
-2. Under the **Settings** section, tap **Store data in public folder**
-3. Select whether to enable or disable public folder storage
+> **Legacy "Store data in public folder"**: This legacy setting has been replaced by **Local Folder Synchronization**. Existing Android installations that previously enabled public folder storage are automatically and non-destructively migrated back to private internal storage on startup.
+
+See [Cross-Device Synchronization](./features/sync.mdx) for setup instructions.
 
 ## Related Features
 

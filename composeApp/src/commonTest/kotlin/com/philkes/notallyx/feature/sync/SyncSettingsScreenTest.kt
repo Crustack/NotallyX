@@ -41,7 +41,7 @@ class SyncSettingsScreenTest : CommonComposeUiTestBase() {
     }
 
     @Test
-    fun syncSettingsScreen_showsPassphraseFieldWhenEncryptionEnabled() = runUiTest {
+    fun syncSettingsScreen_hidesEncryptionControlsWhenFeatureFlagDisabled() = runUiTest {
         setContent {
             NotallyXTheme {
                 SyncSettingsScreen(
@@ -51,6 +51,26 @@ class SyncSettingsScreenTest : CommonComposeUiTestBase() {
             }
         }
 
+        onNodeWithTag(TestTags.SYNC_ENCRYPTION_SWITCH).assertDoesNotExist()
+        onNodeWithTag(TestTags.SYNC_PASSPHRASE_INPUT).assertDoesNotExist()
+    }
+
+    @Test
+    fun syncSettingsScreen_showsPassphraseFieldWhenEncryptionFeatureEnabled() = runUiTest {
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            isEncryptionFeatureEnabled = true,
+                            encryptionEnabled = true,
+                        ),
+                    onAction = {},
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_ENCRYPTION_SWITCH).performScrollTo().assertIsDisplayed()
         onNodeWithTag(TestTags.SYNC_PASSPHRASE_INPUT).performScrollTo().assertIsDisplayed()
     }
 
@@ -124,5 +144,22 @@ class SyncSettingsScreenTest : CommonComposeUiTestBase() {
 
         onNodeWithTag(TestTags.SYNC_SERVER_URL_INPUT).performTextInput("https://dav.local")
         assertEquals("https://dav.local", latestUrl)
+    }
+
+    @Test
+    fun syncSettingsScreen_switchesToLocalFolderBackendAndDispatchesChooseFolder() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state = SyncSettingsUiState(backendType = SyncBackendType.LOCAL_FOLDER),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_BACKEND_LOCAL_FOLDER).assertIsDisplayed()
+        onNodeWithTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON).performScrollTo().performClick()
+        assertTrue(actions.contains(SyncSettingsAction.ChooseLocalFolderClicked))
     }
 }

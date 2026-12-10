@@ -10,6 +10,7 @@ import androidx.room3.RoomDatabase
 import androidx.room3.RoomRawQuery
 import androidx.room3.migration.Migration
 import com.philkes.notallyx.core.common.extensions.copyToLarge
+import com.philkes.notallyx.core.common.extensions.migrateAllAttachments
 import com.philkes.notallyx.core.platform.AndroidPathProvider
 import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.platform.PathProvider
@@ -71,6 +72,7 @@ actual abstract class NotallyDatabase : RoomDatabase() {
         actual const val DATABASE_NAME = "NotallyDatabase"
         actual const val DATABASE_VERSION = 12
         actual const val FEATURE_FLAG_BIOMETRIC_ENCRYPTS_DB = false
+        const val FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER = false
 
         actual val ALL_MIGRATIONS: Array<Migration>
             get() = NotallyDatabaseMigrations.ALL_MIGRATIONS
@@ -252,16 +254,94 @@ actual abstract class NotallyDatabase : RoomDatabase() {
             dataInPublic: Boolean = preferences.dataInPublicFolder.value,
             biometricLock: BiometricLock = preferences.biometricLock.value,
         ): NotallyDatabase {
+            val effectiveDataInPublic =
+                if (!FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER && dataInPublic) {
+                    val migrated =
+                        migratePublicDataToInternalOnStartupIfNeeded(context, preferences)
+                    if (migrated) false else dataInPublic
+                } else {
+                    dataInPublic
+                }
             AppLogger.d(
                 DATABASE_NAME,
-                "Creating database instance with dataInPublic: '$dataInPublic' and biometric lock: '$biometricLock' (experimental encryption: ${preferences.biometricLockEncryptsDb.value})",
+                "Creating database instance with dataInPublic: '$effectiveDataInPublic' and biometric lock: '$biometricLock' (experimental encryption: ${preferences.biometricLockEncryptsDb.value})",
             )
             clearInstance()
             val instanceBuilder =
-                builder(context, dataInPublic)
+                builder(context, effectiveDataInPublic)
                     .setDriver(BackupSQLiteDriver(context, BackupOpenHelperFactory(context)))
-                    .setupEncryption(context, preferences, biometricLock, dataInPublic)
+                    .setupEncryption(context, preferences, biometricLock, effectiveDataInPublic)
             return instanceBuilder.build()
+        }
+
+        /**
+         * One-time, non-destructive startup migration that moves legacy `dataInPublicFolder` SQLite
+         * files and media attachments from `Android/media/<pkg>/` back to app-private internal
+         * storage when [FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER] is `false`.
+         */
+        fun migratePublicDataToInternalOnStartupIfNeeded(
+            context: ContextWrapper,
+            preferences: NotallyXPreferences,
+        ): Boolean {
+            if (FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER) return false
+            if (!preferences.dataInPublicFolder.value) return false
+            val pathProvider = AndroidPathProvider(context)
+            val externalDbFile = getExternalDatabaseFile(pathProvider)
+            val internalDbFile = getInternalDatabaseFile(pathProvider)
+            if (!externalDbFile.exists() || externalDbFile.length() <= 0L) {
+                preferences.dataInPublicFolder.save(false)
+                return true
+            }
+            return try {
+                val targetDir = internalDbFile.parentFile ?: context.filesDir
+                if (!targetDir.exists()) targetDir.mkdirs()
+
+                // Safety backup of any existing internal DB files before overwriting
+                val backupDir =
+                    File(targetDir, "pre-public-migration-backup-${System.currentTimeMillis()}")
+                val existingInternalFiles = getInternalDatabaseFiles(pathProvider)
+                if (existingInternalFiles.isNotEmpty()) {
+                    backupDir.mkdirs()
+                    existingInternalFiles.forEach { file ->
+                        file.copyToLarge(File(backupDir, file.name), overwrite = true)
+                    }
+                }
+
+                // Remove stale internal sidecar files (-wal/-shm/-journal) before copying external
+                // DB
+                existingInternalFiles.forEach { runCatching { it.delete() } }
+
+                val externalFiles = getExternalDatabaseFiles(pathProvider)
+                externalFiles.forEach { file ->
+                    file.copyToLarge(File(targetDir, file.name), overwrite = true)
+                }
+
+                if (!internalDbFile.exists() || internalDbFile.length() <= 0L) {
+                    // Restore safety backup if copy unexpectedly failed
+                    if (backupDir.exists()) {
+                        backupDir.listFiles()?.forEach { file ->
+                            file.copyToLarge(File(targetDir, file.name), overwrite = true)
+                        }
+                    }
+                    return false
+                }
+
+                runCatching { context.migrateAllAttachments(toPrivate = true) }
+                runCatching { backupDir.deleteRecursively() }
+                preferences.dataInPublicFolder.save(false)
+                AppLogger.d(
+                    DATABASE_NAME,
+                    "Migrated legacy public-folder database and attachments back to internal storage",
+                )
+                true
+            } catch (e: Exception) {
+                AppLogger.e(
+                    DATABASE_NAME,
+                    "Public-to-internal startup migration failed; keeping external database active",
+                    e,
+                )
+                false
+            }
         }
 
         internal fun builder(

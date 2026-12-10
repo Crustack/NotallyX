@@ -21,10 +21,12 @@ class SyncSettingsViewModel(
     private val syncCoordinator: SyncCoordinator,
     private val securePreferencesStore: SecurePreferencesStore,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val encryptionFeatureEnabled: Boolean = SyncConfig.FEATURE_FLAG_SYNC_ENCRYPTION,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    private val _uiState = MutableStateFlow(SyncSettingsUiState())
+    private val _uiState =
+        MutableStateFlow(SyncSettingsUiState(isEncryptionFeatureEnabled = encryptionFeatureEnabled))
     val uiState: StateFlow<SyncSettingsUiState> = _uiState.asStateFlow()
 
     private val _sideEffects = Channel<SyncSettingsSideEffect>(Channel.BUFFERED)
@@ -36,12 +38,22 @@ class SyncSettingsViewModel(
             val secrets = runCatching { securePreferencesStore.dataStore.data.first() }.getOrNull()
             _uiState.update { state ->
                 state.copy(
+                    backendType = initialConfig.backendType,
                     serverUrl = initialConfig.serverUrl,
                     remoteBasePath = initialConfig.remoteBasePath.ifEmpty { "/NotallyX" },
+                    localFolderUri = initialConfig.localFolderUri,
+                    localFolderDisplayName =
+                        initialConfig.localFolderDisplayName.ifEmpty {
+                            initialConfig.localFolderUri
+                        },
                     username = initialConfig.username,
                     hasStoredPassword = !secrets?.syncPassword.isNullOrEmpty(),
-                    encryptionEnabled = initialConfig.encryptionEnabled,
-                    hasStoredPassphrase = !secrets?.syncPassphrase.isNullOrEmpty(),
+                    isEncryptionFeatureEnabled = encryptionFeatureEnabled,
+                    encryptionEnabled =
+                        if (encryptionFeatureEnabled) initialConfig.encryptionEnabled else false,
+                    hasStoredPassphrase =
+                        if (encryptionFeatureEnabled) !secrets?.syncPassphrase.isNullOrEmpty()
+                        else false,
                     allowInsecureHttp = initialConfig.allowInsecureHttp,
                     enabled = initialConfig.enabled,
                     autoSyncEnabled = initialConfig.autoSyncEnabled,
@@ -55,7 +67,8 @@ class SyncSettingsViewModel(
                 _uiState.update { current ->
                     val updatedDialog =
                         if (
-                            status is SyncStatus.Error &&
+                            encryptionFeatureEnabled &&
+                                status is SyncStatus.Error &&
                                 (status.error is SyncError.PassphraseRequired ||
                                     status.error is SyncError.InvalidPassphrase) &&
                                 current.activeDialog == null
@@ -86,6 +99,14 @@ class SyncSettingsViewModel(
 
     fun onAction(action: SyncSettingsAction) {
         when (action) {
+            is SyncSettingsAction.BackendTypeSelected -> {
+                _uiState.update {
+                    it.copy(
+                        backendType = action.backendType,
+                        connectionTest = ConnectionTestState.Idle,
+                    )
+                }
+            }
             is SyncSettingsAction.ServerUrlChanged -> {
                 _uiState.update {
                     it.copy(
@@ -103,6 +124,27 @@ class SyncSettingsViewModel(
                     )
                 }
             }
+            is SyncSettingsAction.LocalFolderPathChanged -> {
+                _uiState.update {
+                    it.copy(
+                        localFolderUri = action.path,
+                        localFolderDisplayName = action.path,
+                        connectionTest = ConnectionTestState.Idle,
+                    )
+                }
+            }
+            is SyncSettingsAction.ChooseLocalFolderClicked -> {
+                scope.launch { _sideEffects.send(SyncSettingsSideEffect.LaunchFolderPicker) }
+            }
+            is SyncSettingsAction.LocalFolderPicked -> {
+                _uiState.update {
+                    it.copy(
+                        localFolderUri = action.uri,
+                        localFolderDisplayName = action.displayName.ifBlank { action.uri },
+                        connectionTest = ConnectionTestState.Idle,
+                    )
+                }
+            }
             is SyncSettingsAction.UsernameChanged -> {
                 _uiState.update {
                     it.copy(username = action.value, connectionTest = ConnectionTestState.Idle)
@@ -114,10 +156,14 @@ class SyncSettingsViewModel(
                 }
             }
             is SyncSettingsAction.ToggleEncryption -> {
-                _uiState.update { it.copy(encryptionEnabled = action.enabled) }
+                if (encryptionFeatureEnabled) {
+                    _uiState.update { it.copy(encryptionEnabled = action.enabled) }
+                }
             }
             is SyncSettingsAction.PassphraseChanged -> {
-                _uiState.update { it.copy(encryptionPassphrase = action.value) }
+                if (encryptionFeatureEnabled) {
+                    _uiState.update { it.copy(encryptionPassphrase = action.value) }
+                }
             }
             is SyncSettingsAction.ToggleEnabled -> {
                 scope.launch { syncCoordinator.setEnabled(action.enabled) }
@@ -195,18 +241,21 @@ class SyncSettingsViewModel(
                 _uiState.update { it.copy(activeDialog = null) }
                 scope.launch {
                     syncCoordinator.disconnect()
-                    _uiState.value = SyncSettingsUiState()
+                    _uiState.value =
+                        SyncSettingsUiState(isEncryptionFeatureEnabled = encryptionFeatureEnabled)
                 }
             }
             is SyncSettingsAction.SubmitPassphrase -> {
-                _uiState.update {
-                    it.copy(
-                        encryptionEnabled = true,
-                        encryptionPassphrase = action.passphrase,
-                        activeDialog = null,
-                    )
+                if (encryptionFeatureEnabled) {
+                    _uiState.update {
+                        it.copy(
+                            encryptionEnabled = true,
+                            encryptionPassphrase = action.passphrase,
+                            activeDialog = null,
+                        )
+                    }
+                    performSaveAndSync()
                 }
-                performSaveAndSync()
             }
             is SyncSettingsAction.DismissConflictNotice -> {
                 scope.launch { syncCoordinator.dismissConflictNotice() }
@@ -221,7 +270,20 @@ class SyncSettingsViewModel(
     }
 
     private fun needsHttpConfirmation(state: SyncSettingsUiState): Boolean =
-        state.serverUrl.trim().startsWith("http://", ignoreCase = true) && !state.allowInsecureHttp
+        state.backendType == SyncBackendType.WEBDAV &&
+            state.serverUrl.trim().startsWith("http://", ignoreCase = true) &&
+            !state.allowInsecureHttp
+
+    private fun buildCredentials(state: SyncSettingsUiState, effectivePassword: String) =
+        WebDavCredentials(
+            serverUrl = state.serverUrl.trim(),
+            remoteBasePath = state.remoteBasePath.trim(),
+            username = state.username.trim(),
+            password = effectivePassword,
+            allowInsecureHttp = state.allowInsecureHttp,
+            backendType = state.backendType,
+            localFolderUri = state.localFolderUri.trim(),
+        )
 
     private fun performTestConnection() {
         val state = _uiState.value
@@ -229,14 +291,7 @@ class SyncSettingsViewModel(
         scope.launch {
             val secrets = runCatching { securePreferencesStore.dataStore.data.first() }.getOrNull()
             val effectivePassword = state.password.ifEmpty { secrets?.syncPassword.orEmpty() }
-            val creds =
-                WebDavCredentials(
-                    serverUrl = state.serverUrl.trim(),
-                    remoteBasePath = state.remoteBasePath.trim(),
-                    username = state.username.trim(),
-                    password = effectivePassword,
-                    allowInsecureHttp = state.allowInsecureHttp,
-                )
+            val creds = buildCredentials(state, effectivePassword)
             val result = syncCoordinator.testConnection(creds)
             result.fold(
                 onSuccess = {
@@ -258,22 +313,19 @@ class SyncSettingsViewModel(
         val state = _uiState.value
         _uiState.update { it.copy(isSaving = true, connectionTest = ConnectionTestState.Testing) }
         scope.launch {
-            val creds =
-                WebDavCredentials(
-                    serverUrl = state.serverUrl.trim(),
-                    remoteBasePath = state.remoteBasePath.trim(),
-                    username = state.username.trim(),
-                    password = state.password,
-                    allowInsecureHttp = state.allowInsecureHttp,
-                )
+            val creds = buildCredentials(state, state.password)
+            val effectiveEncryptionEnabled = state.encryptionEnabled && encryptionFeatureEnabled
+            val effectivePassphrase =
+                if (effectiveEncryptionEnabled) state.encryptionPassphrase else ""
             val saveRes =
                 syncCoordinator.saveConfiguration(
                     credentials = creds,
-                    encryptionEnabled = state.encryptionEnabled,
-                    encryptionPassphrase = state.encryptionPassphrase,
+                    encryptionEnabled = effectiveEncryptionEnabled,
+                    encryptionPassphrase = effectivePassphrase,
                     autoSyncEnabled = state.autoSyncEnabled,
                     syncIntervalMinutes = state.syncIntervalMinutes,
                     enableSync = true,
+                    localFolderDisplayName = state.localFolderDisplayName,
                 )
             saveRes.fold(
                 onSuccess = {
@@ -281,9 +333,9 @@ class SyncSettingsViewModel(
                         it.copy(
                             isSaving = false,
                             password = "",
-                            hasStoredPassword = true,
+                            hasStoredPassword = state.backendType == SyncBackendType.WEBDAV,
                             encryptionPassphrase = "",
-                            hasStoredPassphrase = state.encryptionEnabled,
+                            hasStoredPassphrase = effectiveEncryptionEnabled,
                             connectionTest = ConnectionTestState.Success,
                             enabled = true,
                         )

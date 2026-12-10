@@ -41,6 +41,7 @@ class SyncWorkerTest {
             autoSyncEnabled: Boolean,
             syncIntervalMinutes: Int,
             enableSync: Boolean,
+            localFolderDisplayName: String,
         ) = Result.success(Unit)
 
         override suspend fun syncNow(): Result<SyncSummary> {

@@ -96,12 +96,21 @@ class SyncLifecycleAndDisconnectTest {
                 DefaultSyncCoordinator(
                     databaseProvider = { db },
                     webDavClient = webDav,
-                    syncEngineFactory = { SyncEngine(it, webDav, crypto, kdfIterations = 1_000) },
+                    syncEngineFactory = {
+                        SyncEngine(
+                            it,
+                            webDav,
+                            crypto,
+                            kdfIterations = 1_000,
+                            encryptionFeatureEnabled = true,
+                        )
+                    },
                     configStore = configStore,
                     securePreferencesStore = secretStore,
                     backgroundScheduler = scheduler,
                     scope = scope,
                     debounceMillis = 50L,
+                    encryptionFeatureEnabled = true,
                 )
 
             try {
@@ -230,6 +239,43 @@ class SyncLifecycleAndDisconnectTest {
             assertTrue("Expected debounced auto-sync to upload note", synced)
         } finally {
             coordinator.stopObservingDatabase()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun defaultFeatureFlag_disablesEncryptionAndNeverStoresPassphrase() = runTest {
+        val configStore = InMemorySyncConfigStore()
+        val secretStore = InMemorySecurePreferencesStore()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val coordinator =
+            DefaultSyncCoordinator(
+                databaseProvider = { db },
+                webDavClient = webDav,
+                syncEngineFactory = { SyncEngine(it, webDav, crypto, kdfIterations = 1_000) },
+                configStore = configStore,
+                securePreferencesStore = secretStore,
+                scope = scope,
+            )
+        try {
+            coordinator
+                .saveConfiguration(
+                    credentials =
+                        WebDavCredentials(
+                            serverUrl = "https://dav.example.com/dav",
+                            remoteBasePath = "/NotallyX",
+                            username = "alice",
+                            password = "pw",
+                        ),
+                    encryptionEnabled = true,
+                    encryptionPassphrase = "should-not-be-saved",
+                    autoSyncEnabled = true,
+                    syncIntervalMinutes = 30,
+                )
+                .getOrThrow()
+            assertEquals(false, configStore.config.value.encryptionEnabled)
+            assertEquals("", secretStore.dataStore.data.first().syncPassphrase)
+        } finally {
             scope.cancel()
         }
     }

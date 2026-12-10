@@ -28,7 +28,13 @@ interface SyncCrypto {
 
     suspend fun verifyKey(verifier: EncryptedEnvelope, key: ByteArray): Boolean
 
+    suspend fun encryptBinary(plaintext: ByteArray, key: ByteArray, aad: String): ByteArray
+
+    suspend fun decryptBinary(payload: ByteArray, key: ByteArray, aad: String): ByteArray
+
     companion object {
+        val BINARY_MAGIC =
+            byteArrayOf('N'.code.toByte(), 'X'.code.toByte(), 'E'.code.toByte(), '1'.code.toByte())
         const val DEFAULT_PBKDF2_ITERATIONS = 210_000
         const val SALT_BYTES = 32
         const val KEY_BYTES = 32
@@ -124,6 +130,61 @@ class JvmSyncCrypto(private val random: SecureRandom = SecureRandom()) : SyncCry
             plain.contentEquals(SyncCrypto.VERIFIER_SENTINEL.encodeToByteArray())
         }
         .getOrDefault(false)
+
+    override suspend fun encryptBinary(
+        plaintext: ByteArray,
+        key: ByteArray,
+        aad: String,
+    ): ByteArray =
+        withContext(Dispatchers.Default) {
+            require(key.size == SyncCrypto.KEY_BYTES) { "Key must be 32 bytes" }
+            val iv = ByteArray(SyncCrypto.IV_BYTES).also { random.nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.ENCRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(SyncCrypto.GCM_TAG_BITS, iv),
+            )
+            cipher.updateAAD(aad.encodeToByteArray())
+            val ciphertext = cipher.doFinal(plaintext)
+            val out = ByteArray(SyncCrypto.BINARY_MAGIC.size + iv.size + ciphertext.size)
+            System.arraycopy(SyncCrypto.BINARY_MAGIC, 0, out, 0, SyncCrypto.BINARY_MAGIC.size)
+            System.arraycopy(iv, 0, out, SyncCrypto.BINARY_MAGIC.size, iv.size)
+            System.arraycopy(
+                ciphertext,
+                0,
+                out,
+                SyncCrypto.BINARY_MAGIC.size + iv.size,
+                ciphertext.size,
+            )
+            out
+        }
+
+    override suspend fun decryptBinary(
+        payload: ByteArray,
+        key: ByteArray,
+        aad: String,
+    ): ByteArray =
+        withContext(Dispatchers.Default) {
+            require(key.size == SyncCrypto.KEY_BYTES) { "Key must be 32 bytes" }
+            val headerSize = SyncCrypto.BINARY_MAGIC.size + SyncCrypto.IV_BYTES
+            require(payload.size > headerSize) { "Encrypted binary payload is truncated" }
+            for (i in SyncCrypto.BINARY_MAGIC.indices) {
+                require(payload[i] == SyncCrypto.BINARY_MAGIC[i]) {
+                    "Invalid encrypted binary magic header"
+                }
+            }
+            val iv = payload.copyOfRange(SyncCrypto.BINARY_MAGIC.size, headerSize)
+            val ciphertext = payload.copyOfRange(headerSize, payload.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(key, "AES"),
+                GCMParameterSpec(SyncCrypto.GCM_TAG_BITS, iv),
+            )
+            cipher.updateAAD(aad.encodeToByteArray())
+            cipher.doFinal(ciphertext)
+        }
 
     private fun pbkdf2HmacSha256(
         password: ByteArray,

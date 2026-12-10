@@ -4,25 +4,26 @@ description: Synchronize notes and checklists between NotallyX on Android and De
 sidebar_position: 7
 ---
 
-# Cross-Device Synchronization (WebDAV)
+# Cross-Device Synchronization (WebDAV & Local Folder)
 
-NotallyX supports offline-first, two-way synchronization between **Android** and **Desktop (Windows, macOS, Linux)** using any standard **WebDAV** server (such as Nextcloud, ownCloud, Synology, Koofr, Hetzner Storage Box, or a self-hosted WebDAV server).
+NotallyX supports offline-first, two-way synchronization between **Android** and **Desktop (Windows, macOS, Linux)** using either:
 
-Each device keeps its own private local database and synchronizes individual note records incrementally—avoiding SQLite file locking or whole-database overwrite conflicts.
+- **WebDAV** — any standard WebDAV server (Nextcloud, ownCloud, Synology, Koofr, Hetzner Storage Box, or self-hosted WebDAV)
+- **Local Folder** — any local folder synchronized by third-party tools such as **Syncthing**, **FolderSync**, **Nextcloud Desktop**, or **Dropbox**
+
+Each device keeps its own private local database and synchronizes individual per-note records and binary attachments incrementally—avoiding SQLite file locking or whole-database overwrite conflicts.
 
 ---
 
 ## Setup (Android & Desktop)
 
 1. Open **Settings → Synchronization** on your first device.
-2. Enter your WebDAV details:
-   - **WebDAV server URL** (e.g., `https://cloud.example.com/remote.php/dav/files/alice`)
-   - **Remote folder path** (e.g., `/NotallyX`)
-   - **Username** and **Password** (app-specific password recommended)
-3. *(Optional)* Enable **End-to-end encryption** and choose a **Sync passphrase**. Notes and labels will be encrypted on your device before upload and decrypted only on devices configured with the same passphrase.
-4. Tap **Test connection** to verify reachability, authentication, and write permissions.
-5. Tap **Save & enable** to complete your initial sync.
-6. Repeat the same steps on your second device (Desktop or Android), using the exact same WebDAV folder (and the same sync passphrase if E2EE is enabled). Existing notes on both devices are merged safely without wiping local data.
+2. Choose your sync target:
+   - **WebDAV**: Enter your **WebDAV server URL**, **Remote folder path** (e.g., `/NotallyX`), **Username**, and **Password** (app-specific password recommended).
+   - **Local Folder**: Tap **Choose folder** to select any local folder synced by Syncthing, FolderSync, Nextcloud, or Dropbox.
+3. Tap **Test connection** to verify access and write permissions.
+4. Tap **Save & enable** to complete your initial sync.
+5. Repeat the same steps on your second device (Desktop or Android), using the exact same WebDAV folder or synced local folder. Existing notes on both devices are merged safely without wiping local data.
 
 > **Local-network HTTP servers**: HTTPS is enforced by default. If you self-host WebDAV over unencrypted `http://` on a trusted LAN, NotallyX displays an explicit warning dialog requiring confirmation before connecting.
 
@@ -33,7 +34,7 @@ Each device keeps its own private local database and synchronizes individual not
 - **Text notes**: title, body, rich-text formatting (bold, italic, strikethrough, monospace, web links, and cross-device note-to-note links)
 - **Checklists**: items, checked states, indentation/sub-items, and ordering
 - **Organization & metadata**: active Notes, Archived, and Deleted (Bin) folders, pinned status, colors, labels (including additions, renames, ordering, and deletions), reminders metadata, and permanent deletions
-- **Attachment references**: image, file, and audio attachment metadata is preserved intact across Desktop edits (binary attachment file transfer is planned for a future iteration)
+- **Binary attachments**: images, attached files, and audio recordings are synchronized across Android and Desktop and transferred only when missing on a peer device.
 
 App appearance/UI preferences remain local to each device.
 
@@ -52,4 +53,4 @@ NotallyX remains strictly offline-first:
 ## Pausing & Disconnecting
 
 - **Pause synchronization**: Toggle **Enable synchronization** off to stop all network activity while keeping your configuration saved.
-- **Disconnect**: Tap **Disconnect** to remove stored WebDAV credentials and encryption passphrase from the device. All local notes and labels remain completely intact and editable.
+- **Disconnect**: Tap **Disconnect** to remove stored WebDAV credentials from the device. All local notes and labels remain completely intact and editable.

@@ -37,6 +37,7 @@ interface SyncCoordinator {
         autoSyncEnabled: Boolean,
         syncIntervalMinutes: Int,
         enableSync: Boolean = true,
+        localFolderDisplayName: String = "",
     ): Result<Unit>
 
     suspend fun syncNow(): Result<SyncSummary>
@@ -62,6 +63,7 @@ class DefaultSyncCoordinator(
     private val onAfterSyncApplied: (suspend (NotallyDatabase, SyncSummary) -> Unit)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
+    private val encryptionFeatureEnabled: Boolean = SyncConfig.FEATURE_FLAG_SYNC_ENCRYPTION,
 ) : SyncCoordinator {
 
     private val syncMutex = Mutex()
@@ -143,17 +145,24 @@ class DefaultSyncCoordinator(
         autoSyncEnabled: Boolean,
         syncIntervalMinutes: Int,
         enableSync: Boolean,
+        localFolderDisplayName: String,
     ): Result<Unit> {
         val currentSecrets = securePreferencesStore.dataStore.data.first()
-        val effectivePassword = credentials.password.ifEmpty { currentSecrets.syncPassword }
+        val effectivePassword =
+            if (credentials.backendType == SyncBackendType.WEBDAV) {
+                credentials.password.ifEmpty { currentSecrets.syncPassword }
+            } else {
+                ""
+            }
+        val effectiveEncryptionEnabled = encryptionEnabled && encryptionFeatureEnabled
         val effectivePassphrase =
-            if (encryptionEnabled) {
+            if (effectiveEncryptionEnabled) {
                 encryptionPassphrase.ifEmpty { currentSecrets.syncPassphrase }
             } else {
                 ""
             }
 
-        if (encryptionEnabled && effectivePassphrase.isBlank()) {
+        if (effectiveEncryptionEnabled && effectivePassphrase.isBlank()) {
             return Result.failure(SyncException(SyncError.PassphraseRequired))
         }
 
@@ -173,12 +182,16 @@ class DefaultSyncCoordinator(
 
         configStore.update { current ->
             current.copy(
+                backendType = effectiveCreds.backendType,
                 enabled = enableSync,
                 serverUrl = effectiveCreds.serverUrl,
                 remoteBasePath = effectiveCreds.remoteBasePath,
+                localFolderUri = effectiveCreds.localFolderUri,
+                localFolderDisplayName =
+                    localFolderDisplayName.ifBlank { effectiveCreds.localFolderUri },
                 username = effectiveCreds.username,
                 allowInsecureHttp = effectiveCreds.allowInsecureHttp,
-                encryptionEnabled = encryptionEnabled,
+                encryptionEnabled = effectiveEncryptionEnabled,
                 autoSyncEnabled = autoSyncEnabled,
                 syncIntervalMinutes = syncIntervalMinutes,
                 lastSyncError = null,
@@ -211,7 +224,9 @@ class DefaultSyncCoordinator(
             return Result.success(SyncSummary())
         }
 
-        if (!backgroundScheduler.isNetworkAvailable()) {
+        if (
+            cfg.backendType == SyncBackendType.WEBDAV && !backgroundScheduler.isNetworkAvailable()
+        ) {
             _status.value = SyncStatus.Offline(lastSyncTimestamp = cfg.lastSyncTimestamp)
             return Result.failure(SyncException(SyncError.NetworkUnavailable))
         }
@@ -234,10 +249,13 @@ class DefaultSyncCoordinator(
             isApplyingRemote.set(true)
             val result =
                 try {
+                    val effectiveCfg =
+                        if (encryptionFeatureEnabled) latestCfg
+                        else latestCfg.copy(encryptionEnabled = false)
                     engine.sync(
-                        config = latestCfg,
+                        config = effectiveCfg,
                         password = secrets.syncPassword,
-                        passphrase = secrets.syncPassphrase,
+                        passphrase = if (encryptionFeatureEnabled) secrets.syncPassphrase else "",
                         onProgress = { phase, completed, total ->
                             _status.value = SyncStatus.Syncing(phase, completed, total)
                         },

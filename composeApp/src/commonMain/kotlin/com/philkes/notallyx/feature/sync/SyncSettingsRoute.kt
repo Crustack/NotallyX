@@ -15,6 +15,7 @@ fun SyncSettingsRoute(
     securePreferencesStore: SecurePreferencesStore,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onPickLocalFolder: ((onPicked: (uri: String, displayName: String) -> Unit) -> Unit)? = null,
 ) {
     val viewModel =
         remember(syncCoordinator, securePreferencesStore) {
@@ -32,6 +33,11 @@ fun SyncSettingsRoute(
         viewModel.sideEffects.collect { effect ->
             when (effect) {
                 is SyncSettingsSideEffect.NavigateBack -> onBack()
+                is SyncSettingsSideEffect.LaunchFolderPicker -> {
+                    onPickLocalFolder?.invoke { uri, displayName ->
+                        viewModel.onAction(SyncSettingsAction.LocalFolderPicked(uri, displayName))
+                    }
+                }
                 is SyncSettingsSideEffect.ShowSyncError -> Unit
                 is SyncSettingsSideEffect.ShowTestConnectionSuccess -> Unit
             }

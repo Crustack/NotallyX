@@ -1,11 +1,15 @@
 package com.philkes.notallyx.feature.sync.webdav
 
+import com.philkes.notallyx.feature.sync.SyncBackendType
+
 data class WebDavCredentials(
     val serverUrl: String,
     val remoteBasePath: String,
     val username: String,
     val password: String,
     val allowInsecureHttp: Boolean = false,
+    val backendType: SyncBackendType = SyncBackendType.WEBDAV,
+    val localFolderUri: String = "",
 )
 
 data class RemoteResource(

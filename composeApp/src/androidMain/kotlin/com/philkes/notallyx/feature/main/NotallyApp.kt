@@ -539,10 +539,48 @@ fun NotallyApp(
 
                     entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
                         val koin = org.koin.core.context.GlobalContext.get()
+                        val fileStorage: com.philkes.notallyx.core.platform.FileStorage = koin.get()
+                        val pendingCallback =
+                            androidx.compose.runtime.remember {
+                                androidx.compose.runtime.mutableStateOf<
+                                    ((String, String) -> Unit)?
+                                >(
+                                    null
+                                )
+                            }
+                        val folderPickerLauncher =
+                            androidx.activity.compose.rememberLauncherForActivityResult(
+                                androidx.activity.result.contract.ActivityResultContracts
+                                    .OpenDocumentTree()
+                            ) { treeUri ->
+                                if (treeUri != null) {
+                                    runCatching {
+                                        val flags =
+                                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                                android.content.Intent
+                                                    .FLAG_GRANT_WRITE_URI_PERMISSION
+                                        activity.contentResolver.takePersistableUriPermission(
+                                            treeUri,
+                                            flags,
+                                        )
+                                    }
+                                    val platformUri =
+                                        com.philkes.notallyx.core.platform.PlatformUri(
+                                            treeUri.toString()
+                                        )
+                                    val display = fileStorage.toReadablePath(platformUri)
+                                    pendingCallback.value?.invoke(treeUri.toString(), display)
+                                }
+                                pendingCallback.value = null
+                            }
                         com.philkes.notallyx.feature.sync.SyncSettingsRoute(
                             syncCoordinator = koin.get(),
                             securePreferencesStore = koin.get(),
                             onBack = { navigator.goBack() },
+                            onPickLocalFolder = { onPicked ->
+                                pendingCallback.value = onPicked
+                                folderPickerLauncher.launch(null)
+                            },
                         )
                     }
 

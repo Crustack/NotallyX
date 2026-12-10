@@ -118,8 +118,22 @@ class SyncEngineInitialSyncTest {
         dbB.getBaseNoteDao().insert(testNote("Desktop C", "Body C"))
         dbB.getLabelDao().insert(Label("PC", 0))
 
-        val engineA = SyncEngine(dbA, webDav, crypto, kdfIterations = 1_000)
-        val engineB = SyncEngine(dbB, webDav, crypto, kdfIterations = 1_000)
+        val engineA =
+            SyncEngine(
+                dbA,
+                webDav,
+                crypto,
+                kdfIterations = 1_000,
+                encryptionFeatureEnabled = true,
+            )
+        val engineB =
+            SyncEngine(
+                dbB,
+                webDav,
+                crypto,
+                kdfIterations = 1_000,
+                encryptionFeatureEnabled = true,
+            )
 
         engineA.sync(syncConfig(), "secret", "").getOrThrow()
         engineB.sync(syncConfig(), "secret", "").getOrThrow()
@@ -141,8 +155,22 @@ class SyncEngineInitialSyncTest {
         dbA.getBaseNoteDao().insert(testNote("Shared Note", "Exact same body"))
         dbB.getBaseNoteDao().insert(testNote("Shared Note", "Exact same body"))
 
-        val engineA = SyncEngine(dbA, webDav, crypto, kdfIterations = 1_000)
-        val engineB = SyncEngine(dbB, webDav, crypto, kdfIterations = 1_000)
+        val engineA =
+            SyncEngine(
+                dbA,
+                webDav,
+                crypto,
+                kdfIterations = 1_000,
+                encryptionFeatureEnabled = true,
+            )
+        val engineB =
+            SyncEngine(
+                dbB,
+                webDav,
+                crypto,
+                kdfIterations = 1_000,
+                encryptionFeatureEnabled = true,
+            )
 
         engineA.sync(syncConfig(), "secret", "").getOrThrow()
         engineB.sync(syncConfig(), "secret", "").getOrThrow()
@@ -155,8 +183,22 @@ class SyncEngineInitialSyncTest {
     fun initialSync_withE2EE_encryptsRemotePayloadAndRejectsWrongPassphrase() = runTest {
         dbA.getBaseNoteDao().insert(testNote("Top Secret", "Super confidential text"))
 
-        val engineA = SyncEngine(dbA, webDav, crypto, kdfIterations = 1_000)
-        val engineB = SyncEngine(dbB, webDav, crypto, kdfIterations = 1_000)
+        val engineA =
+            SyncEngine(
+                dbA,
+                webDav,
+                crypto,
+                kdfIterations = 1_000,
+                encryptionFeatureEnabled = true,
+            )
+        val engineB =
+            SyncEngine(
+                dbB,
+                webDav,
+                crypto,
+                kdfIterations = 1_000,
+                encryptionFeatureEnabled = true,
+            )
 
         engineA.sync(syncConfig(encryptionEnabled = true), "secret", "my-passphrase").getOrThrow()
 
@@ -191,6 +233,22 @@ class SyncEngineInitialSyncTest {
         assertEquals("Top Secret", notesB[0].title)
         assertEquals("Super confidential text", notesB[0].body)
     }
+
+    @Test
+    fun syncEngine_whenEncryptionFeatureDisabled_ignoresEncryptionFlagAndSyncsPlaintext() =
+        runTest {
+            dbA.getBaseNoteDao().insert(testNote("Plain Note", "Hello world"))
+            val engineA = SyncEngine(dbA, webDav, crypto, kdfIterations = 1_000)
+            engineA
+                .sync(syncConfig(encryptionEnabled = true), "secret", "ignored-pass")
+                .getOrThrow()
+
+            val noteFiles = webDav.allFilePaths().filter { it.startsWith("notes/") }
+            assertEquals(1, noteFiles.size)
+            val rawText = webDav.getRawFile(noteFiles.single())!!.bytes.decodeToString()
+            assertTrue(rawText.contains("Hello world"))
+            assertTrue(!rawText.contains("AES-256-GCM"))
+        }
 
     @Test
     fun disabledSync_makesZeroNetworkRequests() = runTest {

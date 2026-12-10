@@ -1,6 +1,7 @@
 package com.philkes.notallyx.feature.sync.engine
 
 import com.philkes.notallyx.core.database.NotallyDatabase
+import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.feature.sync.SyncConfig
 import com.philkes.notallyx.feature.sync.SyncError
@@ -29,9 +30,11 @@ class SyncEngine(
     private val database: NotallyDatabase,
     private val webDavClient: WebDavClient,
     private val crypto: SyncCrypto,
+    private val pathProvider: PathProvider? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val conflictSuffixProvider: () -> String = { "Conflict" },
     private val kdfIterations: Int = SyncCrypto.DEFAULT_PBKDF2_ITERATIONS,
+    private val encryptionFeatureEnabled: Boolean = SyncConfig.FEATURE_FLAG_SYNC_ENCRYPTION,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -69,6 +72,8 @@ class SyncEngine(
                         username = config.username,
                         password = password,
                         allowInsecureHttp = config.allowInsecureHttp,
+                        backendType = config.backendType,
+                        localFolderUri = config.localFolderUri,
                     )
 
                 onProgress(SyncPhase.CONNECTING, 0, 0)
@@ -78,8 +83,10 @@ class SyncEngine(
                 val deviceId = getOrCreateDeviceId()
 
                 onProgress(SyncPhase.CHECKING_MANIFEST, 0, 0)
+                val effectiveEncryption = config.encryptionEnabled && encryptionFeatureEnabled
+                val effectivePassphrase = if (encryptionFeatureEnabled) passphrase else ""
                 val (manifest, encryptionKey) =
-                    handshakeManifest(credentials, config.encryptionEnabled, passphrase)
+                    handshakeManifest(credentials, effectiveEncryption, effectivePassphrase)
 
                 onProgress(SyncPhase.SYNCING_LABELS, 0, 0)
                 val labelsUpdated = syncLabels(credentials, encryptionKey)
@@ -522,6 +529,16 @@ class SyncEngine(
                     }
                 }
 
+                // Pass 5: Sync binary attachments (Images, Files, Audios) referenced by active
+                // notes
+                val attachmentStats =
+                    if (pathProvider != null) {
+                        AttachmentSyncManager(database, webDavClient, crypto, pathProvider)
+                            .syncAttachments(credentials, encryptionKey)
+                    } else {
+                        AttachmentSyncStats()
+                    }
+
                 // Persist remoteFolderId metadata
                 syncDao.upsertMetadata(
                     SyncMetadata(SyncMetadata.KEY_REMOTE_FOLDER_ID, manifest.remoteFolderId)
@@ -531,6 +548,8 @@ class SyncEngine(
                     uploadedNotes = uploadedNotes,
                     downloadedNotes = downloadedNotes,
                     deletedNotes = deletedNotes,
+                    uploadedAttachments = attachmentStats.uploaded,
+                    downloadedAttachments = attachmentStats.downloaded,
                     conflictsCreated = conflictsCreated,
                     labelsUpdated = labelsUpdated,
                     syncedAt = clock(),
@@ -1037,6 +1056,9 @@ class SyncEngine(
                 manifest to null
             }
             EncryptionMode.E2EE_AES256_GCM_PBKDF2_SHA256 -> {
+                if (!encryptionFeatureEnabled) {
+                    throw SyncException(SyncError.EncryptionModeMismatch(remoteEncrypted = true))
+                }
                 if (passphrase.isBlank()) {
                     throw SyncException(SyncError.PassphraseRequired)
                 }

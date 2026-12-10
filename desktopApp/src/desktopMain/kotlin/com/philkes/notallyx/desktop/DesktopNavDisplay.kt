@@ -257,11 +257,17 @@ fun DesktopNavDisplay(
                 val entryProvider =
                     entryProvider<NavKey> {
                         entry<NotallyNavKey.Notes>(metadata = ListDetailScene.listPane()) {
+                            val imageRoot = remember {
+                                GlobalContext.getOrNull()
+                                    ?.getOrNull<com.philkes.notallyx.core.platform.PathProvider>()
+                                    ?.getMediaDirectory("Images")
+                            }
                             NotesRoute(
                                 noteDao = noteDao,
                                 displayConfig = displayConfig,
                                 isGrid = preferences.notesView == NotesView.GRID,
                                 notesSort = preferences.notesSort,
+                                imageRoot = imageRoot,
                                 onNotesSortChanged = { sort ->
                                     preferencesStore.updatePreferences { it.copy(notesSort = sort) }
                                 },
@@ -446,10 +452,23 @@ fun DesktopNavDisplay(
 
                         entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
                             val koin = GlobalContext.get()
+                            val filePicker: com.philkes.notallyx.core.ui.platform.FilePicker =
+                                koin.get()
+                            val fileStorage: com.philkes.notallyx.core.platform.FileStorage =
+                                koin.get()
                             SyncSettingsRoute(
                                 syncCoordinator = koin.get(),
                                 securePreferencesStore = koin.get(),
                                 onBack = { navigator.goBack() },
+                                onPickLocalFolder = { onPicked ->
+                                    scope.launch {
+                                        val picked = filePicker.pickDirectory() ?: return@launch
+                                        onPicked(
+                                            picked.uriString,
+                                            fileStorage.toReadablePath(picked),
+                                        )
+                                    }
+                                },
                             )
                         }
 

@@ -395,6 +395,11 @@
     <string name="swap_action">Swap Action</string>
     <string name="sync">Synchronization</string>
     <string name="sync_auto_sync">Automatic sync</string>
+    <string name="sync_backend_local_folder">Local Folder</string>
+    <string name="sync_backend_webdav">WebDAV</string>
+    <string name="sync_choose_folder">Choose folder</string>
+    <string name="sync_local_folder">Sync folder</string>
+    <string name="sync_local_folder_hint">Pick a folder synced by Syncthing, FolderSync, Nextcloud, or Dropbox</string>
     <string name="sync_conflict_notice">Created %1$d conflict copy to preserve competing edits</string>
     <string name="sync_conflict_suffix">Conflict</string>
     <string name="sync_confirm">Continue</string>

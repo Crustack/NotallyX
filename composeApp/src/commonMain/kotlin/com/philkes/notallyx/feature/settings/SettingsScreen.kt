@@ -80,7 +80,6 @@ import com.philkes.notallyx.count
 import com.philkes.notallyx.creation_date
 import com.philkes.notallyx.dark
 import com.philkes.notallyx.data.model.extensions.formatDate
-import com.philkes.notallyx.data_in_public
 import com.philkes.notallyx.date_format_note_view
 import com.philkes.notallyx.date_format_overview
 import com.philkes.notallyx.days
@@ -537,13 +536,6 @@ private fun SettingsGeneralSection(
         PreferenceRow(
             title = stringResource(Res.string.reset_settings),
             onClick = { onAction(SettingsAction.RequestResetSettings) },
-        )
-        PreferenceRow(
-            title = stringResource(Res.string.data_in_public),
-            value =
-                if (state.dataInPublicFolder) stringResource(Res.string.enabled)
-                else stringResource(Res.string.disabled),
-            onClick = { onAction(SettingsAction.ShowDataInPublicFolderDialog) },
         )
         PreferenceRow(
             title = stringResource(Res.string.clear_data),
