@@ -74,6 +74,9 @@ import com.philkes.notallyx.feature.main.routes.search.SearchRoute
 import com.philkes.notallyx.feature.reminder.RemindersRoute
 import com.philkes.notallyx.feature.settings.SettingsRoute
 import com.philkes.notallyx.feature.settings.toNoteCardDisplayConfig
+import com.philkes.notallyx.feature.sync.SyncCoordinator
+import com.philkes.notallyx.feature.sync.SyncSettingsRoute
+import com.philkes.notallyx.feature.sync.syncStatusTitle
 import com.philkes.notallyx.labels
 import com.philkes.notallyx.navigation.ListDetailScene
 import com.philkes.notallyx.navigation.LocalNavigator
@@ -388,12 +391,21 @@ fun DesktopNavDisplay(
                                 org.koin.mp.KoinPlatform.getKoin().get()
                             val fileStorage: com.philkes.notallyx.core.platform.FileStorage =
                                 org.koin.mp.KoinPlatform.getKoin().get()
+                            val syncCoordinator = remember {
+                                GlobalContext.getOrNull()?.getOrNull<SyncCoordinator>()
+                            }
+                            val syncStatus = syncCoordinator?.status?.collectAsState()?.value
+                            val syncSubtitle = syncStatus?.let { syncStatusTitle(it) }
                             SettingsRoute(
                                 database = database,
                                 initialPreferences = preferences,
                                 onPreferencesChanged = { updated ->
                                     preferencesStore.setPreferences(updated)
                                 },
+                                onOpenSyncSettings = {
+                                    navigator.navigate(NotallyNavKey.SyncSettings)
+                                },
+                                syncStatusSubtitle = syncSubtitle,
                                 onExportSettings = {
                                     scope.launch {
                                         val uri =
@@ -428,6 +440,15 @@ fun DesktopNavDisplay(
                                         preferencesStore.importFromJson(jsonContent)
                                     }
                                 },
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
+                            val koin = GlobalContext.get()
+                            SyncSettingsRoute(
+                                syncCoordinator = koin.get(),
+                                securePreferencesStore = koin.get(),
                                 onBack = { navigator.goBack() },
                             )
                         }

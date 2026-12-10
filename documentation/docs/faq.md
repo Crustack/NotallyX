@@ -57,8 +57,7 @@ Yes, you can use the backup and restore feature to transfer your notes to a new 
 
 ### Can I sync my notes across multiple devices?
 
-NotallyX doesn't include built-in sync functionality. However, you can use third-party cloud storage services to sync your backup files across devices.
-See [Settings](settings.mdx)
+Yes! NotallyX supports built-in two-way synchronization between Android and Desktop via any standard WebDAV server (with optional client-side end-to-end encryption). See [Cross-Device Synchronization (WebDAV)](features/sync.mdx). You can also still use third-party cloud storage services to back up your ZIP backup files across devices.
 
 ### Can I recover deleted notes?
 

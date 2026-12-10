@@ -1,0 +1,369 @@
+package com.philkes.notallyx.feature.sync
+
+import com.philkes.notallyx.core.database.NotallyDatabase
+import com.philkes.notallyx.core.platform.AppLogger
+import com.philkes.notallyx.core.preference.SecurePreferencesStore
+import com.philkes.notallyx.feature.sync.engine.SyncEngine
+import com.philkes.notallyx.feature.sync.webdav.WebDavClient
+import com.philkes.notallyx.feature.sync.webdav.WebDavCredentials
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+interface SyncCoordinator {
+    val status: StateFlow<SyncStatus>
+    val config: StateFlow<SyncConfig>
+
+    fun startObservingDatabase()
+
+    fun stopObservingDatabase()
+
+    suspend fun testConnection(credentials: WebDavCredentials): Result<Unit>
+
+    suspend fun saveConfiguration(
+        credentials: WebDavCredentials,
+        encryptionEnabled: Boolean,
+        encryptionPassphrase: String,
+        autoSyncEnabled: Boolean,
+        syncIntervalMinutes: Int,
+        enableSync: Boolean = true,
+    ): Result<Unit>
+
+    suspend fun syncNow(): Result<SyncSummary>
+
+    fun onAppForegrounded()
+
+    suspend fun setEnabled(enabled: Boolean)
+
+    suspend fun setAutoSync(autoSyncEnabled: Boolean, intervalMinutes: Int)
+
+    suspend fun disconnect()
+
+    suspend fun dismissConflictNotice()
+}
+
+class DefaultSyncCoordinator(
+    private val databaseProvider: () -> NotallyDatabase?,
+    private val webDavClient: WebDavClient,
+    private val syncEngineFactory: (NotallyDatabase) -> SyncEngine,
+    private val configStore: SyncConfigStore,
+    private val securePreferencesStore: SecurePreferencesStore,
+    private val backgroundScheduler: SyncBackgroundScheduler = NoOpSyncBackgroundScheduler(),
+    private val onAfterSyncApplied: (suspend (NotallyDatabase, SyncSummary) -> Unit)? = null,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
+) : SyncCoordinator {
+
+    private val syncMutex = Mutex()
+    private val isApplyingRemote = AtomicBoolean(false)
+    private var debounceJob: Job? = null
+    private var observerJob: Job? = null
+    private var activeEngine: SyncEngine? = null
+    private var activeEngineDb: NotallyDatabase? = null
+
+    override val config: StateFlow<SyncConfig> = configStore.config
+
+    private val _status = MutableStateFlow<SyncStatus>(SyncStatus.Disabled)
+    override val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    init {
+        scope.launch {
+            configStore.config.collect { cfg ->
+                if (!cfg.enabled) {
+                    _status.value = SyncStatus.Disabled
+                } else if (_status.value is SyncStatus.Disabled) {
+                    _status.value =
+                        SyncStatus.Idle(
+                            lastSyncTimestamp = cfg.lastSyncTimestamp,
+                            lastConflictCount = cfg.lastConflictCount,
+                        )
+                }
+            }
+        }
+    }
+
+    override fun startObservingDatabase() {
+        stopObservingDatabase()
+        val db = databaseProvider() ?: return
+        val cfg = configStore.config.value
+        if (cfg.enabled && cfg.autoSyncEnabled && cfg.syncIntervalMinutes > 0) {
+            backgroundScheduler.schedulePeriodicSync(cfg.syncIntervalMinutes)
+        }
+        observerJob = scope.launch {
+            runCatching {
+                db.invalidationTracker
+                    .createFlow("BaseNote", "Label", emitInitialState = false)
+                    .collect {
+                        if (isApplyingRemote.get()) return@collect
+                        val currentConfig = configStore.config.value
+                        if (currentConfig.enabled && currentConfig.autoSyncEnabled) {
+                            scheduleDebouncedSync()
+                        }
+                    }
+            }
+                .onFailure { e ->
+                    AppLogger.w(TAG, "Unable to observe Room tables for auto-sync: ${e.message}")
+                }
+        }
+    }
+
+    override fun stopObservingDatabase() {
+        observerJob?.cancel()
+        observerJob = null
+        debounceJob?.cancel()
+        debounceJob = null
+    }
+
+    private fun scheduleDebouncedSync() {
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
+            delay(debounceMillis)
+            syncNow()
+        }
+    }
+
+    override suspend fun testConnection(credentials: WebDavCredentials): Result<Unit> {
+        return webDavClient.testConnection(credentials)
+    }
+
+    override suspend fun saveConfiguration(
+        credentials: WebDavCredentials,
+        encryptionEnabled: Boolean,
+        encryptionPassphrase: String,
+        autoSyncEnabled: Boolean,
+        syncIntervalMinutes: Int,
+        enableSync: Boolean,
+    ): Result<Unit> {
+        val currentSecrets = securePreferencesStore.dataStore.data.first()
+        val effectivePassword = credentials.password.ifEmpty { currentSecrets.syncPassword }
+        val effectivePassphrase =
+            if (encryptionEnabled) {
+                encryptionPassphrase.ifEmpty { currentSecrets.syncPassphrase }
+            } else {
+                ""
+            }
+
+        if (encryptionEnabled && effectivePassphrase.isBlank()) {
+            return Result.failure(SyncException(SyncError.PassphraseRequired))
+        }
+
+        val effectiveCreds = credentials.copy(password = effectivePassword)
+        val testRes = webDavClient.testConnection(effectiveCreds)
+        if (testRes.isFailure) {
+            return testRes
+        }
+
+        securePreferencesStore.dataStore.updateData { prefs ->
+            prefs.copy(
+                syncPassword = effectivePassword,
+                syncPassphrase = effectivePassphrase,
+            )
+        }
+        activeEngine?.clearCachedKey()
+
+        configStore.update { current ->
+            current.copy(
+                enabled = enableSync,
+                serverUrl = effectiveCreds.serverUrl,
+                remoteBasePath = effectiveCreds.remoteBasePath,
+                username = effectiveCreds.username,
+                allowInsecureHttp = effectiveCreds.allowInsecureHttp,
+                encryptionEnabled = encryptionEnabled,
+                autoSyncEnabled = autoSyncEnabled,
+                syncIntervalMinutes = syncIntervalMinutes,
+                lastSyncError = null,
+            )
+        }
+
+        if (enableSync && autoSyncEnabled && syncIntervalMinutes > 0) {
+            backgroundScheduler.schedulePeriodicSync(syncIntervalMinutes)
+        } else {
+            backgroundScheduler.cancelPeriodicSync()
+        }
+
+        if (enableSync) {
+            _status.value =
+                SyncStatus.Idle(
+                    lastSyncTimestamp = configStore.config.value.lastSyncTimestamp,
+                    lastConflictCount = configStore.config.value.lastConflictCount,
+                )
+        } else {
+            _status.value = SyncStatus.Disabled
+        }
+
+        return Result.success(Unit)
+    }
+
+    override suspend fun syncNow(): Result<SyncSummary> {
+        val cfg = configStore.config.value
+        if (!cfg.enabled) {
+            _status.value = SyncStatus.Disabled
+            return Result.success(SyncSummary())
+        }
+
+        if (!backgroundScheduler.isNetworkAvailable()) {
+            _status.value = SyncStatus.Offline(lastSyncTimestamp = cfg.lastSyncTimestamp)
+            return Result.failure(SyncException(SyncError.NetworkUnavailable))
+        }
+
+        return syncMutex.withLock {
+            val latestCfg = configStore.config.value
+            if (!latestCfg.enabled) {
+                _status.value = SyncStatus.Disabled
+                return@withLock Result.success(SyncSummary())
+            }
+            val db =
+                databaseProvider()
+                    ?: return@withLock Result.failure(
+                        SyncException(SyncError.Unexpected("Database is not initialized"))
+                    )
+            val secrets = securePreferencesStore.dataStore.data.first()
+            val engine = getOrCreateEngine(db)
+
+            _status.value = SyncStatus.Syncing(SyncPhase.CONNECTING)
+            isApplyingRemote.set(true)
+            val result =
+                try {
+                    engine.sync(
+                        config = latestCfg,
+                        password = secrets.syncPassword,
+                        passphrase = secrets.syncPassphrase,
+                        onProgress = { phase, completed, total ->
+                            _status.value = SyncStatus.Syncing(phase, completed, total)
+                        },
+                    )
+                } finally {
+                    isApplyingRemote.set(false)
+                }
+
+            result.fold(
+                onSuccess = { summary ->
+                    val newConflicts = latestCfg.lastConflictCount + summary.conflictsCreated
+                    configStore.update {
+                        it.copy(
+                            lastSyncTimestamp = summary.syncedAt,
+                            lastSyncError = null,
+                            lastConflictCount = newConflicts,
+                        )
+                    }
+                    _status.value =
+                        SyncStatus.Idle(
+                            lastSyncTimestamp = summary.syncedAt,
+                            lastConflictCount = newConflicts,
+                        )
+                    if (summary.downloadedNotes > 0 || summary.deletedNotes > 0) {
+                        runCatching { onAfterSyncApplied?.invoke(db, summary) }
+                    }
+                    Result.success(summary)
+                },
+                onFailure = { throwable ->
+                    val syncError =
+                        (throwable as? SyncException)?.error
+                            ?: SyncError.Unexpected(throwable.message ?: "Sync failed")
+                    AppLogger.w(TAG, "Sync failed with error: $syncError")
+                    if (syncError is SyncError.NetworkUnavailable) {
+                        _status.value =
+                            SyncStatus.Offline(lastSyncTimestamp = latestCfg.lastSyncTimestamp)
+                    } else {
+                        configStore.update { it.copy(lastSyncError = syncError.toString()) }
+                        _status.value =
+                            SyncStatus.Error(
+                                error = syncError,
+                                lastSyncTimestamp = latestCfg.lastSyncTimestamp,
+                            )
+                    }
+                    Result.failure(throwable)
+                },
+            )
+        }
+    }
+
+    override fun onAppForegrounded() {
+        val cfg = configStore.config.value
+        if (!cfg.enabled || !cfg.autoSyncEnabled) return
+        scope.launch { syncNow() }
+    }
+
+    override suspend fun setEnabled(enabled: Boolean) {
+        configStore.update { it.copy(enabled = enabled) }
+        val cfg = configStore.config.value
+        if (enabled && cfg.autoSyncEnabled && cfg.syncIntervalMinutes > 0) {
+            backgroundScheduler.schedulePeriodicSync(cfg.syncIntervalMinutes)
+            _status.value = SyncStatus.Idle(cfg.lastSyncTimestamp, cfg.lastConflictCount)
+        } else if (!enabled) {
+            debounceJob?.cancel()
+            backgroundScheduler.cancelPeriodicSync()
+            _status.value = SyncStatus.Disabled
+        }
+    }
+
+    override suspend fun setAutoSync(autoSyncEnabled: Boolean, intervalMinutes: Int) {
+        configStore.update {
+            it.copy(
+                autoSyncEnabled = autoSyncEnabled,
+                syncIntervalMinutes = intervalMinutes,
+            )
+        }
+        val cfg = configStore.config.value
+        if (cfg.enabled && cfg.autoSyncEnabled && cfg.syncIntervalMinutes > 0) {
+            backgroundScheduler.schedulePeriodicSync(cfg.syncIntervalMinutes)
+        } else {
+            backgroundScheduler.cancelPeriodicSync()
+        }
+    }
+
+    override suspend fun disconnect() {
+        syncMutex.withLock {
+            debounceJob?.cancel()
+            backgroundScheduler.cancelPeriodicSync()
+            activeEngine?.clearCachedKey()
+            securePreferencesStore.dataStore.updateData { prefs ->
+                prefs.copy(syncPassword = "", syncPassphrase = "")
+            }
+            configStore.clear()
+            // Clear sync tracking metadata so reconnecting to a new or existing folder reconciles
+            // cleanly
+            // without touching any local BaseNote or Label rows!
+            databaseProvider()?.getSyncDao()?.let { syncDao ->
+                syncDao.clearAllNoteStates()
+                syncDao.clearAllLabelStates()
+                syncDao.clearAllMetadata()
+            }
+            _status.value = SyncStatus.Disabled
+        }
+    }
+
+    override suspend fun dismissConflictNotice() {
+        configStore.update { it.copy(lastConflictCount = 0) }
+        val current = _status.value
+        if (current is SyncStatus.Idle) {
+            _status.value = current.copy(lastConflictCount = 0)
+        }
+    }
+
+    private fun getOrCreateEngine(db: NotallyDatabase): SyncEngine {
+        val existing = activeEngine
+        if (existing != null && activeEngineDb === db) {
+            return existing
+        }
+        return syncEngineFactory(db).also {
+            activeEngine = it
+            activeEngineDb = db
+        }
+    }
+
+    companion object {
+        private const val TAG = "SyncCoordinator"
+        const val DEFAULT_DEBOUNCE_MILLIS = 5_000L
+    }
+}

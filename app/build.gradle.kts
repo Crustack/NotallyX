@@ -306,6 +306,7 @@ dependencies {
     testImplementation(libs.assertj)
     testImplementation(libs.json)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.work.testing)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(project(":test-lib"))
 }

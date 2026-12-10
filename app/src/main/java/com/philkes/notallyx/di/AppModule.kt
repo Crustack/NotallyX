@@ -1,6 +1,8 @@
 package com.philkes.notallyx.di
 
+import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.error.ErrorActivityViewModel
+import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.AndroidAppInfo
 import com.philkes.notallyx.core.platform.AndroidFileStorage
 import com.philkes.notallyx.core.platform.AndroidLogger
@@ -31,6 +33,18 @@ import com.philkes.notallyx.feature.migration.backup.AndroidPdfExporter
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
 import com.philkes.notallyx.feature.reminder.AndroidReminderScheduler
 import com.philkes.notallyx.feature.reminder.ReminderScheduler
+import com.philkes.notallyx.feature.sync.AndroidSyncBackgroundScheduler
+import com.philkes.notallyx.feature.sync.DataStoreSyncConfigStore
+import com.philkes.notallyx.feature.sync.DefaultSyncCoordinator
+import com.philkes.notallyx.feature.sync.SyncBackgroundScheduler
+import com.philkes.notallyx.feature.sync.SyncConfigStore
+import com.philkes.notallyx.feature.sync.SyncCoordinator
+import com.philkes.notallyx.feature.sync.SyncWorker
+import com.philkes.notallyx.feature.sync.crypto.JvmSyncCrypto
+import com.philkes.notallyx.feature.sync.crypto.SyncCrypto
+import com.philkes.notallyx.feature.sync.engine.SyncEngine
+import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
+import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.dsl.workerOf
 import org.koin.core.module.dsl.viewModelOf
@@ -50,10 +64,39 @@ val platformModule = module {
     single<TaskScheduler> { AndroidTaskScheduler(androidContext()) }
     single<Logger> { AndroidLogger() }
     single<BiometricAuthenticator> { SystemBiometricAuthenticator() }
+    single<WebDavClient> { OkHttpWebDavClient() }
+    single<SyncCrypto> { JvmSyncCrypto() }
+    single<SyncConfigStore> { DataStoreSyncConfigStore(get()) }
+    single<SyncBackgroundScheduler> { AndroidSyncBackgroundScheduler(androidContext()) }
+    single<SyncCoordinator> {
+        val context = androidContext()
+        val reminderScheduler: ReminderScheduler = get()
+        DefaultSyncCoordinator(
+            databaseProvider = { NotallyDatabase.instance.value },
+            webDavClient = get(),
+            syncEngineFactory = { db ->
+                SyncEngine(
+                    database = db,
+                    webDavClient = get(),
+                    crypto = get(),
+                    conflictSuffixProvider = { context.getString(R.string.sync_conflict_suffix) },
+                )
+            },
+            configStore = get(),
+            securePreferencesStore = get(),
+            backgroundScheduler = get(),
+            onAfterSyncApplied = { db, _ ->
+                val notesToRemind = db.getBaseNoteDao().getAllWithRemindersOrPinned()
+                reminderScheduler.cancelAllRemindersForNotes(notesToRemind)
+                reminderScheduler.rescheduleAll(notesToRemind)
+            },
+        )
+    }
 }
 
 val androidHostModule = module {
     workerOf(::AutoRemoveDeletedNotesWorker)
+    workerOf(::SyncWorker)
     viewModelOf(::MainActivityViewModel)
     viewModelOf(::EditActivityViewModel)
     viewModelOf(::ErrorActivityViewModel)

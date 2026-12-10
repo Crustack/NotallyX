@@ -52,6 +52,7 @@ commonmark = "0.30.0"
 zstd = "1.5.7-6"
 commonsConfiguration = "2.15.1"
 openhtmltopdf = "1.2.4"
+okhttp = "5.5.1"
 
 # Test
 espresso = "3.7.0"
@@ -135,6 +136,8 @@ commonmark-gfm-strikethrough = { group = "org.commonmark", name = "commonmark-ex
 commons-configuration = { group = "org.apache.commons", name = "commons-configuration2", version.ref = "commonsConfiguration" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 openhtmltopdf-pdfbox = { group = "io.github.openhtmltopdf", name = "openhtmltopdf-pdfbox", version.ref = "openhtmltopdf" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 
 # Test
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }

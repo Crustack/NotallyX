@@ -63,6 +63,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     private val applicationScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private lateinit var preferences: NotallyXPreferences
     private var unlockReceiver: UnlockReceiver? = null
+    private var startedActivityCount = 0
 
     val locked = MutableStateFlow(true)
 
@@ -98,6 +99,11 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
             setTheme(R.style.AppTheme)
         }
         if (isTestRunner()) return
+        runCatching {
+            GlobalContext.get()
+                .getOrNull<com.philkes.notallyx.feature.sync.SyncCoordinator>()
+                ?.startObservingDatabase()
+        }
         runOnIODispatcher {
             com.philkes.notallyx.feature.migration.backup.CacheCleanupManager.sweepOrphanedCache(
                 cacheDir
@@ -328,13 +334,24 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         activity.setEnabledSecureFlag(preferences.secureFlag.value)
     }
 
-    override fun onActivityStarted(activity: Activity) {}
+    override fun onActivityStarted(activity: Activity) {
+        if (startedActivityCount == 0 && !isTestRunner()) {
+            runCatching {
+                GlobalContext.getOrNull()
+                    ?.getOrNull<com.philkes.notallyx.feature.sync.SyncCoordinator>()
+                    ?.onAppForegrounded()
+            }
+        }
+        startedActivityCount++
+    }
 
     override fun onActivityResumed(activity: Activity) {}
 
     override fun onActivityPaused(activity: Activity) {}
 
-    override fun onActivityStopped(activity: Activity) {}
+    override fun onActivityStopped(activity: Activity) {
+        startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+    }
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 

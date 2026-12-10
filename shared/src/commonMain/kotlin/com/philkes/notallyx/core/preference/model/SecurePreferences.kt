@@ -14,6 +14,8 @@ import kotlinx.serialization.json.Json
 data class SecurePreferences(
     val backupPassword: String = PASSWORD_EMPTY,
     val fallbackDatabaseEncryptionKey: ByteArray = ByteArray(0),
+    val syncPassword: String = "",
+    val syncPassphrase: String = "",
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -24,6 +26,8 @@ data class SecurePreferences(
         if (backupPassword != other.backupPassword) return false
         if (!fallbackDatabaseEncryptionKey.contentEquals(other.fallbackDatabaseEncryptionKey))
             return false
+        if (syncPassword != other.syncPassword) return false
+        if (syncPassphrase != other.syncPassphrase) return false
 
         return true
     }
@@ -31,6 +35,8 @@ data class SecurePreferences(
     override fun hashCode(): Int {
         var result = backupPassword.hashCode()
         result = 31 * result + fallbackDatabaseEncryptionKey.contentHashCode()
+        result = 31 * result + syncPassword.hashCode()
+        result = 31 * result + syncPassphrase.hashCode()
         return result
     }
 }

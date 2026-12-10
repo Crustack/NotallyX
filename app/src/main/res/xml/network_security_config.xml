@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Cleartext traffic is permitted at the OS layer solely so OkHttpWebDavClient can connect to
+        user-confirmed local-network HTTP WebDAV servers (FR-016). OkHttpWebDavClient enforces
+        HTTPS-by-default at runtime and rejects http:// URLs unless allowInsecureHttp is explicitly
+        confirmed by the user. NotallyX performs zero other network communication.
+    -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

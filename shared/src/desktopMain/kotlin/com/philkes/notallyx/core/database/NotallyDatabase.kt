@@ -11,12 +11,26 @@ import com.philkes.notallyx.data.dao.CommonDao
 import com.philkes.notallyx.data.dao.LabelDao
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Label
+import com.philkes.notallyx.feature.sync.data.LabelSyncState
+import com.philkes.notallyx.feature.sync.data.NoteSyncState
+import com.philkes.notallyx.feature.sync.data.SyncDao
+import com.philkes.notallyx.feature.sync.data.SyncMetadata
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 @ColumnTypeConverters(Converters::class)
-@Database(entities = [BaseNote::class, Label::class], version = NotallyDatabase.DATABASE_VERSION)
+@Database(
+    entities =
+        [
+            BaseNote::class,
+            Label::class,
+            NoteSyncState::class,
+            LabelSyncState::class,
+            SyncMetadata::class,
+        ],
+    version = NotallyDatabase.DATABASE_VERSION,
+)
 actual abstract class NotallyDatabase : RoomDatabase() {
 
     actual abstract fun getLabelDao(): LabelDao
@@ -24,6 +38,8 @@ actual abstract class NotallyDatabase : RoomDatabase() {
     actual abstract fun getCommonDao(): CommonDao
 
     actual abstract fun getBaseNoteDao(): BaseNoteDao
+
+    actual abstract fun getSyncDao(): SyncDao
 
     actual suspend fun checkpoint(): Boolean {
         return try {
@@ -39,7 +55,7 @@ actual abstract class NotallyDatabase : RoomDatabase() {
     actual companion object {
 
         actual const val DATABASE_NAME = "NotallyDatabase"
-        actual const val DATABASE_VERSION = 11
+        actual const val DATABASE_VERSION = 12
         actual const val FEATURE_FLAG_BIOMETRIC_ENCRYPTS_DB = false
 
         actual val ALL_MIGRATIONS: Array<Migration>

@@ -12,6 +12,8 @@ import com.philkes.notallyx.core.platform.Logger
 import com.philkes.notallyx.core.platform.NoOpTaskScheduler
 import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.core.platform.TaskScheduler
+import com.philkes.notallyx.core.preference.DesktopSecurePreferencesStore
+import com.philkes.notallyx.core.preference.SecurePreferencesStore
 import com.philkes.notallyx.core.ui.platform.DesktopFilePicker
 import com.philkes.notallyx.core.ui.platform.DesktopPermissionChecker
 import com.philkes.notallyx.core.ui.platform.DesktopShareHandler
@@ -20,6 +22,7 @@ import com.philkes.notallyx.core.ui.platform.PermissionChecker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.desktop.DesktopAppInfo
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
+import com.philkes.notallyx.desktop.sync.DesktopSyncBackgroundScheduler
 import com.philkes.notallyx.feature.media.audio.AudioPlayer
 import com.philkes.notallyx.feature.media.audio.AudioRecorder
 import com.philkes.notallyx.feature.media.audio.NoOpAudioPlayer
@@ -28,7 +31,18 @@ import com.philkes.notallyx.feature.migration.backup.DesktopPdfExporter
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
 import com.philkes.notallyx.feature.reminder.NoOpReminderScheduler
 import com.philkes.notallyx.feature.reminder.ReminderScheduler
+import com.philkes.notallyx.feature.sync.DataStoreSyncConfigStore
+import com.philkes.notallyx.feature.sync.DefaultSyncCoordinator
+import com.philkes.notallyx.feature.sync.SyncBackgroundScheduler
+import com.philkes.notallyx.feature.sync.SyncConfigStore
+import com.philkes.notallyx.feature.sync.SyncCoordinator
+import com.philkes.notallyx.feature.sync.crypto.JvmSyncCrypto
+import com.philkes.notallyx.feature.sync.crypto.SyncCrypto
+import com.philkes.notallyx.feature.sync.engine.SyncEngine
+import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
+import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import kotlinx.coroutines.flow.StateFlow
+import org.koin.core.context.GlobalContext
 import org.koin.dsl.module
 
 val desktopPlatformModule = module {
@@ -45,6 +59,31 @@ val desktopPlatformModule = module {
     single<AudioRecorder> { NoOpAudioRecorder() }
     single<PdfExporter> { DesktopPdfExporter() }
     single<DesktopPreferencesStore> { DesktopPreferencesStore(get()) }
+    single<SecurePreferencesStore> { DesktopSecurePreferencesStore(get()) }
+    single<WebDavClient> { OkHttpWebDavClient() }
+    single<SyncCrypto> { JvmSyncCrypto() }
+    single<SyncConfigStore> { DataStoreSyncConfigStore(get()) }
+    single<DesktopSyncBackgroundScheduler> { DesktopSyncBackgroundScheduler() }
+    single<SyncBackgroundScheduler> { get<DesktopSyncBackgroundScheduler>() }
+    single<SyncCoordinator> {
+        DefaultSyncCoordinator(
+            databaseProvider = {
+                GlobalContext.getOrNull()?.getOrNull<NotallyDatabase>()
+                    ?: NotallyDatabase.instance.value
+            },
+            webDavClient = get(),
+            syncEngineFactory = { db ->
+                SyncEngine(
+                    database = db,
+                    webDavClient = get(),
+                    crypto = get(),
+                )
+            },
+            configStore = get(),
+            securePreferencesStore = get(),
+            backgroundScheduler = get(),
+        )
+    }
 }
 
 val desktopDatabaseModule = module {

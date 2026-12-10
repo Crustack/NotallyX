@@ -14,6 +14,14 @@ object DesktopAppLifecycle {
     fun checkpoint(database: NotallyDatabase): Boolean = runBlocking { database.checkpoint() }
 
     fun shutdown(database: NotallyDatabase, closeDatabase: Boolean = false) {
+        runCatching {
+            GlobalContext.getOrNull()
+                ?.getOrNull<com.philkes.notallyx.feature.sync.SyncCoordinator>()
+                ?.stopObservingDatabase()
+            GlobalContext.getOrNull()
+                ?.getOrNull<com.philkes.notallyx.desktop.sync.DesktopSyncBackgroundScheduler>()
+                ?.shutdown()
+        }
         runBlocking { database.checkpoint() }
         if (closeDatabase) {
             runCatching { database.close() }

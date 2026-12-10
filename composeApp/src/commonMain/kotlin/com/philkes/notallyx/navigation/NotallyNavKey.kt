@@ -26,6 +26,8 @@ sealed interface NotallyNavKey : NavKey {
 
     @Serializable @SerialName("Settings") data object Settings : NotallyNavKey
 
+    @Serializable @SerialName("SyncSettings") data object SyncSettings : NotallyNavKey
+
     // --- Sub-Routes & Screens ---
 
     @Serializable

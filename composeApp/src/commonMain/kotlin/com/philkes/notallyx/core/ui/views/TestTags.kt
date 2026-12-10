@@ -64,6 +64,21 @@ object TestTags {
     const val SETTINGS_NOTES_VIEW = "SettingsNotesView"
     const val SETTINGS_SORTING = "SettingsSorting"
     const val SETTINGS_BIOMETRIC_LOCK = "SettingsBiometricLock"
+    const val SETTINGS_SYNC = "SettingsSync"
     const val DATE_FORMAT_ITEM_PREFIX = "DateFormatItem_"
     const val TIME_FORMAT_ITEM_PREFIX = "TimeFormatItem_"
+
+    // Sync Settings
+    const val SYNC_SETTINGS_SCREEN = "SyncSettingsScreen"
+    const val SYNC_SERVER_URL_INPUT = "SyncServerUrlInput"
+    const val SYNC_REMOTE_PATH_INPUT = "SyncRemotePathInput"
+    const val SYNC_USERNAME_INPUT = "SyncUsernameInput"
+    const val SYNC_PASSWORD_INPUT = "SyncPasswordInput"
+    const val SYNC_TEST_CONNECTION_BUTTON = "SyncTestConnectionButton"
+    const val SYNC_SAVE_BUTTON = "SyncSaveButton"
+    const val SYNC_NOW_BUTTON = "SyncNowButton"
+    const val SYNC_ENCRYPTION_SWITCH = "SyncEncryptionSwitch"
+    const val SYNC_PASSPHRASE_INPUT = "SyncPassphraseInput"
+    const val SYNC_DISCONNECT_BUTTON = "SyncDisconnectButton"
+    const val SYNC_STATUS_CARD = "SyncStatusCard"
 }

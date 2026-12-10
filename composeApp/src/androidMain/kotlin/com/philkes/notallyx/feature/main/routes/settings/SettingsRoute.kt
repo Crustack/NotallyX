@@ -37,15 +37,19 @@ import com.philkes.notallyx.feature.settings.SettingsAction
 import com.philkes.notallyx.feature.settings.SettingsScreen
 import com.philkes.notallyx.feature.settings.SettingsSideEffect
 import com.philkes.notallyx.feature.settings.SettingsViewModel
+import com.philkes.notallyx.feature.sync.SyncCoordinator
+import com.philkes.notallyx.feature.sync.syncStatusTitle
 import java.io.File
 import javax.crypto.Cipher
 import org.koin.androidx.compose.koinViewModel
+import org.koin.core.context.GlobalContext
 
 @Composable
 fun SettingsRoute(
     modifier: Modifier = Modifier,
     settingsViewModel: SettingsViewModel = koinViewModel(),
     notallyRouteModel: NotesRouteViewModel = koinViewModel(),
+    onOpenSyncSettings: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current as? FragmentActivity
@@ -356,12 +360,22 @@ fun SettingsRoute(
                 is SettingsSideEffect.SetWindowSecure -> {
                     activity?.setEnabledSecureFlag(effect.enabled)
                 }
+                is SettingsSideEffect.NavigateToSyncSettings -> {
+                    onOpenSyncSettings()
+                }
             }
         }
     }
 
+    val syncCoordinator =
+        androidx.compose.runtime.remember {
+            GlobalContext.getOrNull()?.getOrNull<SyncCoordinator>()
+        }
+    val syncStatus = syncCoordinator?.status?.collectAsStateWithLifecycle()?.value
+    val syncSubtitle = syncStatus?.let { syncStatusTitle(it) }
+
     SettingsScreen(
-        state = uiState,
+        state = uiState.copy(syncStatusSubtitle = syncSubtitle),
         modifier = modifier,
         onAction = settingsViewModel::onAction,
     )

@@ -120,6 +120,58 @@ object NotallyDatabaseMigrations {
         }
     }
 
+    object Migration12 : Migration(11, 12) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `NoteSyncState` (
+                    `syncId` TEXT NOT NULL,
+                    `noteId` INTEGER,
+                    `lastSyncedHash` TEXT NOT NULL,
+                    `lastSyncedEtag` TEXT,
+                    `lastSyncedRevision` INTEGER NOT NULL,
+                    `lastSyncedModifiedAt` INTEGER NOT NULL,
+                    `isDeleted` INTEGER NOT NULL,
+                    `deletedAt` INTEGER,
+                    `pendingTombstoneUpload` INTEGER NOT NULL,
+                    PRIMARY KEY(`syncId`)
+                )
+                """
+                    .trimIndent()
+            )
+            connection.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_NoteSyncState_noteId` ON `NoteSyncState` (`noteId`)"
+            )
+            connection.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `LabelSyncState` (
+                    `syncId` TEXT NOT NULL,
+                    `labelValue` TEXT,
+                    `lastSyncedValue` TEXT NOT NULL,
+                    `lastSyncedOrder` INTEGER NOT NULL,
+                    `isDeleted` INTEGER NOT NULL,
+                    `deletedAt` INTEGER,
+                    PRIMARY KEY(`syncId`)
+                )
+                """
+                    .trimIndent()
+            )
+            connection.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS `index_LabelSyncState_labelValue` ON `LabelSyncState` (`labelValue`)"
+            )
+            connection.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `SyncMetadata` (
+                    `key` TEXT NOT NULL,
+                    `value` TEXT NOT NULL,
+                    PRIMARY KEY(`key`)
+                )
+                """
+                    .trimIndent()
+            )
+        }
+    }
+
     val ALL_MIGRATIONS: Array<Migration> =
         arrayOf(
             Migration2,
@@ -132,5 +184,6 @@ object NotallyDatabaseMigrations {
             Migration9,
             Migration10,
             Migration11,
+            Migration12,
         )
 }

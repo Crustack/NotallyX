@@ -33,6 +33,7 @@ val NotallyNavSavedStateConfig = SavedStateConfiguration {
             subclass(NotallyNavKey.Archived.serializer())
             subclass(NotallyNavKey.Reminders.serializer())
             subclass(NotallyNavKey.Settings.serializer())
+            subclass(NotallyNavKey.SyncSettings.serializer())
             subclass(NotallyNavKey.DisplayLabel.serializer())
             subclass(NotallyNavKey.Search.serializer())
             subclass(NotallyNavKey.EditNote.serializer())

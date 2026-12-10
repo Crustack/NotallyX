@@ -214,6 +214,67 @@ class NotallyDatabaseMigrationsCommonTest {
         val labels = database.getLabelDao().getAll().first()
         assertEquals(listOf("archive", "work"), labels.map { it.value })
         assertEquals(listOf(1, 0), labels.map { it.order })
+
+        // Verify v12 sync tables are created and usable
+        database
+            .getSyncDao()
+            .upsertMetadata(
+                com.philkes.notallyx.feature.sync.data.SyncMetadata(
+                    com.philkes.notallyx.feature.sync.data.SyncMetadata.KEY_DEVICE_ID,
+                    "test-device",
+                )
+            )
+        assertEquals(
+            "test-device",
+            database
+                .getSyncDao()
+                .getMetadata(com.philkes.notallyx.feature.sync.data.SyncMetadata.KEY_DEVICE_ID),
+        )
+    }
+
+    @Test
+    fun migration11To12_createsSyncTablesAndPreservesNotesAndLabels() = runTest {
+        val dbFile = pathProvider.getDatabaseFile(NotallyDatabase.DATABASE_NAME)
+        BundledSQLiteDriver().open(dbFile.absolutePath).use { conn ->
+            createV1Schema(conn)
+            conn.execSQL(
+                "INSERT INTO `BaseNote` (`id`, `type`, `folder`, `title`, `pinned`, `timestamp`, `labels`, `body`, `spans`, `items`) VALUES (5, 'NOTE', 'NOTES', 'V11 Note', 0, 1700000000000, '[\"Work\"]', 'Keep me', '[]', '[]')"
+            )
+            conn.execSQL("INSERT INTO `Label` (`value`) VALUES ('Work')")
+            NotallyDatabaseMigrations.Migration2.migrate(conn)
+            NotallyDatabaseMigrations.Migration3.migrate(conn)
+            NotallyDatabaseMigrations.Migration4.migrate(conn)
+            NotallyDatabaseMigrations.Migration5.migrate(conn)
+            NotallyDatabaseMigrations.Migration6.migrate(conn)
+            NotallyDatabaseMigrations.Migration7.migrate(conn)
+            NotallyDatabaseMigrations.Migration8.migrate(conn)
+            NotallyDatabaseMigrations.Migration9.migrate(conn)
+            NotallyDatabaseMigrations.Migration10.migrate(conn)
+            NotallyDatabaseMigrations.Migration11.migrate(conn)
+            conn.execSQL("PRAGMA user_version = 11")
+        }
+
+        val database =
+            NotallyDatabase.createDatabase(driverFactory, inMemory = false).also { db = it }
+        val note = database.getBaseNoteDao().get(5L)
+        assertNotNull(note)
+        assertEquals("V11 Note", note!!.title)
+        assertEquals("Keep me", note.body)
+        assertEquals(listOf("Work"), database.getLabelDao().getAll().first().map { it.value })
+
+        val syncDao = database.getSyncDao()
+        assertTrue(syncDao.getAllNoteStates().isEmpty())
+        assertTrue(syncDao.getAllLabelStates().isEmpty())
+        syncDao.upsertNoteState(
+            com.philkes.notallyx.feature.sync.data.NoteSyncState(
+                syncId = "sync-5",
+                noteId = 5L,
+                lastSyncedHash = "abc",
+                lastSyncedEtag = "\"e1\"",
+                lastSyncedRevision = 1L,
+            )
+        )
+        assertEquals(5L, syncDao.getNoteStateBySyncId("sync-5")?.noteId)
     }
 
     @Test

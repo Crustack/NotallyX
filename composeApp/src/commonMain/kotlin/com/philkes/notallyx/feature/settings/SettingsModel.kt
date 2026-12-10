@@ -152,6 +152,7 @@ data class SettingsUiState(
     val isBiometricsAvailable: Boolean = false,
     val isNotificationPermissionRequired: Boolean = false,
     val isBatteryOptimizationAvailable: Boolean = false,
+    val syncStatusSubtitle: String? = null,
 ) {
     // Convenience constructor for backwards compatibility in previews and tests
     constructor(
@@ -259,6 +260,8 @@ sealed interface SettingsAction {
     data class SetImagesHidden(val hidden: Boolean) : SettingsAction
 
     // Backup & Restore
+    data object OpenSyncSettings : SettingsAction
+
     data object RequestImportBackup : SettingsAction
 
     data class ImportBackupSelected(
@@ -428,4 +431,6 @@ sealed interface SettingsSideEffect {
     data class OpenExternalDirectory(val path: String) : SettingsSideEffect
 
     data class SetWindowSecure(val enabled: Boolean) : SettingsSideEffect
+
+    data object NavigateToSyncSettings : SettingsSideEffect
 }

@@ -164,7 +164,8 @@ fun NotallyApp(
                 activeScreenKey is NotallyNavKey.RecordAudio ||
                 activeScreenKey is NotallyNavKey.EditNote ||
                 activeScreenKey is NotallyNavKey.EditList ||
-                activeScreenKey is NotallyNavKey.EditTextPlain
+                activeScreenKey is NotallyNavKey.EditTextPlain ||
+                activeScreenKey is NotallyNavKey.SyncSettings
 
         val currentTitle =
             when (val key = activeScreenKey) {
@@ -530,7 +531,19 @@ fun NotallyApp(
                     }
 
                     entry<NotallyNavKey.Settings>(metadata = ListDetailScene.topLevel()) {
-                        SettingsRoute(notallyRouteModel = notallyRouteModel)
+                        SettingsRoute(
+                            notallyRouteModel = notallyRouteModel,
+                            onOpenSyncSettings = { navigator.navigate(NotallyNavKey.SyncSettings) },
+                        )
+                    }
+
+                    entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
+                        val koin = org.koin.core.context.GlobalContext.get()
+                        com.philkes.notallyx.feature.sync.SyncSettingsRoute(
+                            syncCoordinator = koin.get(),
+                            securePreferencesStore = koin.get(),
+                            onBack = { navigator.goBack() },
+                        )
                     }
 
                     entry<NotallyNavKey.Unlabeled>(metadata = ListDetailScene.listPane()) {

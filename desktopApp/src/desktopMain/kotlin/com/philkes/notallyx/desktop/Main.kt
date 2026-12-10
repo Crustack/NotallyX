@@ -14,9 +14,11 @@ import androidx.compose.ui.window.rememberWindowState
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.desktop.di.desktopAppModules
+import com.philkes.notallyx.feature.sync.SyncCoordinator
 import java.awt.Dimension
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
 import javax.imageio.ImageIO
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
@@ -27,6 +29,9 @@ fun main() = application {
     }
     val koin = GlobalContext.get()
     val database = koin.get<NotallyDatabase>()
+    val syncCoordinator = koin.getOrNull<SyncCoordinator>()
+    syncCoordinator?.startObservingDatabase()
+    syncCoordinator?.onAppForegrounded()
 
     val windowState =
         rememberWindowState(
@@ -63,9 +68,19 @@ fun main() = application {
                         DesktopAppLifecycle.checkpoint(database)
                     }
                 }
+            val focusListener =
+                object : WindowFocusListener {
+                    override fun windowGainedFocus(e: WindowEvent?) {
+                        syncCoordinator?.onAppForegrounded()
+                    }
+
+                    override fun windowLostFocus(e: WindowEvent?) {}
+                }
             window.addWindowListener(listener)
+            window.addWindowFocusListener(focusListener)
             onDispose {
                 window.removeWindowListener(listener)
+                window.removeWindowFocusListener(focusListener)
                 DesktopAppLifecycle.shutdown(database)
             }
         }

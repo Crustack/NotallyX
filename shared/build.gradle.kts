@@ -42,6 +42,7 @@ kotlin {
             api(libs.prettytime)
             api(libs.simple.xml)
             api(libs.bundles.commonmark)
+            api(libs.okhttp)
         }
 
         androidMain.dependencies {
@@ -63,6 +64,7 @@ kotlin {
             implementation(libs.junit)
             implementation(libs.assertj)
             implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.okhttp.mockwebserver)
         }
 
         getByName("androidHostTest").dependencies {

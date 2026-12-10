@@ -839,6 +839,9 @@ class SettingsViewModel(
                     SettingsSideEffect.OpenExternalDirectory(externalCrashesDirectory.absolutePath)
                 )
             }
+            SettingsAction.OpenSyncSettings -> {
+                emitSideEffect(SettingsSideEffect.NavigateToSyncSettings)
+            }
             SettingsAction.OpenDocumentation -> {
                 emitSideEffect(
                     SettingsSideEffect.OpenBrowser("https://crustack.github.io/NotallyX")

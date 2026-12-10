@@ -29,6 +29,7 @@ class NavigationStateSerializationTest {
                 NotallyNavKey.Archived,
                 NotallyNavKey.Reminders,
                 NotallyNavKey.Settings,
+                NotallyNavKey.SyncSettings,
                 NotallyNavKey.DisplayLabel(label = "work"),
                 NotallyNavKey.Search(initialFolder = Folder.NOTES, initialLabel = "work"),
                 NotallyNavKey.EditNote(

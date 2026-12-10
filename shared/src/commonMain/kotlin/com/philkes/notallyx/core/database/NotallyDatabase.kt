@@ -6,6 +6,7 @@ import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.CommonDao
 import com.philkes.notallyx.data.dao.LabelDao
+import com.philkes.notallyx.feature.sync.data.SyncDao
 import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 
@@ -16,6 +17,8 @@ expect abstract class NotallyDatabase() : RoomDatabase {
     abstract fun getCommonDao(): CommonDao
 
     abstract fun getBaseNoteDao(): BaseNoteDao
+
+    abstract fun getSyncDao(): SyncDao
 
     suspend fun checkpoint(): Boolean
 

@@ -131,6 +131,8 @@ import com.philkes.notallyx.settings
 import com.philkes.notallyx.source_code
 import com.philkes.notallyx.start_view
 import com.philkes.notallyx.super_dark
+import com.philkes.notallyx.sync
+import com.philkes.notallyx.sync_status_disabled
 import com.philkes.notallyx.tap_to_set_up
 import com.philkes.notallyx.text_default
 import com.philkes.notallyx.text_size_note_editor
@@ -614,6 +616,14 @@ fun SettingsScreen(
         SettingsBehaviourSection(state = state.preferences, onAction = onAction)
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
         SettingsContentDensitySection(state = state.preferences, onAction = onAction)
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        SectionHeaderItem(title = stringResource(Res.string.sync))
+        PreferenceRow(
+            title = stringResource(Res.string.sync),
+            value = state.syncStatusSubtitle ?: stringResource(Res.string.sync_status_disabled),
+            modifier = Modifier.testTag(TestTags.SETTINGS_SYNC),
+            onClick = { onAction(SettingsAction.OpenSyncSettings) },
+        )
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
         SettingsBackupSection(state = state.preferences, onAction = onAction)
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))

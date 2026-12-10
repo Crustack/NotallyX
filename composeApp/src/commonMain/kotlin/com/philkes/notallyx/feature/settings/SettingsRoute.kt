@@ -38,6 +38,8 @@ fun SettingsRoute(
     onPreferencesChanged: ((PreferencesUiModel) -> Unit)? = null,
     onExportSettings: (() -> Unit)? = null,
     onImportSettings: (() -> Unit)? = null,
+    onOpenSyncSettings: (() -> Unit)? = null,
+    syncStatusSubtitle: String? = null,
     onBack: () -> Unit = {},
 ) {
     var preferences by remember(initialPreferences) { mutableStateOf(initialPreferences) }
@@ -201,6 +203,9 @@ fun SettingsRoute(
             is SettingsAction.RequestImportSettings -> {
                 onImportSettings?.invoke()
             }
+            is SettingsAction.OpenSyncSettings -> {
+                onOpenSyncSettings?.invoke()
+            }
             else -> {}
         }
     }
@@ -210,6 +215,7 @@ fun SettingsRoute(
             preferences = preferences,
             activeDialog = activeDialog,
             isBiometricsAvailable = false,
+            syncStatusSubtitle = syncStatusSubtitle,
         )
 
     Scaffold(
