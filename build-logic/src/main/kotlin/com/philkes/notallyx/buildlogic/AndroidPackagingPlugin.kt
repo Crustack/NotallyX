@@ -96,6 +96,13 @@ class AndroidPackagingPlugin : Plugin<Project> {
             }
 
             afterEvaluate {
+                val skipGenerateChangelogs =
+                    providers
+                        .gradleProperty("skipGenerateChangelogs")
+                        .map { it.equals("true", ignoreCase = true) }
+                        .getOrElse(false) ||
+                        System.getenv("CI").equals("true", ignoreCase = true)
+
                 tasks
                     .matching { it.name == "bundleRelease" }
                     .configureEach {
@@ -105,7 +112,9 @@ class AndroidPackagingPlugin : Plugin<Project> {
                     .matching { it.name == "assembleRelease" }
                     .configureEach {
                         dependsOn(tasks.matching { it.name == "testReleaseUnitTest" })
-                        finalizedBy(tasks.matching { it.name == "generateChangelogs" })
+                        if (!skipGenerateChangelogs) {
+                            finalizedBy(tasks.matching { it.name == "generateChangelogs" })
+                        }
                     }
             }
         }

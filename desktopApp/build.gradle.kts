@@ -117,27 +117,6 @@ compose.desktop {
                 bundleID = "com.philkes.notallyx"
                 dockName = "NotallyX"
                 appCategory = "public.app-category.productivity"
-
-                val macSignIdentity = System.getenv("MACOS_SIGN_IDENTITY").orEmpty()
-                if (macSignIdentity.isNotBlank()) {
-                    signing {
-                        sign.set(true)
-                        identity.set(macSignIdentity)
-                    }
-                }
-
-                val appleId = System.getenv("MACOS_NOTARIZATION_APPLE_ID").orEmpty()
-                val applePassword = System.getenv("MACOS_NOTARIZATION_PASSWORD").orEmpty()
-                val appleTeamId = System.getenv("MACOS_NOTARIZATION_TEAM_ID").orEmpty()
-                if (
-                    appleId.isNotBlank() && applePassword.isNotBlank() && appleTeamId.isNotBlank()
-                ) {
-                    notarization {
-                        this.appleID.set(appleId)
-                        password.set(applePassword)
-                        teamID.set(appleTeamId)
-                    }
-                }
             }
         }
     }
