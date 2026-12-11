@@ -30,6 +30,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.FixMethodOrder
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +42,7 @@ import org.junit.runner.RunWith
  * [androidx.sqlite.driver.bundled.BundledSQLiteDriver]) when the database is located in the public
  * external media folder in TRUNCATE journal mode.
  */
+@Ignore("Disabled while FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER is false")
 @LargeTest
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder

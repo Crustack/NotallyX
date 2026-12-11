@@ -30,6 +30,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.FixMethodOrder
+import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,6 +77,61 @@ class DataSchemaMigrationsTest : UiTestBase() {
         assertFalse(preferences.biometricLockEncryptsDb.value)
     }
 
+    @Test
+    fun migration3_withEncryptedDatabaseAndBiometricLock_autoDecryptsOnStartupWhenEncryptionFlagDisabled() {
+        org.junit.Assume.assumeFalse(
+            "Only applies when FEATURE_FLAG_BIOMETRIC_ENCRYPTS_DB is false",
+            NotallyDatabase.FEATURE_FLAG_BIOMETRIC_ENCRYPTS_DB,
+        )
+        val fakeBiometric = initFakeBiometric()
+
+        runBlocking {
+            withContext(Dispatchers.Main) {
+                database
+                    .getBaseNoteDao()
+                    .insert(
+                        createBaseNote(title = "Migration Test Note", body = "Migration Test Body")
+                    )
+            }
+            withContext(Dispatchers.IO) { database.checkpoint() }
+            NotallyDatabase.clearInstance()
+
+            val dbFile = NotallyDatabase.getCurrentDatabaseFile(context)
+            val cipher = fakeBiometric.getEncryptionCipher()
+            val passphrase = preferences.databaseEncryptionKey.init(cipher)
+            preferences.iv.save(cipher.iv)
+            fakeBiometric.iv = cipher.iv
+            preferences.fallbackDatabaseEncryptionKey.save(passphrase)
+
+            encryptDatabase(context, dbFile, passphrase)
+            assertTrue(dbFile.isEncryptedDatabase(context))
+
+            preferences.setDataSchemaId(2)
+            preferences.biometricLock.save(BiometricLock.ENABLED)
+            preferences.biometricLockEncryptsDb.save(false)
+        }
+
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
+
+        waitUntil(15_000L) {
+            preferences.dataSchemaId.value == 3 &&
+                preferences.biometricLock.value == BiometricLock.ENABLED &&
+                !preferences.biometricLockEncryptsDb.value &&
+                NotallyDatabase.getCurrentDatabaseFile(context).isUnencryptedDatabase(context)
+        }
+
+        composeTestRule.waitUntil(15_000L) {
+            composeTestRule
+                .onAllNodes(hasText("Migration Test Note"))
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Migration Test Note").assertIsDisplayed()
+
+        scenario.close()
+    }
+
+    @Ignore("Disabled while FEATURE_FLAG_BIOMETRIC_ENCRYPTS_DB is false")
     @Test
     fun migration3_withEncryptedDatabaseAndBiometricLock_showsWarningAndDecryptsWhenUserChoosesToDecrypt() {
         val fakeBiometric = initFakeBiometric()
@@ -140,6 +196,7 @@ class DataSchemaMigrationsTest : UiTestBase() {
         scenario.close()
     }
 
+    @Ignore("Disabled while FEATURE_FLAG_BIOMETRIC_ENCRYPTS_DB is false")
     @Test
     fun migration3_withEncryptedDatabaseAndBiometricLock_showsWarningAndKeepsEncryptedWhenUserDeclinesToDecrypt() {
         val fakeBiometric = initFakeBiometric()

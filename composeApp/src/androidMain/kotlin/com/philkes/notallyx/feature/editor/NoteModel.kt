@@ -392,8 +392,8 @@ open class NoteModel(
             if (!note.equalContents(originalNote)) {
                 val intent =
                     Intent("com.philkes.notallyx.ACTION_UPDATE_NOTIFICATIONS").apply {
-                        setPackage(app.packageName)
-                        putExtra("EXTRA_NOTE_ID", id)
+                        setClassName(app, "com.philkes.notallyx.feature.reminder.ReminderReceiver")
+                        putExtra("notallyx.intent.extra.NOTE_ID", id)
                     }
                 app.sendBroadcast(intent)
             }

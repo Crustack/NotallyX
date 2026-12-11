@@ -58,7 +58,6 @@ import com.philkes.notallyx.feature.main.MainActivity
 import com.philkes.notallyx.feature.main.routes.settings.AutoRemoveDeletedNotesWorker
 import com.philkes.notallyx.feature.migration.backup.ON_SAVE_BACKUP_FILE
 import com.philkes.notallyx.feature.migration.backup.PERIODIC_BACKUP_FILE_PREFIX
-import com.philkes.notallyx.feature.migration.backup.autoBackupOnSaveFileExists
 import com.philkes.notallyx.feature.migration.backup.deleteModifiedNoteBackup
 import com.philkes.notallyx.navigation.NotallyNavKey
 import com.philkes.notallyx.test.UiTestBase
@@ -232,7 +231,9 @@ class SettingsRouteTest : UiTestBase() {
                 .performClick()
             composeTestRule.onNodeWithText(saveLabel).performClick()
 
-            composeTestRule.enableDataInPublic(context)
+            if (NotallyDatabase.FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER) {
+                composeTestRule.enableDataInPublic(context)
+            }
 
             composeTestRule.enableBiometricLock()
 
@@ -267,7 +268,9 @@ class SettingsRouteTest : UiTestBase() {
                 R.string.disabled,
             )
             composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
-            composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
+            if (NotallyDatabase.FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER) {
+                composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
+            }
 
             composeTestRule
                 .onNodeWithText(context.getString(R.string.import_settings))
@@ -284,7 +287,9 @@ class SettingsRouteTest : UiTestBase() {
                 R.string.always_show_search_bar,
                 R.string.enabled,
             )
-            composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
+            if (NotallyDatabase.FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER) {
+                composeTestRule.waitUntilSettingsValue(R.string.data_in_public, R.string.disabled)
+            }
             composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
 
             composeTestRule.navigateTo(NotallyNavKey.Notes)
@@ -432,7 +437,32 @@ class SettingsRouteTest : UiTestBase() {
             composeTestRule
                 .onNodeWithContentDescription(context.getString(R.string.back))
                 .performClick()
-            waitUntil(10_000) { context.autoBackupOnSaveFileExists(backupPath.toString()) }
+            waitUntil(10_000) {
+                val backupFile =
+                    DocumentFile.fromFile(File(backupPath.path!!))
+                        .listZipFiles(ON_SAVE_BACKUP_FILE)
+                        .firstOrNull()
+                        ?.uri
+                        ?.path
+                        ?.let(::File) ?: return@waitUntil false
+                runCatching {
+                        java.util.zip.ZipInputStream(backupFile.inputStream().buffered()).use { zis
+                            ->
+                            var found = false
+                            var entry = zis.nextEntry
+                            while (entry != null) {
+                                if (entry.name == NotallyDatabase.DATABASE_NAME) {
+                                    val content = String(zis.readBytes(), Charsets.ISO_8859_1)
+                                    found = content.contains("Test Foo")
+                                    break
+                                }
+                                entry = zis.nextEntry
+                            }
+                            found
+                        }
+                    }
+                    .getOrDefault(false)
+            }
 
             composeTestRule.onNodeWithText("Test Foo").performTouchInput { longClick() }
             composeTestRule
@@ -585,6 +615,7 @@ class SettingsRouteTest : UiTestBase() {
         assertEquals(expectedDecrypt2, fakeBiometricAuthenticator.getDecryptionCounter())
     }
 
+    @Ignore("Disabled while FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER is false")
     @Test
     fun dataInPublic() {
         initFakeBiometric()
@@ -624,6 +655,7 @@ class SettingsRouteTest : UiTestBase() {
         composeTestRule.onNodeWithText("Test Foo Bar 123").assertIsDisplayed()
     }
 
+    @Ignore("Disabled while FEATURE_FLAG_DATA_IN_PUBLIC_FOLDER is false")
     @Test
     fun dataInPublicAndBiometric() {
         val fakeBiometricAuthenticator = initFakeBiometric()
@@ -893,9 +925,9 @@ class SettingsRouteTest : UiTestBase() {
             .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle"))
             .assertIsDisplayed()
 
-        val days30Text = context.resources.getQuantityString(R.plurals.days, 30, 30)
-        val days7Text = context.resources.getQuantityString(R.plurals.days, 7, 7)
-        val days1Text = context.resources.getQuantityString(R.plurals.days, 1, 1)
+        val days30Text = "30 ${context.resources.getQuantityString(R.plurals.days, 30)}"
+        val days7Text = "7 ${context.resources.getQuantityString(R.plurals.days, 7)}"
+        val days1Text = "1 ${context.resources.getQuantityString(R.plurals.days, 1)}"
 
         fun runAutoRemoveWorker(): ListenableWorker.Result = runBlocking {
             val worker =
@@ -928,7 +960,14 @@ class SettingsRouteTest : UiTestBase() {
             .performImeAction()
 
         composeTestRule.waitUntil(10_000) {
-            preferences.autoRemoveDeletedNotesAfterDays.value == 30
+            preferences.autoRemoveDeletedNotesAfterDays.value == 30 &&
+                composeTestRule
+                    .onAllNodes(
+                        hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and
+                            hasText(days30Text)
+                    )
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
         }
         assertEquals(30, preferences.autoRemoveDeletedNotesAfterDays.value)
         composeTestRule
@@ -988,7 +1027,16 @@ class SettingsRouteTest : UiTestBase() {
             .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle"))
             .performImeAction()
 
-        composeTestRule.waitUntil(10_000) { preferences.autoRemoveDeletedNotesAfterDays.value == 7 }
+        composeTestRule.waitUntil(10_000) {
+            preferences.autoRemoveDeletedNotesAfterDays.value == 7 &&
+                composeTestRule
+                    .onAllNodes(
+                        hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and
+                            hasText(days7Text)
+                    )
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+        }
         assertEquals(7, preferences.autoRemoveDeletedNotesAfterDays.value)
         composeTestRule
             .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText(days7Text))
@@ -1062,7 +1110,16 @@ class SettingsRouteTest : UiTestBase() {
             .onNode(hasTestTag("${TestTags.STEPPER_INCREASE}_$autoRemoveTitle"))
             .performScrollTo()
             .performClick()
-        composeTestRule.waitUntil(10_000) { preferences.autoRemoveDeletedNotesAfterDays.value == 1 }
+        composeTestRule.waitUntil(10_000) {
+            preferences.autoRemoveDeletedNotesAfterDays.value == 1 &&
+                composeTestRule
+                    .onAllNodes(
+                        hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and
+                            hasText(days1Text)
+                    )
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+        }
         assertEquals(1, preferences.autoRemoveDeletedNotesAfterDays.value)
         composeTestRule
             .onNode(hasTestTag("${TestTags.STEPPER_INPUT}_$autoRemoveTitle") and hasText(days1Text))
