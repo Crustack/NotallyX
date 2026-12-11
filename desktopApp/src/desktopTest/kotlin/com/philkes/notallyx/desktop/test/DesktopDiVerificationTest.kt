@@ -13,6 +13,8 @@ import com.philkes.notallyx.core.ui.platform.PermissionChecker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
 import com.philkes.notallyx.desktop.di.desktopAppModules
+import com.philkes.notallyx.desktop.reminder.DesktopReminderController
+import com.philkes.notallyx.desktop.reminder.DesktopReminderScheduler
 import com.philkes.notallyx.feature.media.audio.AudioPlayer
 import com.philkes.notallyx.feature.media.audio.AudioRecorder
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
@@ -70,7 +72,12 @@ class DesktopDiVerificationTest : KoinTest {
             assertNotNull(koin.get<ShareHandler>())
             assertNotNull(koin.get<PermissionChecker>())
             assertNotNull(koin.get<TaskScheduler>())
-            assertNotNull(koin.get<ReminderScheduler>())
+            val reminderScheduler = koin.get<ReminderScheduler>()
+            val reminderController = koin.get<DesktopReminderController>()
+            assertNotNull(reminderScheduler)
+            assertNotNull(reminderController)
+            assertSame(reminderScheduler, reminderController)
+            assert(reminderScheduler is DesktopReminderScheduler)
             assertNotNull(koin.get<AudioPlayer>())
             assertNotNull(koin.get<AudioRecorder>())
             assertNotNull(koin.get<PdfExporter>())

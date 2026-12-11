@@ -70,6 +70,9 @@ import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.deleted
+import com.philkes.notallyx.desktop.reminder.DesktopReminderAlertOverlay
+import com.philkes.notallyx.desktop.reminder.DesktopReminderController
+import com.philkes.notallyx.desktop.reminder.DesktopReminderNavigationTarget
 import com.philkes.notallyx.feature.editor.EditListRoute
 import com.philkes.notallyx.feature.editor.EditNoteRoute
 import com.philkes.notallyx.feature.labels.LabelsRoute
@@ -102,12 +105,15 @@ import com.philkes.notallyx.navigation.rememberListDetailSceneStrategy
 import com.philkes.notallyx.navigation.rememberNavigationState
 import com.philkes.notallyx.notes
 import com.philkes.notallyx.open_documentation_failed
+import com.philkes.notallyx.reminder_note_not_found
 import com.philkes.notallyx.reminders
 import com.philkes.notallyx.search
 import com.philkes.notallyx.settings
 import com.philkes.notallyx.unlabeled
 import javax.imageio.ImageIO
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.core.context.GlobalContext
 
@@ -120,6 +126,10 @@ fun DesktopNavDisplay(
         GlobalContext.get().getOrNull<DesktopPreferencesStore>()
             ?: DesktopPreferencesStore(DesktopPathProvider())
     },
+    reminderController: DesktopReminderController? = remember {
+        GlobalContext.getOrNull()?.getOrNull<DesktopReminderController>()
+    },
+    onBringWindowToFront: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val preferences by preferencesStore.preferences.collectAsState()
@@ -141,6 +151,33 @@ fun DesktopNavDisplay(
             { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
         }
     val openDocsFailedMessage = stringResource(Res.string.open_documentation_failed)
+    val reminderNoteNotFoundMessage = stringResource(Res.string.reminder_note_not_found)
+    val reminderAlerts = reminderController?.inAppAlerts?.collectAsState()?.value ?: emptyList()
+
+    LaunchedEffect(reminderController, noteDao, navigator, reminderNoteNotFoundMessage) {
+        reminderController?.navigationRequests?.collect { target ->
+            onBringWindowToFront()
+            when (target) {
+                is DesktopReminderNavigationTarget.OpenRemindersOverview -> {
+                    navigator.navigate(NotallyNavKey.Reminders)
+                }
+                is DesktopReminderNavigationTarget.OpenNote -> {
+                    val existing = withContext(Dispatchers.IO) { noteDao.get(target.noteId) }
+                    if (existing == null || existing.folder == Folder.DELETED) {
+                        showMessage(reminderNoteNotFoundMessage)
+                    } else {
+                        val dest =
+                            if (existing.type == Type.LIST) {
+                                NotallyNavKey.EditList(noteId = existing.id)
+                            } else {
+                                NotallyNavKey.EditNote(noteId = existing.id)
+                            }
+                        navigator.navigate(dest)
+                    }
+                }
+            }
+        }
+    }
     val openExternalUrl: (String) -> Unit =
         remember(openDocsFailedMessage, showMessage) {
             { url ->
@@ -773,6 +810,14 @@ fun DesktopNavDisplay(
                             },
                             onBack = { navigator.goBack() },
                             modifier = Modifier.fillMaxSize(),
+                        )
+                        DesktopReminderAlertOverlay(
+                            alerts = reminderAlerts,
+                            onOpenAlert = { alert -> reminderController?.activateAlert(alert.id) },
+                            onDismissAlert = { alertId ->
+                                reminderController?.dismissAlert(alertId)
+                            },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp),
                         )
                         SnackbarHost(
                             hostState = snackbarHostState,

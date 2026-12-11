@@ -14,12 +14,15 @@ import androidx.compose.ui.window.rememberWindowState
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.desktop.di.desktopAppModules
+import com.philkes.notallyx.desktop.reminder.DesktopReminderController
 import com.philkes.notallyx.feature.sync.SyncCoordinator
 import java.awt.Dimension
+import java.awt.Frame
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.awt.event.WindowFocusListener
 import javax.imageio.ImageIO
+import javax.swing.SwingUtilities
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 
@@ -32,6 +35,8 @@ fun main() = application {
     val syncCoordinator = koin.getOrNull<SyncCoordinator>()
     syncCoordinator?.startObservingDatabase()
     syncCoordinator?.onAppForegrounded()
+    val reminderController = koin.getOrNull<DesktopReminderController>()
+    reminderController?.start()
 
     val windowState =
         rememberWindowState(
@@ -72,6 +77,7 @@ fun main() = application {
                 object : WindowFocusListener {
                     override fun windowGainedFocus(e: WindowEvent?) {
                         syncCoordinator?.onAppForegrounded()
+                        reminderController?.onAppForegrounded()
                     }
 
                     override fun windowLostFocus(e: WindowEvent?) {}
@@ -85,6 +91,26 @@ fun main() = application {
             }
         }
 
-        NotallyXTheme { DesktopNavDisplay(database = database) }
+        val bringWindowToFront: () -> Unit =
+            remember(window) {
+                {
+                    SwingUtilities.invokeLater {
+                        if ((window.extendedState and Frame.ICONIFIED) != 0) {
+                            window.extendedState = window.extendedState and Frame.ICONIFIED.inv()
+                        }
+                        window.isVisible = true
+                        window.toFront()
+                        window.requestFocus()
+                    }
+                }
+            }
+
+        NotallyXTheme {
+            DesktopNavDisplay(
+                database = database,
+                reminderController = reminderController,
+                onBringWindowToFront = bringWindowToFront,
+            )
+        }
     }
 }

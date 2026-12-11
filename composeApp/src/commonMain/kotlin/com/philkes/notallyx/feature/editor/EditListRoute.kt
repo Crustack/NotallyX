@@ -308,6 +308,7 @@ fun EditListRoute(
                 bottomAction = userPreferences.listBottomAction,
                 allowRecordAudio = false,
                 allowAttachAudio = attachmentStorageHelper != null && filePicker != null,
+                allowPinToStatus = false,
             )
         }
 

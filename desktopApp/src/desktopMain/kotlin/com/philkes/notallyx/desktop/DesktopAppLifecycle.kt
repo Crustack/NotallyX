@@ -35,6 +35,9 @@ object DesktopAppLifecycle {
         flushPendingEditors()
         runCatching {
             GlobalContext.getOrNull()
+                ?.getOrNull<com.philkes.notallyx.desktop.reminder.DesktopReminderController>()
+                ?.shutdown()
+            GlobalContext.getOrNull()
                 ?.getOrNull<com.philkes.notallyx.feature.sync.SyncCoordinator>()
                 ?.stopObservingDatabase()
             GlobalContext.getOrNull()

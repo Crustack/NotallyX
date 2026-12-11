@@ -569,6 +569,7 @@ fun EditListScreen(
             backgroundColor = if (state.color != BaseNote.COLOR_DEFAULT) backgroundColor else null,
             allowRecordAudio = state.preferences.allowRecordAudio,
             allowAttachAudio = state.preferences.allowAttachAudio,
+            allowPinToStatus = state.preferences.allowPinToStatus,
         )
     }
 }

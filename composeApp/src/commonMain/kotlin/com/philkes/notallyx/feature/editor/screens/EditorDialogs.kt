@@ -290,6 +290,7 @@ fun EditorBottomSheets(
     backgroundColor: Color? = null,
     allowRecordAudio: Boolean = true,
     allowAttachAudio: Boolean = false,
+    allowPinToStatus: Boolean = true,
 ) {
     when (val sheetState = activeBottomSheet) {
         is EditorBottomSheetState.MoreNote -> {
@@ -300,6 +301,7 @@ fun EditorBottomSheets(
                 folder = folder,
                 type = type,
                 isPinnedToStatus = isPinnedToStatus,
+                allowPinToStatus = allowPinToStatus,
                 topActions = sheetState.topActions,
                 bottomAction = sheetState.bottomAction,
                 backgroundColor = backgroundColor,
@@ -314,6 +316,7 @@ fun EditorBottomSheets(
                 folder = folder,
                 type = type,
                 isPinnedToStatus = isPinnedToStatus,
+                allowPinToStatus = allowPinToStatus,
                 topActions = sheetState.topActions,
                 bottomAction = sheetState.bottomAction,
                 backgroundColor = backgroundColor,

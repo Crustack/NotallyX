@@ -23,6 +23,7 @@ fun MoreNoteBottomSheet(
     folder: Folder = Folder.NOTES,
     type: Type = Type.NOTE,
     isPinnedToStatus: Boolean = false,
+    allowPinToStatus: Boolean = true,
     topActions: Collection<EditAction> = listOf(),
     bottomAction: EditAction? = null,
     backgroundColor: Color? = null,
@@ -36,6 +37,7 @@ fun MoreNoteBottomSheet(
             folder,
             type,
             isPinnedToStatus,
+            allowPinToStatus,
             topActions,
             bottomAction,
         ) {
@@ -45,6 +47,7 @@ fun MoreNoteBottomSheet(
                 folder = folder,
                 type = type,
                 isPinnedToStatus = isPinnedToStatus,
+                allowPinToStatus = allowPinToStatus,
                 actionHandler = actionHandler,
                 topActions = topActions,
                 bottomAction = bottomAction,
@@ -64,6 +67,7 @@ fun createMoreNoteActions(
     folder: Folder = Folder.NOTES,
     type: Type = Type.NOTE,
     isPinnedToStatus: Boolean = false,
+    allowPinToStatus: Boolean = true,
     actionHandler: NoteActionHandler,
     topActions: Collection<EditAction> = listOf(),
     bottomAction: EditAction? = null,
@@ -73,6 +77,7 @@ fun createMoreNoteActions(
     val actionsInBottomSheet = allPossibleActions.filter {
         (it !in topActions) &&
             (it != bottomAction) &&
+            (allowPinToStatus || it != EditAction.PIN_TO_STATUS) &&
             (it != EditAction.RESTORE || folder == Folder.DELETED)
     }
 

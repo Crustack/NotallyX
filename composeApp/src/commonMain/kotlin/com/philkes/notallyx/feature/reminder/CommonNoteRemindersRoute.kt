@@ -250,7 +250,12 @@ fun CommonNoteRemindersRoute(
                     saveReminder(
                         action.reminder,
                         cal.time,
-                        Repetition(1, RepetitionTimeUnit.MONTHS),
+                        Repetition(
+                            value = 1,
+                            unit = RepetitionTimeUnit.MONTHS,
+                            occurrence = action.which,
+                            dayOfWeek = action.dayOfWeek,
+                        ),
                     )
                 }
                 is NoteRemindersAction.RequestDeleteReminder -> {

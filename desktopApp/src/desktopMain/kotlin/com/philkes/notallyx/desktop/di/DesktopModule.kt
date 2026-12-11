@@ -22,6 +22,15 @@ import com.philkes.notallyx.core.ui.platform.PermissionChecker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.desktop.DesktopAppInfo
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
+import com.philkes.notallyx.desktop.reminder.ComposeDesktopNotificationStringsProvider
+import com.philkes.notallyx.desktop.reminder.DesktopClock
+import com.philkes.notallyx.desktop.reminder.DesktopNotificationPresenter
+import com.philkes.notallyx.desktop.reminder.DesktopNotificationPresenterFactory
+import com.philkes.notallyx.desktop.reminder.DesktopNotificationStringsProvider
+import com.philkes.notallyx.desktop.reminder.DesktopReminderController
+import com.philkes.notallyx.desktop.reminder.DesktopReminderScheduler
+import com.philkes.notallyx.desktop.reminder.DesktopReminderStateStore
+import com.philkes.notallyx.desktop.reminder.FileDesktopReminderStateStore
 import com.philkes.notallyx.desktop.sync.DesktopSyncBackgroundScheduler
 import com.philkes.notallyx.feature.editor.AttachmentStorageHelper
 import com.philkes.notallyx.feature.media.audio.AudioPlayer
@@ -30,7 +39,6 @@ import com.philkes.notallyx.feature.media.audio.JvmAudioPlayer
 import com.philkes.notallyx.feature.media.audio.NoOpAudioRecorder
 import com.philkes.notallyx.feature.migration.backup.DesktopPdfExporter
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
-import com.philkes.notallyx.feature.reminder.NoOpReminderScheduler
 import com.philkes.notallyx.feature.reminder.ReminderScheduler
 import com.philkes.notallyx.feature.sync.DataStoreSyncConfigStore
 import com.philkes.notallyx.feature.sync.DefaultSyncCoordinator
@@ -58,7 +66,21 @@ val desktopPlatformModule = module {
     single<ShareHandler> { DesktopShareHandler() }
     single<PermissionChecker> { DesktopPermissionChecker() }
     single<TaskScheduler> { NoOpTaskScheduler() }
-    single<ReminderScheduler> { NoOpReminderScheduler() }
+    single<DesktopClock> { DesktopClock { System.currentTimeMillis() } }
+    single<DesktopReminderStateStore> { FileDesktopReminderStateStore(get()) }
+    single<DesktopNotificationStringsProvider> { ComposeDesktopNotificationStringsProvider() }
+    single<DesktopNotificationPresenter> { DesktopNotificationPresenterFactory.create(get()) }
+    single<DesktopReminderScheduler> {
+        DesktopReminderScheduler(
+            database = get(),
+            stateStore = get(),
+            presenter = get(),
+            stringsProvider = get(),
+            clock = get(),
+        )
+    }
+    single<DesktopReminderController> { get<DesktopReminderScheduler>() }
+    single<ReminderScheduler> { get<DesktopReminderScheduler>() }
     factory<AudioPlayer> { JvmAudioPlayer() }
     single<AudioRecorder> { NoOpAudioRecorder() }
     single<AttachmentStorageHelper> {

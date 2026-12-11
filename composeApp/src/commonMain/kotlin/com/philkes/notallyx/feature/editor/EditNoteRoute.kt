@@ -363,6 +363,7 @@ fun EditNoteRoute(
                 bottomAction = userPreferences.noteBottomAction,
                 allowRecordAudio = false,
                 allowAttachAudio = attachmentStorageHelper != null && filePicker != null,
+                allowPinToStatus = false,
             )
         }
 

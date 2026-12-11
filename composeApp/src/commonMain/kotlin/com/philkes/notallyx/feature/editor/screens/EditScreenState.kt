@@ -92,4 +92,5 @@ data class EditNotePreferences(
     val bottomAction: EditAction = EditAction.TOGGLE_VIEW_MODE,
     val allowRecordAudio: Boolean = true,
     val allowAttachAudio: Boolean = false,
+    val allowPinToStatus: Boolean = true,
 )
