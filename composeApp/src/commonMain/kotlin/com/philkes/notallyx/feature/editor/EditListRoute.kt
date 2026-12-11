@@ -11,35 +11,63 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.navigation3.runtime.result.ResultEffect
+import androidx.navigation3.runtime.result.ResultEventBus
+import com.philkes.notallyx.Res
+import com.philkes.notallyx.copied_to_clipboard
+import com.philkes.notallyx.core.common.result.FileError
 import com.philkes.notallyx.core.platform.FileStorage
+import com.philkes.notallyx.core.platform.PathProvider
+import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.EditListAction as PrefEditListAction
+import com.philkes.notallyx.core.preference.ListItemSort
 import com.philkes.notallyx.core.ui.platform.FilePicker
+import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.LabelDao
+import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.FileAttachment
+import com.philkes.notallyx.data.model.FileType
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.ListItem
 import com.philkes.notallyx.data.model.NoteViewMode
+import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.extensions.toHtml
 import com.philkes.notallyx.data.model.extensions.toJson
 import com.philkes.notallyx.data.model.extensions.toMarkdown
 import com.philkes.notallyx.data.model.extensions.toTxt
-import com.philkes.notallyx.data.model.toColorString
+import com.philkes.notallyx.delete
+import com.philkes.notallyx.feature.editor.bottomsheet.ActionItem
 import com.philkes.notallyx.feature.editor.screens.EditListScreen
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.SearchState
 import com.philkes.notallyx.feature.editor.screens.countChecklistMatches
 import com.philkes.notallyx.feature.migration.ExportMimeType
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
+import com.philkes.notallyx.feature.settings.PreferencesUiModel
+import com.philkes.notallyx.missing_attachment_file
+import com.philkes.notallyx.navigation.AudioDeletedResult
+import com.philkes.notallyx.navigation.ImagesDeletedResult
 import com.philkes.notallyx.navigation.NotallyNavKey
+import com.philkes.notallyx.navigation.RemindersUpdatedResult
+import com.philkes.notallyx.note_duplicated
+import com.philkes.notallyx.open_externally
+import com.philkes.notallyx.save
+import com.philkes.notallyx.save_to_device
+import com.philkes.notallyx.text_file
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun EditListRoute(
@@ -51,36 +79,78 @@ fun EditListRoute(
     pdfExporter: PdfExporter? = null,
     filePicker: FilePicker? = null,
     fileStorage: FileStorage? = null,
+    pathProvider: PathProvider? = null,
+    attachmentStorageHelper: AttachmentStorageHelper? = null,
+    shareHandler: ShareHandler? = null,
+    userPreferences: PreferencesUiModel = PreferencesUiModel(),
+    onUpdatePreferences: (((PreferencesUiModel) -> PreferencesUiModel) -> Unit)? = null,
+    onOpenViewImage: ((noteId: Long, initialIndex: Int) -> Unit)? = null,
+    onOpenPlayAudio: ((Audio) -> Unit)? = null,
+    onOpenReminders: ((noteId: Long) -> Unit)? = null,
+    onRegisterFlush: ((() -> Unit) -> () -> Unit)? = null,
+    decodeImageDimensions: ((File) -> Pair<Int, Int>?)? = null,
+    onShowMessage: ((String) -> Unit)? = null,
+    resultEventBus: ResultEventBus? = null,
 ) {
     val scope = rememberCoroutineScope()
     var existingNote by remember(noteId) { mutableStateOf<BaseNote?>(null) }
+    var isLoaded by remember(noteId) { mutableStateOf(noteId <= 0L) }
     var title by remember(noteId) { mutableStateOf("") }
     val items = remember(noteId) { mutableStateListOf<ListItem>() }
-    var color by remember(noteId) { mutableStateOf(BaseNote.COLOR_DEFAULT) }
+    var color by remember(noteId) { mutableStateOf(userPreferences.defaultNoteColor) }
     var pinned by remember(noteId) { mutableStateOf(false) }
+    var viewMode by remember(noteId) { mutableStateOf(NoteViewMode.EDIT) }
     var labels by remember(noteId) { mutableStateOf(emptyList<String>()) }
+    var images by remember(noteId) { mutableStateOf(emptyList<FileAttachment>()) }
+    var files by remember(noteId) { mutableStateOf(emptyList<FileAttachment>()) }
+    var audios by remember(noteId) { mutableStateOf(emptyList<Audio>()) }
+    var reminders by remember(noteId) { mutableStateOf(emptyList<Reminder>()) }
     var activeDialog by remember(noteId) { mutableStateOf<EditorDialogState?>(null) }
     var activeBottomSheet by remember(noteId) { mutableStateOf<EditorBottomSheetState?>(null) }
     var skipAutoSaveOnDispose by remember(noteId) { mutableStateOf(false) }
+    var editVersion by remember(noteId) { mutableStateOf(0) }
 
     val undoStack = remember(noteId) { mutableStateListOf<List<ListItem>>() }
     val redoStack = remember(noteId) { mutableStateListOf<List<ListItem>>() }
     var searchState by remember(noteId) { mutableStateOf(SearchState()) }
 
+    val copiedMsg = stringResource(Res.string.copied_to_clipboard)
+    val duplicatedMsg = stringResource(Res.string.note_duplicated)
+    val missingAttachmentMsg = stringResource(Res.string.missing_attachment_file)
+
+    val imagesRoot =
+        remember(pathProvider) {
+            pathProvider?.getMediaDirectory(AttachmentStorageHelper.SUBFOLDER_IMAGES)
+        }
+    val filesRoot =
+        remember(pathProvider) {
+            pathProvider?.getMediaDirectory(AttachmentStorageHelper.SUBFOLDER_FILES)
+        }
+
     fun recordUndo() {
         undoStack.add(items.toList())
         redoStack.clear()
+        editVersion++
     }
 
     LaunchedEffect(noteId) {
         if (noteId > 0L) {
-            val note = noteDao.get(noteId)
+            val note = withContext(Dispatchers.IO) { noteDao.get(noteId) }
             if (note != null) {
                 existingNote = note
                 title = note.title
                 color = note.color
                 pinned = note.pinned
+                viewMode =
+                    EditorRouteHelpers.resolveInitialViewMode(
+                        note,
+                        userPreferences.defaultListNoteViewMode,
+                    )
                 labels = note.labels
+                images = note.images
+                files = note.files
+                audios = note.audios
+                reminders = note.reminders
                 items.clear()
                 val loadedItems =
                     note.items.mapIndexed { index, item ->
@@ -88,18 +158,32 @@ fun EditListRoute(
                     }
                 items.addAll(loadedItems)
             }
+            isLoaded = true
         }
     }
 
+    fun hasContent(): Boolean =
+        title.isNotBlank() ||
+            items.isNotEmpty() ||
+            images.isNotEmpty() ||
+            files.isNotEmpty() ||
+            audios.isNotEmpty() ||
+            reminders.isNotEmpty()
+
     fun buildListToSave(): BaseNote? {
-        if (title.isBlank() && items.isEmpty()) return null
+        if (!hasContent()) return null
         val now = System.currentTimeMillis()
         return existingNote?.copy(
             title = title,
             items = items.toList(),
             color = color,
             pinned = pinned,
+            viewMode = viewMode,
             labels = labels,
+            images = images,
+            files = files,
+            audios = audios,
+            reminders = reminders,
             modifiedTimestamp = now,
         )
             ?: BaseNote(
@@ -115,27 +199,46 @@ fun EditListRoute(
                 body = "",
                 spans = emptyList(),
                 items = items.toList(),
-                images = emptyList(),
-                files = emptyList(),
-                audios = emptyList(),
-                reminders = emptyList(),
-                viewMode = NoteViewMode.EDIT,
+                images = images,
+                files = files,
+                audios = audios,
+                reminders = reminders,
+                viewMode = viewMode,
                 isPinnedToStatus = false,
             )
     }
 
-    suspend fun saveListSuspend() {
-        val noteToSave = buildListToSave() ?: return
+    suspend fun saveListSuspend(): Long {
+        val noteToSave = buildListToSave() ?: return existingNote?.id ?: noteId
         val insertedId = withContext(Dispatchers.IO) { noteDao.insertSafe(noteToSave) }
-        if (existingNote == null && insertedId > 0L) {
-            existingNote = noteToSave.copy(id = insertedId)
+        val resolvedId = if (insertedId > 0L) insertedId else noteToSave.id
+        existingNote = noteToSave.copy(id = resolvedId)
+        return resolvedId
+    }
+
+    // Idle auto-save without disturbing typing or undo/redo
+    val idleSeconds = userPreferences.autoSaveAfterIdleTime
+    LaunchedEffect(editVersion, idleSeconds, isLoaded) {
+        if (!isLoaded || editVersion == 0 || idleSeconds <= 0) return@LaunchedEffect
+        delay(idleSeconds * 1000L)
+        if (!skipAutoSaveOnDispose) {
+            saveListSuspend()
         }
     }
 
     val latestBuildList by rememberUpdatedState(::buildListToSave)
     val latestSkipDispose by rememberUpdatedState(skipAutoSaveOnDispose)
-    DisposableEffect(noteId) {
+    DisposableEffect(noteId, onRegisterFlush) {
+        val unregister = onRegisterFlush?.invoke {
+            if (!latestSkipDispose) {
+                val noteToSave = latestBuildList()
+                if (noteToSave != null) {
+                    runBlocking(Dispatchers.IO) { runCatching { noteDao.insertSafe(noteToSave) } }
+                }
+            }
+        }
         onDispose {
+            unregister?.invoke()
             if (!latestSkipDispose) {
                 val noteToSave = latestBuildList()
                 if (noteToSave != null) {
@@ -147,37 +250,91 @@ fun EditListRoute(
         }
     }
 
-    val preferences =
-        remember(noteId) {
-            val topActions =
-                if (noteId > 0L) {
-                    listOf(
-                        EditAction.SEARCH,
-                        EditAction.CHANGE_COLOR,
-                        EditAction.DELETE,
-                        EditAction.PIN,
-                    )
-                } else {
-                    listOf(
-                        EditAction.SEARCH,
-                        EditAction.CHANGE_COLOR,
-                        EditAction.PIN,
-                    )
+    if (resultEventBus != null) {
+        ResultEffect<ImagesDeletedResult>(resultEventBus) { result ->
+            if (result.deletedImages.isNotEmpty()) {
+                val removedSet = result.deletedImages.toSet()
+                images = images.filterNot { it.localName in removedSet }
+                editVersion++
+                scope.launch {
+                    saveListSuspend()
+                    result.deletedImages.forEach { localName ->
+                        attachmentStorageHelper?.deleteFileIfUnreferenced(
+                            AttachmentStorageHelper.SUBFOLDER_IMAGES,
+                            localName,
+                        )
+                    }
                 }
-            EditNotePreferences(topActions = topActions)
+            }
         }
 
-    val uncheckedItems = items.filter { !it.checked }
-    val checkedItems = items.filter { it.checked }
+        ResultEffect<AudioDeletedResult>(resultEventBus) { result ->
+            audios = audios.filterNot { it.name == result.audioName }
+            editVersion++
+            scope.launch {
+                saveListSuspend()
+                attachmentStorageHelper?.deleteFileIfUnreferenced(
+                    AttachmentStorageHelper.SUBFOLDER_AUDIOS,
+                    result.audioName,
+                )
+            }
+        }
+
+        ResultEffect<RemindersUpdatedResult>(resultEventBus) { result ->
+            val targetId = existingNote?.id ?: noteId
+            if (result.noteId == targetId && targetId > 0L) {
+                scope.launch {
+                    val refreshed = withContext(Dispatchers.IO) { noteDao.get(targetId) }
+                    if (refreshed != null) {
+                        reminders = refreshed.reminders
+                        existingNote = existingNote?.copy(reminders = refreshed.reminders)
+                    }
+                }
+            }
+        }
+    }
+
+    val preferences =
+        remember(userPreferences, noteId) {
+            EditNotePreferences(
+                notesSortBy = userPreferences.notesSort.sortedBy,
+                dateFormat = userPreferences.dateFormatNoteView,
+                timeFormat = userPreferences.timeFormatNoteView,
+                textSizeSp = userPreferences.textSizeNoteEditor,
+                topActions = userPreferences.listTopActions,
+                bottomAction = userPreferences.listBottomAction,
+                allowRecordAudio = false,
+                allowAttachAudio = attachmentStorageHelper != null && filePicker != null,
+            )
+        }
+
+    val (activeItems, checkedItems) =
+        when (userPreferences.listItemSorting) {
+            ListItemSort.NO_AUTO_SORT -> items.toList() to emptyList()
+            ListItemSort.AUTO_SORT_BY_CHECKED ->
+                items.filter { !it.checked } to items.filter { it.checked }
+            ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP ->
+                items.filter { !it.checked } to
+                    items.filter { it.checked }.sortedBy { it.checkedTimestamp ?: Long.MAX_VALUE }
+        }
 
     val uiState =
         EditListUiState(
+            noteId = existingNote?.id ?: noteId,
             title = title,
-            items = uncheckedItems,
+            items = activeItems,
             checkedItems = checkedItems,
+            createdTimestamp = existingNote?.timestamp,
+            modifiedTimestamp = existingNote?.modifiedTimestamp,
+            images = images,
+            mediaRoot = imagesRoot,
+            files = files,
+            audios = audios,
             color = color,
             pinned = pinned,
+            viewMode = viewMode,
             labels = labels,
+            reminders = reminders,
             folder = existingNote?.folder ?: Folder.NOTES,
             type = Type.LIST,
             canUndo = undoStack.isNotEmpty(),
@@ -194,8 +351,13 @@ fun EditListRoute(
             when (action) {
                 is EditListAction.TitleChanged -> {
                     title = action.title
+                    editVersion++
+                }
+                is EditListAction.OpenAddSheetClicked -> {
+                    activeBottomSheet = EditorBottomSheetState.Add
                 }
                 is EditListAction.AddItemClicked -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
                     recordUndo()
                     val nextId = (items.maxOfOrNull { it.id } ?: -1) + 1
                     items.add(
@@ -208,6 +370,186 @@ fun EditListRoute(
                             children = mutableListOf(),
                         )
                     )
+                }
+                is EditListAction.AddImages -> {
+                    activeBottomSheet = null
+                    val picker = filePicker ?: return@EditListScreen
+                    val helper = attachmentStorageHelper ?: return@EditListScreen
+                    scope.launch {
+                        val picked =
+                            picker.pickMultipleFiles(
+                                listOf("image/png", "image/jpeg", "image/webp", "image/gif")
+                            )
+                        if (picked.isEmpty()) return@launch
+                        val results = helper.importImages(picked)
+                        val added =
+                            results
+                                .filterIsInstance<AttachmentImportResult.Success<FileAttachment>>()
+                                .map { it.attachment }
+                        val errors =
+                            results.filterIsInstance<AttachmentImportResult.Failure>().map {
+                                FileError(it.fileName, it.reason, FileType.ANY)
+                            }
+                        if (added.isNotEmpty()) {
+                            images = images + added
+                            editVersion++
+                            saveListSuspend()
+                        }
+                        if (errors.isNotEmpty()) {
+                            activeDialog = EditorDialogState.FileErrors(errors)
+                        }
+                    }
+                }
+                is EditListAction.AttachFiles -> {
+                    activeBottomSheet = null
+                    val picker = filePicker ?: return@EditListScreen
+                    val helper = attachmentStorageHelper ?: return@EditListScreen
+                    scope.launch {
+                        val picked = picker.pickMultipleFiles(listOf("*/*"))
+                        if (picked.isEmpty()) return@launch
+                        val results = helper.importFiles(picked)
+                        val added =
+                            results
+                                .filterIsInstance<AttachmentImportResult.Success<FileAttachment>>()
+                                .map { it.attachment }
+                        val errors =
+                            results.filterIsInstance<AttachmentImportResult.Failure>().map {
+                                FileError(it.fileName, it.reason, FileType.ANY)
+                            }
+                        if (added.isNotEmpty()) {
+                            files = files + added
+                            editVersion++
+                            saveListSuspend()
+                        }
+                        if (errors.isNotEmpty()) {
+                            activeDialog = EditorDialogState.FileErrors(errors)
+                        }
+                    }
+                }
+                is EditListAction.AttachAudio -> {
+                    activeBottomSheet = null
+                    val picker = filePicker ?: return@EditListScreen
+                    val helper = attachmentStorageHelper ?: return@EditListScreen
+                    scope.launch {
+                        val picked =
+                            picker.pickMultipleFiles(
+                                listOf("audio/mp4", "audio/mpeg", "audio/wav", "audio/*")
+                            )
+                        if (picked.isEmpty()) return@launch
+                        val results = helper.importAudios(picked)
+                        val added =
+                            results.filterIsInstance<AttachmentImportResult.Success<Audio>>().map {
+                                it.attachment
+                            }
+                        val errors =
+                            results.filterIsInstance<AttachmentImportResult.Failure>().map {
+                                FileError(it.fileName, it.reason, FileType.ANY)
+                            }
+                        if (added.isNotEmpty()) {
+                            audios = audios + added
+                            editVersion++
+                            saveListSuspend()
+                        }
+                        if (errors.isNotEmpty()) {
+                            activeDialog = EditorDialogState.FileErrors(errors)
+                        }
+                    }
+                }
+                is EditListAction.ImageClicked -> {
+                    val idx =
+                        images
+                            .indexOfFirst { it.localName == action.image.localName }
+                            .coerceAtLeast(0)
+                    scope.launch {
+                        val savedId = saveListSuspend()
+                        if (savedId > 0L) {
+                            onOpenViewImage?.invoke(savedId, idx)
+                        }
+                    }
+                }
+                is EditListAction.FileClicked -> {
+                    val attachment = action.file
+                    val localFile = filesRoot?.let { File(it, attachment.localName) }
+                    if (localFile == null || !localFile.exists()) {
+                        activeDialog = EditorDialogState.Error(message = missingAttachmentMsg)
+                    } else {
+                        activeBottomSheet =
+                            EditorBottomSheetState.Custom(
+                                title = attachment.originalName,
+                                actions =
+                                    listOf(
+                                        ActionItem(
+                                            labelRes = Res.string.open_externally,
+                                            drawableRes = Res.drawable.text_file,
+                                        ) {
+                                            activeBottomSheet = null
+                                            shareHandler?.openFileExternally(
+                                                PlatformUri.fromFile(localFile),
+                                                attachment.mimeType,
+                                            )
+                                        },
+                                        ActionItem(
+                                            labelRes = Res.string.save_to_device,
+                                            drawableRes = Res.drawable.save,
+                                        ) {
+                                            activeBottomSheet = null
+                                            scope.launch {
+                                                val target =
+                                                    filePicker?.createDocument(
+                                                        attachment.originalName,
+                                                        attachment.mimeType,
+                                                    ) ?: return@launch
+                                                attachmentStorageHelper?.saveAttachmentCopy(
+                                                    localFile,
+                                                    target,
+                                                )
+                                            }
+                                        },
+                                        ActionItem(
+                                            labelRes = Res.string.delete,
+                                            drawableRes = Res.drawable.delete,
+                                        ) {
+                                            activeBottomSheet = null
+                                            files = files.filterNot {
+                                                it.localName == attachment.localName
+                                            }
+                                            editVersion++
+                                            scope.launch {
+                                                saveListSuspend()
+                                                attachmentStorageHelper?.deleteFileIfUnreferenced(
+                                                    AttachmentStorageHelper.SUBFOLDER_FILES,
+                                                    attachment.localName,
+                                                )
+                                            }
+                                        },
+                                    ),
+                            )
+                    }
+                }
+                is EditListAction.FileDelete -> {
+                    files = files.filterNot { it.localName == action.file.localName }
+                    editVersion++
+                    scope.launch {
+                        saveListSuspend()
+                        attachmentStorageHelper?.deleteFileIfUnreferenced(
+                            AttachmentStorageHelper.SUBFOLDER_FILES,
+                            action.file.localName,
+                        )
+                    }
+                }
+                is EditListAction.AudioClicked -> {
+                    scope.launch {
+                        saveListSuspend()
+                        onOpenPlayAudio?.invoke(action.audio)
+                    }
+                }
+                is EditListAction.ReminderClicked -> {
+                    scope.launch {
+                        val savedId = saveListSuspend()
+                        if (savedId > 0L) {
+                            onOpenReminders?.invoke(savedId)
+                        }
+                    }
                 }
                 is EditListAction.ItemTextChanged -> {
                     val index = items.indexOfFirst {
@@ -226,7 +568,12 @@ fun EditListRoute(
                     }
                     if (index != -1) {
                         recordUndo()
-                        items[index] = items[index].copy(checked = action.checked)
+                        items[index] =
+                            items[index].copy(
+                                checked = action.checked,
+                                checkedTimestamp =
+                                    if (action.checked) System.currentTimeMillis() else null,
+                            )
                     }
                 }
                 is EditListAction.ItemDeleted -> {
@@ -272,6 +619,7 @@ fun EditListRoute(
                         val prev = undoStack.removeAt(undoStack.lastIndex)
                         items.clear()
                         items.addAll(prev)
+                        editVersion++
                     }
                 }
                 is EditListAction.Redo -> {
@@ -280,6 +628,7 @@ fun EditListRoute(
                         val next = redoStack.removeAt(redoStack.lastIndex)
                         items.clear()
                         items.addAll(next)
+                        editVersion++
                     }
                 }
                 is EditListAction.MoreOptionsClicked -> {
@@ -289,11 +638,37 @@ fun EditListRoute(
                             bottomAction = preferences.bottomAction,
                         )
                 }
+                is EditListAction.ActionLongClicked -> {
+                    if (onUpdatePreferences != null) {
+                        val isBottom = action.action == preferences.bottomAction
+                        activeBottomSheet =
+                            EditorBottomSheetState.ActionSelection(
+                                actions = EditorRouteHelpers.availableDesktopListActions(),
+                                oldAction = action.action,
+                                onActionSelected = { replacement ->
+                                    onUpdatePreferences { prefs ->
+                                        if (isBottom) {
+                                            prefs.copy(listBottomAction = replacement)
+                                        } else {
+                                            val updatedTop =
+                                                prefs.listTopActions.map {
+                                                    if (it == action.action) replacement else it
+                                                }
+                                            prefs.copy(listTopActions = updatedTop)
+                                        }
+                                    }
+                                },
+                            )
+                    }
+                }
                 is EditListAction.ListActionClicked -> {
                     when (action.action) {
                         PrefEditListAction.CHECK_ALL -> {
                             recordUndo()
-                            val updated = items.map { it.copy(checked = true) }
+                            val now = System.currentTimeMillis()
+                            val updated = items.map {
+                                it.copy(checked = true, checkedTimestamp = now)
+                            }
                             items.clear()
                             items.addAll(updated)
                             activeBottomSheet = null
@@ -363,6 +738,35 @@ fun EditListRoute(
                                     scrollTrigger = searchState.scrollTrigger + 1,
                                 )
                         }
+                        EditAction.TOGGLE_VIEW_MODE -> {
+                            viewMode =
+                                if (viewMode == NoteViewMode.READ_ONLY) NoteViewMode.EDIT
+                                else NoteViewMode.READ_ONLY
+                            editVersion++
+                        }
+                        EditAction.REMINDERS -> {
+                            scope.launch {
+                                val savedId = saveListSuspend()
+                                if (savedId > 0L) {
+                                    onOpenReminders?.invoke(savedId)
+                                }
+                            }
+                        }
+                        EditAction.DUPLICATE -> {
+                            scope.launch {
+                                val noteToCopy = buildListToSave() ?: return@launch
+                                val duplicate = NoteEditorOperations.createDuplicate(noteToCopy)
+                                withContext(Dispatchers.IO) { noteDao.insert(duplicate) }
+                                onShowMessage?.invoke(duplicatedMsg)
+                            }
+                        }
+                        EditAction.SHARE -> {
+                            val noteToShare = buildListToSave() ?: return@EditListScreen
+                            val (shareTitle, shareBody) =
+                                NoteEditorOperations.formatForShare(noteToShare)
+                            shareHandler?.shareText(shareTitle, shareBody)
+                            onShowMessage?.invoke(copiedMsg)
+                        }
                         EditAction.EXPORT -> {
                             activeBottomSheet =
                                 EditorBottomSheetState.Export(
@@ -383,7 +787,9 @@ fun EditListRoute(
                                                         pdfExporter?.exportHtmlToPdf(
                                                             noteToExport.toHtml(
                                                                 showDateCreated = true,
-                                                                imagesRootFolder = null,
+                                                                imagesRootFolder = imagesRoot,
+                                                                decodeImageDimensions =
+                                                                    decodeImageDimensions,
                                                             ),
                                                             targetUri,
                                                         )
@@ -408,7 +814,10 @@ fun EditListRoute(
                                                                 it.write(
                                                                     noteToExport.toHtml(
                                                                         showDateCreated = true,
-                                                                        imagesRootFolder = null,
+                                                                        imagesRootFolder =
+                                                                            imagesRoot,
+                                                                        decodeImageDimensions =
+                                                                            decodeImageDimensions,
                                                                     )
                                                                 )
                                                             }
@@ -425,7 +834,10 @@ fun EditListRoute(
                                     }
                                 )
                         }
-                        EditAction.PIN -> pinned = !pinned
+                        EditAction.PIN -> {
+                            pinned = !pinned
+                            editVersion++
+                        }
                         EditAction.LABELS -> {
                             scope.launch {
                                 val allLabels =
@@ -440,51 +852,19 @@ fun EditListRoute(
                                     EditorDialogState.SelectLabels(
                                         allLabels = allLabels,
                                         selectedLabels = labels,
-                                        onConfirm = { selected -> labels = selected },
+                                        onConfirm = { selected ->
+                                            labels = selected
+                                            editVersion++
+                                        },
                                     )
                             }
                         }
                         EditAction.CONVERT -> {
-                            val markdown =
-                                items.joinToString("\n") { item ->
-                                    val prefix = if (item.isChild) "    " else ""
-                                    val check = if (item.checked) "x" else " "
-                                    "$prefix- [$check] ${item.body}"
-                                }
-                            val now = System.currentTimeMillis()
+                            val listToConvert = buildListToSave() ?: return@EditListScreen
                             skipAutoSaveOnDispose = true
                             scope.launch {
                                 val convertedNote =
-                                    existingNote?.copy(
-                                        type = Type.NOTE,
-                                        title = title,
-                                        body = markdown,
-                                        items = emptyList(),
-                                        color = color,
-                                        pinned = pinned,
-                                        labels = labels,
-                                        modifiedTimestamp = now,
-                                    )
-                                        ?: BaseNote(
-                                            id = if (noteId > 0L) noteId else 0L,
-                                            type = Type.NOTE,
-                                            folder = Folder.NOTES,
-                                            color = color,
-                                            title = title,
-                                            pinned = pinned,
-                                            timestamp = now,
-                                            modifiedTimestamp = now,
-                                            labels = labels,
-                                            body = markdown,
-                                            spans = emptyList(),
-                                            items = emptyList(),
-                                            images = emptyList(),
-                                            files = emptyList(),
-                                            audios = emptyList(),
-                                            reminders = emptyList(),
-                                            viewMode = NoteViewMode.EDIT,
-                                            isPinnedToStatus = false,
-                                        )
+                                    NoteEditorOperations.convertListToNote(listToConvert)
                                 withContext(Dispatchers.IO) { noteDao.insertSafe(convertedNote) }
                                 onBack()
                             }
@@ -494,31 +874,78 @@ fun EditListRoute(
                                 EditorDialogState.ColorPicker(
                                     currentColor = color,
                                     colors =
-                                        setOf(
-                                            BaseNote.COLOR_DEFAULT,
-                                            com.philkes.notallyx.data.model.Color.CORAL
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.ORANGE
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.SAND
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.MINT
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.SAGE
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.FOG
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.STORM
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.DUSK
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.BLOSSOM
-                                                .toColorString(),
-                                            com.philkes.notallyx.data.model.Color.CLAY
-                                                .toColorString(),
+                                        EditorRouteHelpers.buildColorPalette(
+                                            userPreferences,
+                                            color,
                                         ),
-                                    onColorSelected = { selectedColor -> color = selectedColor },
+                                    defaultColor = userPreferences.defaultNoteColor,
+                                    onColorSelected = { selectedColor ->
+                                        color = selectedColor
+                                        editVersion++
+                                    },
+                                    onColorChanged = { oldColor, newColor ->
+                                        if (color.equals(oldColor, ignoreCase = true)) {
+                                            color = newColor
+                                            editVersion++
+                                        }
+                                        onUpdatePreferences?.invoke { prefs ->
+                                            EditorRouteHelpers.updateCustomColorsOnChange(
+                                                prefs,
+                                                oldColor,
+                                                newColor,
+                                            )
+                                        }
+                                        scope.launch(Dispatchers.IO) {
+                                            noteDao.updateColor(oldColor, newColor)
+                                        }
+                                    },
+                                    onColorDeleted = { colorToDelete, replacement ->
+                                        if (color.equals(colorToDelete, ignoreCase = true)) {
+                                            color = replacement
+                                            editVersion++
+                                        }
+                                        onUpdatePreferences?.invoke { prefs ->
+                                            EditorRouteHelpers.updateCustomColorsOnDelete(
+                                                prefs,
+                                                colorToDelete,
+                                                replacement,
+                                            )
+                                        }
+                                        scope.launch(Dispatchers.IO) {
+                                            noteDao.updateColor(colorToDelete, replacement)
+                                        }
+                                    },
+                                    onSetDefaultColor = { newDefault ->
+                                        onUpdatePreferences?.invoke { prefs ->
+                                            prefs.copy(defaultNoteColor = newDefault)
+                                        }
+                                    },
                                 )
+                        }
+                        EditAction.ARCHIVE -> {
+                            val targetId = existingNote?.id ?: noteId
+                            if (targetId > 0L) {
+                                skipAutoSaveOnDispose = true
+                                scope.launch {
+                                    saveListSuspend()
+                                    withContext(Dispatchers.IO) {
+                                        noteDao.move(longArrayOf(targetId), Folder.ARCHIVED)
+                                    }
+                                    onBack()
+                                }
+                            }
+                        }
+                        EditAction.RESTORE -> {
+                            val targetId = existingNote?.id ?: noteId
+                            if (targetId > 0L) {
+                                skipAutoSaveOnDispose = true
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        noteDao.move(longArrayOf(targetId), Folder.NOTES)
+                                    }
+                                    onBack()
+                                }
+                            }
                         }
                         EditAction.DELETE -> {
                             val targetId = existingNote?.id ?: noteId
@@ -599,6 +1026,18 @@ fun EditListRoute(
     pdfExporter: PdfExporter? = null,
     filePicker: FilePicker? = null,
     fileStorage: FileStorage? = null,
+    pathProvider: PathProvider? = null,
+    attachmentStorageHelper: AttachmentStorageHelper? = null,
+    shareHandler: ShareHandler? = null,
+    userPreferences: PreferencesUiModel = PreferencesUiModel(),
+    onUpdatePreferences: (((PreferencesUiModel) -> PreferencesUiModel) -> Unit)? = null,
+    onOpenViewImage: ((noteId: Long, initialIndex: Int) -> Unit)? = null,
+    onOpenPlayAudio: ((Audio) -> Unit)? = null,
+    onOpenReminders: ((noteId: Long) -> Unit)? = null,
+    onRegisterFlush: ((() -> Unit) -> () -> Unit)? = null,
+    decodeImageDimensions: ((File) -> Pair<Int, Int>?)? = null,
+    onShowMessage: ((String) -> Unit)? = null,
+    resultEventBus: ResultEventBus? = null,
 ) =
     EditListRoute(
         noteId = key.noteId ?: 0L,
@@ -609,4 +1048,16 @@ fun EditListRoute(
         pdfExporter = pdfExporter,
         filePicker = filePicker,
         fileStorage = fileStorage,
+        pathProvider = pathProvider,
+        attachmentStorageHelper = attachmentStorageHelper,
+        shareHandler = shareHandler,
+        userPreferences = userPreferences,
+        onUpdatePreferences = onUpdatePreferences,
+        onOpenViewImage = onOpenViewImage,
+        onOpenPlayAudio = onOpenPlayAudio,
+        onOpenReminders = onOpenReminders,
+        onRegisterFlush = onRegisterFlush,
+        decodeImageDimensions = decodeImageDimensions,
+        onShowMessage = onShowMessage,
+        resultEventBus = resultEventBus,
     )

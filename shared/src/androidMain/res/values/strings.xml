@@ -396,7 +396,8 @@
     <string name="sync">Synchronization</string>
     <string name="sync_auto_sync">Automatic sync</string>
     <string name="sync_backend_local_folder">Local Folder</string>
-    <string name="sync_backend_webdav">WebDAV</string>
+    <string name="sync_backend_webdav">WebDAV / Nextcloud</string>
+    <string name="sync_webdav_hint">Works with Nextcloud, ownCloud, Synology NAS, Koofr, and any WebDAV server (app password recommended).</string>
     <string name="sync_choose_folder">Choose folder</string>
     <string name="sync_local_folder">Sync folder</string>
     <string name="sync_local_folder_hint">Pick a folder synced by Syncthing, FolderSync, Nextcloud, or Dropbox</string>
@@ -495,5 +496,12 @@
     <string name="wrong_password">Wrong password provided</string>
     <string name="yearly">Yearly</string>
     <string name="years">Years</string>
+    <string name="attach_audio">Attach audio</string>
+    <string name="audio_playback_unsupported">This audio format cannot be played in-app. Open it with your system media player instead.</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="link_note_not_found">The linked note no longer exists.</string>
+    <string name="missing_attachment_file">Attachment file is missing on this device.</string>
+    <string name="note_duplicated">Note duplicated</string>
+    <string name="open_externally">Open externally</string>
     <string name="your_notes_associated">Your notes attached to this label will not be deleted</string>
 </resources>

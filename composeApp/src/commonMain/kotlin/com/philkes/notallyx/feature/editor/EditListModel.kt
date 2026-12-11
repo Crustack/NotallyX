@@ -67,6 +67,8 @@ sealed interface EditListAction {
 
     data object AddItemClicked : EditListAction
 
+    data object OpenAddSheetClicked : EditListAction
+
     data class SearchQueryChanged(val query: String) : EditListAction
 
     data object NextSearchResult : EditListAction
@@ -116,6 +118,8 @@ sealed interface EditListAction {
     data object AddImages : EditListAction
 
     data object AttachFiles : EditListAction
+
+    data object AttachAudio : EditListAction
 
     data object AddNoteLink : EditListAction
 

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.add
@@ -82,6 +83,7 @@ import com.philkes.notallyx.creation_date
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.ListItem
+import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.extensions.formatDate
@@ -131,6 +133,10 @@ interface EditClickHandlers {
     fun onBackClick() {}
 
     fun onAddItemClick() {}
+
+    fun onOpenAddSheetClick() {
+        onAddItemClick()
+    }
 
     fun onMoreOptionsClick() {}
 
@@ -407,7 +413,7 @@ internal fun EditScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { clickHandlers.onAddItemClick() }) {
+                        IconButton(onClick = { clickHandlers.onOpenAddSheetClick() }) {
                             Icon(
                                 painter = painterResource(Res.drawable.add),
                                 contentDescription = stringResource(Res.string.add_item),
@@ -498,11 +504,14 @@ internal fun EditScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(horizontal = 12.dp),
             ) {
+                val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
+                val titleFontSizeSp = (preferences.textSizeSp * 1.45f).coerceIn(16f, 44f).sp
                 // Title Field
                 val titleDesc = stringResource(Res.string.title)
                 BasicTextField(
                     value = noteState.title,
-                    onValueChange = { changeHandlers.onTitleChange(it) },
+                    onValueChange = { if (!isReadOnly) changeHandlers.onTitleChange(it) },
+                    readOnly = isReadOnly,
                     modifier =
                         Modifier.fillMaxWidth()
                             .padding(top = 4.dp, bottom = 0.dp)
@@ -510,7 +519,8 @@ internal fun EditScreen(
                             .semantics { contentDescription = titleDesc },
                     textStyle =
                         MaterialTheme.typography.headlineSmall.copy(
-                            color = LocalContentColor.current
+                            color = LocalContentColor.current,
+                            fontSize = titleFontSizeSp,
                         ),
                     cursorBrush = SolidColor(LocalContentColor.current),
                     decorationBox = { innerTextField ->
@@ -518,7 +528,10 @@ internal fun EditScreen(
                             if (noteState.title.isEmpty()) {
                                 Text(
                                     text = stringResource(Res.string.title),
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    style =
+                                        MaterialTheme.typography.headlineSmall.copy(
+                                            fontSize = titleFontSizeSp
+                                        ),
                                     color = LocalContentColor.current.copy(alpha = 0.6f),
                                 )
                             }
@@ -587,7 +600,10 @@ internal fun EditScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(noteState.files, key = { it.originalName }) { fileAttachment ->
+                        items(
+                            noteState.files,
+                            key = { it.localName.ifEmpty { it.originalName } },
+                        ) { fileAttachment ->
                             FileAttachmentPreviewChip(
                                 fileName = fileAttachment.originalName,
                                 onClick = { clickHandlers.onFileClick(fileAttachment) },

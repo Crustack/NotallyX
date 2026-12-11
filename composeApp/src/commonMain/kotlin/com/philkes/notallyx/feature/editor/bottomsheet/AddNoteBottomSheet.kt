@@ -17,9 +17,18 @@ fun AddNoteBottomSheet(
     actionHandler: NoteActionHandler,
     modifier: Modifier = Modifier,
     backgroundColor: Color? = null,
+    allowRecordAudio: Boolean = true,
+    allowAttachAudio: Boolean = false,
     onDismissRequest: () -> Unit,
 ) {
-    val actions = remember(actionHandler) { createAddNoteActions(actionHandler) }
+    val actions =
+        remember(actionHandler, allowRecordAudio, allowAttachAudio) {
+            createAddNoteActions(
+                actionHandler = actionHandler,
+                allowRecordAudio = allowRecordAudio,
+                allowAttachAudio = allowAttachAudio,
+            )
+        }
     ActionModalBottomSheet(
         actions = actions,
         backgroundColor = backgroundColor,
@@ -28,8 +37,16 @@ fun AddNoteBottomSheet(
     )
 }
 
-fun createAddNoteActions(actionHandler: NoteActionHandler): List<ActionItem> =
-    createAddActions(actionHandler) +
+fun createAddNoteActions(
+    actionHandler: NoteActionHandler,
+    allowRecordAudio: Boolean = true,
+    allowAttachAudio: Boolean = false,
+): List<ActionItem> =
+    createAddActions(
+        actionHandler = actionHandler,
+        allowRecordAudio = allowRecordAudio,
+        allowAttachAudio = allowAttachAudio,
+    ) +
         listOf(
             ActionItem(
                 labelRes = Res.string.link_note,

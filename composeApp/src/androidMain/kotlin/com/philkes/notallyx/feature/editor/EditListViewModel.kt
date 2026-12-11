@@ -271,6 +271,9 @@ class EditListViewModel(
             is EditListAction.ItemMove ->
                 onItemMove(action.fromIndex, action.toIndex, action.originalItem)
             is EditListAction.AddItemClicked -> onAddItem()
+            is EditListAction.OpenAddSheetClicked -> {
+                activeBottomSheet.value = EditorBottomSheetState.Add
+            }
             is EditListAction.SearchQueryChanged -> onSearchQueryChange(action.query)
             is EditListAction.NextSearchResult -> onNextSearchResult()
             is EditListAction.PrevSearchResult -> onPrevSearchResult()
@@ -317,6 +320,7 @@ class EditListViewModel(
             is EditListAction.RecordAudio -> recordAudio()
             is EditListAction.AddImages -> addImages()
             is EditListAction.AttachFiles -> attachFiles()
+            is EditListAction.AttachAudio -> attachFiles()
             is EditListAction.AddNoteLink -> addNoteLink()
 
             // Results

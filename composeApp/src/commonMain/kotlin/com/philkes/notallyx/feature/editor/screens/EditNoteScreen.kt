@@ -42,6 +42,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.core.common.extensions.findAllOccurrences
 import com.philkes.notallyx.core.preference.EditAction
@@ -51,6 +52,7 @@ import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.FileAttachment
+import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.edit
 import com.philkes.notallyx.feature.editor.EditNoteAction
@@ -161,11 +163,14 @@ fun EditNoteScreen(
                 }
 
             val bodyValue = noteState.bodyValue
+            val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
+            val bodyFontSize = preferences.textSizeSp.coerceIn(10f, 36f).sp
             val currentBodyValue by rememberUpdatedState(bodyValue)
             val currentClickHandlers by rememberUpdatedState(clickHandlers)
             BasicTextField(
                 value = bodyValue,
-                onValueChange = { changeHandlers.onBodyValueChange(it) },
+                onValueChange = { if (!isReadOnly) changeHandlers.onBodyValueChange(it) },
+                readOnly = isReadOnly,
                 onTextLayout = { textLayoutResult = it },
                 visualTransformation = visualTransformation,
                 modifier =
@@ -213,14 +218,20 @@ fun EditNoteScreen(
                         }
                         .semantics { contentDescription = bodyDesc },
                 textStyle =
-                    MaterialTheme.typography.bodyLarge.copy(color = LocalContentColor.current),
+                    MaterialTheme.typography.bodyLarge.copy(
+                        color = LocalContentColor.current,
+                        fontSize = bodyFontSize,
+                    ),
                 cursorBrush = SolidColor(LocalContentColor.current),
                 decorationBox = { innerTextField ->
                     Box {
                         if (bodyValue.text.isEmpty()) {
                             Text(
                                 text = stringResource(Res.string.note),
-                                style = MaterialTheme.typography.bodyLarge,
+                                style =
+                                    MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = bodyFontSize
+                                    ),
                                 color = LocalContentColor.current.copy(alpha = 0.6f),
                             )
                         }
@@ -401,6 +412,10 @@ fun EditNoteScreen(
                     onAction(EditNoteAction.AttachFiles)
                 }
 
+                override fun attachAudio() {
+                    onAction(EditNoteAction.AttachAudio)
+                }
+
                 override fun addNoteLink() {
                     onAction(EditNoteAction.AddNoteLink)
                 }
@@ -487,6 +502,8 @@ fun EditNoteScreen(
             type = state.type,
             isPinnedToStatus = state.isPinnedToStatus,
             backgroundColor = if (state.color != BaseNote.COLOR_DEFAULT) backgroundColor else null,
+            allowRecordAudio = state.preferences.allowRecordAudio,
+            allowAttachAudio = state.preferences.allowAttachAudio,
         )
     }
 }

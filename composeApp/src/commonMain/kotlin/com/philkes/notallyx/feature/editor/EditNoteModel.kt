@@ -131,6 +131,8 @@ sealed interface EditNoteAction {
 
     data object AttachFiles : EditNoteAction
 
+    data object AttachAudio : EditNoteAction
+
     data object AddNoteLink : EditNoteAction
 
     data class UpdateNoteLink(val range: TextRange) : EditNoteAction

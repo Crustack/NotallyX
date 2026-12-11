@@ -120,6 +120,7 @@ import com.philkes.notallyx.sync_status_syncing
 import com.philkes.notallyx.sync_test_connection
 import com.philkes.notallyx.sync_test_success
 import com.philkes.notallyx.sync_username
+import com.philkes.notallyx.sync_webdav_hint
 import com.philkes.notallyx.unknown_error
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -210,6 +211,12 @@ fun SyncSettingsScreen(
             }
 
             if (state.backendType == SyncBackendType.WEBDAV) {
+                Text(
+                    text = stringResource(Res.string.sync_webdav_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
                 OutlinedTextField(
                     value = state.serverUrl,
                     onValueChange = { onAction(SyncSettingsAction.ServerUrlChanged(it)) },

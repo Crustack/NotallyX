@@ -13,6 +13,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -35,8 +37,10 @@ import com.philkes.notallyx.close
 import com.philkes.notallyx.core.common.extensions.formatElapsedTime
 import com.philkes.notallyx.core.ui.dialog.ConfirmDialog
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
+import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.delete_audio_recording_forever
+import com.philkes.notallyx.open_externally
 import com.philkes.notallyx.pause
 import com.philkes.notallyx.play
 import com.philkes.notallyx.save
@@ -54,6 +58,7 @@ data class PlayAudioActions(
     val onDeleteClick: () -> Unit = {},
     val onDismissDeleteConfirm: () -> Unit = {},
     val onConfirmDelete: () -> Unit = {},
+    val onOpenExternalClick: (() -> Unit)? = null,
 )
 
 @Composable
@@ -108,7 +113,7 @@ fun PlayAudioScreen(
     val maxDuration = duration?.toFloat()?.coerceAtLeast(1f) ?: 1f
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().testTag(TestTags.PLAY_AUDIO_SCREEN),
         topBar = {
             TopAppBar(
                 title = { Text(text = titleText) },
@@ -148,13 +153,26 @@ fun PlayAudioScreen(
             contentAlignment = Alignment.Center,
         ) {
             if (errorMessage != null) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(16.dp),
-                )
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (actions.onOpenExternalClick != null) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        OutlinedButton(
+                            onClick = actions.onOpenExternalClick,
+                            modifier = Modifier.testTag(TestTags.PLAY_AUDIO_OPEN_EXTERNAL_BUTTON),
+                        ) {
+                            Text(text = stringResource(Res.string.open_externally))
+                        }
+                    }
+                }
             } else {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),

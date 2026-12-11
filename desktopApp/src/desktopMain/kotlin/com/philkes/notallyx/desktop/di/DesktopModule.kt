@@ -23,9 +23,10 @@ import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.desktop.DesktopAppInfo
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
 import com.philkes.notallyx.desktop.sync.DesktopSyncBackgroundScheduler
+import com.philkes.notallyx.feature.editor.AttachmentStorageHelper
 import com.philkes.notallyx.feature.media.audio.AudioPlayer
 import com.philkes.notallyx.feature.media.audio.AudioRecorder
-import com.philkes.notallyx.feature.media.audio.NoOpAudioPlayer
+import com.philkes.notallyx.feature.media.audio.JvmAudioPlayer
 import com.philkes.notallyx.feature.media.audio.NoOpAudioRecorder
 import com.philkes.notallyx.feature.migration.backup.DesktopPdfExporter
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
@@ -43,6 +44,7 @@ import com.philkes.notallyx.feature.sync.webdav.LocalFolderSyncClient
 import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
 import com.philkes.notallyx.feature.sync.webdav.RoutingSyncClient
 import com.philkes.notallyx.feature.sync.webdav.WebDavClient
+import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.core.context.GlobalContext
 import org.koin.dsl.module
@@ -57,8 +59,19 @@ val desktopPlatformModule = module {
     single<PermissionChecker> { DesktopPermissionChecker() }
     single<TaskScheduler> { NoOpTaskScheduler() }
     single<ReminderScheduler> { NoOpReminderScheduler() }
-    single<AudioPlayer> { NoOpAudioPlayer() }
+    factory<AudioPlayer> { JvmAudioPlayer() }
     single<AudioRecorder> { NoOpAudioRecorder() }
+    single<AttachmentStorageHelper> {
+        AttachmentStorageHelper(
+            pathProvider = get(),
+            fileStorage = get(),
+            database = get(),
+            validateImage = { file ->
+                runCatching { ImageIO.read(file) != null }.getOrDefault(false)
+            },
+            probeAudioDurationMs = JvmAudioPlayer::probeDurationMs,
+        )
+    }
     single<PdfExporter> { DesktopPdfExporter() }
     single<DesktopPreferencesStore> { DesktopPreferencesStore(get()) }
     single<SecurePreferencesStore> { DesktopSecurePreferencesStore(get()) }

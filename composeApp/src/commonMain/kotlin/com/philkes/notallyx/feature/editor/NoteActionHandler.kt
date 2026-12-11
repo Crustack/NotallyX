@@ -17,6 +17,8 @@ interface NoteActionHandler {
 
     fun attachFiles() {}
 
+    fun attachAudio() {}
+
     fun addNoteLink() {}
 
     fun updateNoteLink(range: TextRange) {}

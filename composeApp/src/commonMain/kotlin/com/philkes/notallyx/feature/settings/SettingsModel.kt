@@ -9,6 +9,7 @@ import com.philkes.notallyx.core.preference.Constants.PASSWORD_EMPTY
 import com.philkes.notallyx.core.preference.Constants.START_VIEW_DEFAULT
 import com.philkes.notallyx.core.preference.DateFormat
 import com.philkes.notallyx.core.preference.DefaultListNoteViewMode
+import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.ListItemSort
 import com.philkes.notallyx.core.preference.NotesSort
 import com.philkes.notallyx.core.preference.NotesView
@@ -18,6 +19,7 @@ import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
 import com.philkes.notallyx.core.ui.dialog.IconListItem
 import com.philkes.notallyx.core.ui.dialog.SelectionItem
+import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Label
 import com.philkes.notallyx.feature.migration.backup.DatabaseAction
 import kotlinx.serialization.Serializable
@@ -56,6 +58,14 @@ data class PreferencesUiModel(
     val secureFlag: Boolean = false,
     val dataInPublicFolder: Boolean = false,
     val appVersion: String = "",
+    val customColors: List<String> = emptyList(),
+    val defaultNoteColor: String = BaseNote.COLOR_DEFAULT,
+    val noteTopActions: List<EditAction> =
+        listOf(EditAction.SEARCH, EditAction.CHANGE_COLOR, EditAction.DELETE, EditAction.PIN),
+    val noteBottomAction: EditAction = EditAction.TOGGLE_VIEW_MODE,
+    val listTopActions: List<EditAction> =
+        listOf(EditAction.SEARCH, EditAction.CHANGE_COLOR, EditAction.DELETE, EditAction.PIN),
+    val listBottomAction: EditAction = EditAction.TOGGLE_VIEW_MODE,
 )
 
 fun PreferencesUiModel.toNoteCardDisplayConfig(): NoteCardDisplayConfig =

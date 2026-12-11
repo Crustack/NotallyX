@@ -85,4 +85,14 @@ object TestTags {
     const val SYNC_PASSPHRASE_INPUT = "SyncPassphraseInput"
     const val SYNC_DISCONNECT_BUTTON = "SyncDisconnectButton"
     const val SYNC_STATUS_CARD = "SyncStatusCard"
+
+    // Desktop Editor Parity (Media, Links, Modes)
+    const val VIEW_IMAGE_SCREEN = "ViewImageScreen"
+    const val PLAY_AUDIO_SCREEN = "PlayAudioScreen"
+    const val PLAY_AUDIO_OPEN_EXTERNAL_BUTTON = "PlayAudioOpenExternalButton"
+    const val PICK_NOTE_SCREEN = "PickNoteScreen"
+    const val PICK_NOTE_SEARCH_INPUT = "PickNoteSearchInput"
+    const val EDITOR_READ_ONLY_BANNER = "EditorReadOnlyBanner"
+    const val ADD_SHEET_ATTACH_AUDIO = "AddSheetAttachAudio"
+    const val ADD_SHEET_RECORD_AUDIO = "AddSheetRecordAudio"
 }

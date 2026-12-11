@@ -47,6 +47,7 @@ import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.ListItem
+import com.philkes.notallyx.data.model.NoteViewMode
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.delete
@@ -172,8 +173,12 @@ fun EditListScreen(
         clickHandlers = wrappedClickHandlers,
         bottomLeftActions = {},
         content = {
+            val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().dragContainer(dragDropState),
+                modifier =
+                    Modifier.weight(1f)
+                        .fillMaxWidth()
+                        .then(if (!isReadOnly) Modifier.dragContainer(dragDropState) else Modifier),
                 state = listState,
             ) {
                 // Checklist Unchecked Items
@@ -184,7 +189,7 @@ fun EditListScreen(
                     val onSwipeRight = { changeHandlers.onItemSwipeRight(item) }
                     val onSwipeLeft = { changeHandlers.onItemSwipeLeft(item) }
                     val swipeModifier =
-                        if (dragDropState.draggingItemIndex == null) {
+                        if (!isReadOnly && dragDropState.draggingItemIndex == null) {
                             createSwipeModifier(onSwipeRight, onSwipeLeft)
                         } else Modifier
                     val draggingIndex = dragDropState.draggingItemIndex
@@ -216,7 +221,10 @@ fun EditListScreen(
                     ChecklistItemRow(
                         modifier =
                             Modifier.then(swipeModifier)
-                                .then(draggableModifier(dragDropState, index)),
+                                .then(
+                                    if (!isReadOnly) draggableModifier(dragDropState, index)
+                                    else Modifier
+                                ),
                         value = item.body,
                         onValueChange = { newText ->
                             changeHandlers.onItemTextChange(
@@ -226,18 +234,25 @@ fun EditListScreen(
                         },
                         isChecked = item.checked,
                         isChild = item.isChild,
+                        readOnly = isReadOnly,
+                        textSizeSp = preferences.textSizeSp,
                         visualTransformation = itemVisualTransformation,
                         onCheckedChange = { checked ->
                             changeHandlers.onItemCheckedChange(item, checked)
                         },
-                        onEnterKey = { wrappedClickHandlers.onAddItemClick() },
-                        onBackspaceOnEmpty = {
-                            val prevItem = if (index > 0) noteState.items[index - 1] else null
-                            if (prevItem != null) {
-                                itemToFocusId = prevItem.id
-                            }
-                            changeHandlers.onItemDelete(item)
-                        },
+                        onEnterKey =
+                            if (!isReadOnly) ({ wrappedClickHandlers.onAddItemClick() }) else null,
+                        onBackspaceOnEmpty =
+                            if (!isReadOnly) {
+                                {
+                                    val prevItem =
+                                        if (index > 0) noteState.items[index - 1] else null
+                                    if (prevItem != null) {
+                                        itemToFocusId = prevItem.id
+                                    }
+                                    changeHandlers.onItemDelete(item)
+                                }
+                            } else null,
                         onDelete = { changeHandlers.onItemDelete(item) },
                         focusRequester = if (item.id == itemToFocusId) focusRequester else null,
                         dragState = dragState,
@@ -249,26 +264,28 @@ fun EditListScreen(
                 }
 
                 // Add Item Button
-                item(key = "add_item_row") {
-                    Row(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .testTag(TestTags.CHECKLIST_ADD_BUTTON)
-                                .clickable { wrappedClickHandlers.onAddItemClick() }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.add),
-                            contentDescription = null,
-                            tint = LocalContentColor.current.copy(alpha = 0.7f),
-                            modifier = Modifier.padding(end = 12.dp),
-                        )
-                        Text(
-                            text = stringResource(Res.string.add_item),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = LocalContentColor.current.copy(alpha = 0.7f),
-                        )
+                if (!isReadOnly) {
+                    item(key = "add_item_row") {
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .testTag(TestTags.CHECKLIST_ADD_BUTTON)
+                                    .clickable { wrappedClickHandlers.onAddItemClick() }
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.add),
+                                contentDescription = null,
+                                tint = LocalContentColor.current.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(end = 12.dp),
+                            )
+                            Text(
+                                text = stringResource(Res.string.add_item),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = LocalContentColor.current.copy(alpha = 0.7f),
+                            )
+                        }
                     }
                 }
 
@@ -308,6 +325,8 @@ fun EditListScreen(
                                 changeHandlers.onItemCheckedChange(item, checked)
                             },
                             isChild = item.isChild,
+                            readOnly = isReadOnly,
+                            textSizeSp = preferences.textSizeSp,
                             visualTransformation = checkedVisualTransformation,
                             focusRequester = if (item.id == itemToFocusId) focusRequester else null,
                             onEnterKey = { wrappedClickHandlers.onAddItemClick() },
@@ -402,6 +421,10 @@ fun EditListScreen(
                     onAction(EditListAction.AddItemClicked)
                 }
 
+                override fun onOpenAddSheetClick() {
+                    onAction(EditListAction.OpenAddSheetClicked)
+                }
+
                 override fun onMoreOptionsClick() {
                     onAction(EditListAction.MoreOptionsClicked)
                 }
@@ -479,6 +502,10 @@ fun EditListScreen(
                     onAction(EditListAction.AttachFiles)
                 }
 
+                override fun attachAudio() {
+                    onAction(EditListAction.AttachAudio)
+                }
+
                 override fun addNoteLink() {
                     onAction(EditListAction.AddNoteLink)
                 }
@@ -540,6 +567,8 @@ fun EditListScreen(
             type = state.type,
             isPinnedToStatus = state.isPinnedToStatus,
             backgroundColor = if (state.color != BaseNote.COLOR_DEFAULT) backgroundColor else null,
+            allowRecordAudio = state.preferences.allowRecordAudio,
+            allowAttachAudio = state.preferences.allowAttachAudio,
         )
     }
 }

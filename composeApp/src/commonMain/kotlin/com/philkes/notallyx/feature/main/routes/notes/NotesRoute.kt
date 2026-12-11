@@ -52,12 +52,13 @@ import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Type
-import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.edit
 import com.philkes.notallyx.feature.editor.EditorDialogState
+import com.philkes.notallyx.feature.editor.EditorRouteHelpers
 import com.philkes.notallyx.feature.editor.screens.EditorDialogs
 import com.philkes.notallyx.feature.main.routes.NotesGridScreen
+import com.philkes.notallyx.feature.settings.PreferencesUiModel
 import com.philkes.notallyx.feature.settings.dialogs.NotesSortDialog
 import com.philkes.notallyx.grid
 import com.philkes.notallyx.list
@@ -86,6 +87,8 @@ fun NotesRoute(
     onCreateNote: () -> Unit = { onOpenNote(0L) },
     onCreateList: () -> Unit = { onOpenList(0L) },
     imageRoot: java.io.File? = null,
+    userPreferences: PreferencesUiModel = PreferencesUiModel(),
+    onUpdatePreferences: (((PreferencesUiModel) -> PreferencesUiModel) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val notes by noteDao.getByFolder(Folder.NOTES).collectAsState(initial = emptyList())
@@ -169,17 +172,11 @@ fun NotesRoute(
                                     EditorDialogState.ColorPicker(
                                         currentColor = BaseNote.COLOR_DEFAULT,
                                         colors =
-                                            setOf(
+                                            EditorRouteHelpers.buildColorPalette(
+                                                userPreferences,
                                                 BaseNote.COLOR_DEFAULT,
-                                                com.philkes.notallyx.data.model.Color.CORAL
-                                                    .toColorString(),
-                                                com.philkes.notallyx.data.model.Color.ORANGE
-                                                    .toColorString(),
-                                                com.philkes.notallyx.data.model.Color.SAND
-                                                    .toColorString(),
-                                                com.philkes.notallyx.data.model.Color.MINT
-                                                    .toColorString(),
                                             ),
+                                        defaultColor = userPreferences.defaultNoteColor,
                                         onColorSelected = { selectedColor ->
                                             val idsToColor = selectedNoteIds.toList()
                                             selectedNoteIds = emptySet()
@@ -193,6 +190,35 @@ fun NotesRoute(
                                                         )
                                                     }
                                                 }
+                                            }
+                                        },
+                                        onColorChanged = { oldColor, newColor ->
+                                            onUpdatePreferences?.invoke { prefs ->
+                                                EditorRouteHelpers.updateCustomColorsOnChange(
+                                                    prefs,
+                                                    oldColor,
+                                                    newColor,
+                                                )
+                                            }
+                                            scope.launch(Dispatchers.IO) {
+                                                noteDao.updateColor(oldColor, newColor)
+                                            }
+                                        },
+                                        onColorDeleted = { colorToDelete, replacement ->
+                                            onUpdatePreferences?.invoke { prefs ->
+                                                EditorRouteHelpers.updateCustomColorsOnDelete(
+                                                    prefs,
+                                                    colorToDelete,
+                                                    replacement,
+                                                )
+                                            }
+                                            scope.launch(Dispatchers.IO) {
+                                                noteDao.updateColor(colorToDelete, replacement)
+                                            }
+                                        },
+                                        onSetDefaultColor = { newDefault ->
+                                            onUpdatePreferences?.invoke { prefs ->
+                                                prefs.copy(defaultNoteColor = newDefault)
                                             }
                                         },
                                     )

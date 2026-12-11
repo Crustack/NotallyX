@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.philkes.notallyx.core.ui.theme.contentColorFor
 import com.philkes.notallyx.core.ui.views.TestTags
 
@@ -98,6 +99,8 @@ fun ChecklistItemRow(
     showDragHandle: Boolean = true,
     isChild: Boolean = false,
     showDelete: Boolean = true,
+    readOnly: Boolean = false,
+    textSizeSp: Float = 16f,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     focusRequester: FocusRequester? = null,
     onEnterKey: (() -> Unit)? = null,
@@ -149,7 +152,7 @@ fun ChecklistItemRow(
                     Spacer(modifier = Modifier.width(20.dp))
                 }
 
-                if (showDragHandle) {
+                if (showDragHandle && !readOnly) {
                     Box(
                         modifier = Modifier.height(48.dp).padding(start = 12.dp, end = 4.dp),
                         contentAlignment = Alignment.Center,
@@ -178,6 +181,7 @@ fun ChecklistItemRow(
                 Box(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     val textStyle =
                         MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = textSizeSp.coerceIn(10f, 36f).sp,
                             textDecoration =
                                 if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
                             color =
@@ -208,7 +212,8 @@ fun ChecklistItemRow(
 
                     BasicTextField(
                         value = value,
-                        onValueChange = onValueChange,
+                        onValueChange = { if (!readOnly) onValueChange(it) },
+                        readOnly = readOnly,
                         modifier = textFieldModifier,
                         textStyle = textStyle,
                         singleLine = false,
@@ -232,7 +237,7 @@ fun ChecklistItemRow(
                     )
                 }
 
-                if (showDelete) {
+                if (showDelete && !readOnly) {
                     IconButton(
                         onClick = onDelete,
                         modifier = Modifier.testTag(TestTags.CHECKLIST_ITEM_DELETE),

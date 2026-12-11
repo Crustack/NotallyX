@@ -314,6 +314,7 @@ class EditNoteViewModel(
             is EditNoteAction.RecordAudio -> recordAudio()
             is EditNoteAction.AddImages -> addImages()
             is EditNoteAction.AttachFiles -> attachFiles()
+            is EditNoteAction.AttachAudio -> attachFiles()
             is EditNoteAction.AddNoteLink -> addNoteLink()
             is EditNoteAction.UpdateNoteLink -> updateNoteLink(action.range)
 

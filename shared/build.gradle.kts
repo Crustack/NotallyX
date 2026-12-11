@@ -83,7 +83,13 @@ kotlin {
             implementation(libs.androidx.core.testing)
         }
 
-        named("desktopMain") { dependencies { implementation(libs.openhtmltopdf.pdfbox) } }
+        named("desktopMain") {
+            dependencies {
+                implementation(libs.openhtmltopdf.pdfbox)
+                implementation(libs.jcodec)
+                implementation(libs.mp3spi)
+            }
+        }
 
         named("desktopTest") {
             dependencies {

@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.add_images
+import com.philkes.notallyx.attach_audio
 import com.philkes.notallyx.attach_file
 import com.philkes.notallyx.feature.editor.NoteActionHandler
 import com.philkes.notallyx.record_audio
@@ -19,9 +20,18 @@ fun AddBottomSheet(
     actionHandler: NoteActionHandler,
     modifier: Modifier = Modifier,
     backgroundColor: Color? = null,
+    allowRecordAudio: Boolean = true,
+    allowAttachAudio: Boolean = false,
     onDismissRequest: () -> Unit,
 ) {
-    val actions = remember(actionHandler) { createAddActions(actionHandler) }
+    val actions =
+        remember(actionHandler, allowRecordAudio, allowAttachAudio) {
+            createAddActions(
+                actionHandler = actionHandler,
+                allowRecordAudio = allowRecordAudio,
+                allowAttachAudio = allowAttachAudio,
+            )
+        }
     ActionModalBottomSheet(
         actions = actions,
         backgroundColor = backgroundColor,
@@ -30,24 +40,45 @@ fun AddBottomSheet(
     )
 }
 
-fun createAddActions(actionHandler: NoteActionHandler): List<ActionItem> =
-    listOf(
+fun createAddActions(
+    actionHandler: NoteActionHandler,
+    allowRecordAudio: Boolean = true,
+    allowAttachAudio: Boolean = false,
+): List<ActionItem> = buildList {
+    add(
         ActionItem(
             labelRes = Res.string.add_images,
             drawableRes = Res.drawable.add_images,
         ) {
             actionHandler.addImages()
-        },
+        }
+    )
+    add(
         ActionItem(
             labelRes = Res.string.attach_file,
             drawableRes = Res.drawable.text_file,
         ) {
             actionHandler.attachFiles()
-        },
-        ActionItem(
-            labelRes = Res.string.record_audio,
-            drawableRes = Res.drawable.record_audio,
-        ) {
-            actionHandler.recordAudio()
-        },
+        }
     )
+    if (allowAttachAudio) {
+        add(
+            ActionItem(
+                labelRes = Res.string.attach_audio,
+                drawableRes = Res.drawable.record_audio,
+            ) {
+                actionHandler.attachAudio()
+            }
+        )
+    }
+    if (allowRecordAudio) {
+        add(
+            ActionItem(
+                labelRes = Res.string.record_audio,
+                drawableRes = Res.drawable.record_audio,
+            ) {
+                actionHandler.recordAudio()
+            }
+        )
+    }
+}

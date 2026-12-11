@@ -288,6 +288,8 @@ fun EditorBottomSheets(
     type: Type = Type.NOTE,
     isPinnedToStatus: Boolean = false,
     backgroundColor: Color? = null,
+    allowRecordAudio: Boolean = true,
+    allowAttachAudio: Boolean = false,
 ) {
     when (val sheetState = activeBottomSheet) {
         is EditorBottomSheetState.MoreNote -> {
@@ -322,6 +324,8 @@ fun EditorBottomSheets(
             AddNoteBottomSheet(
                 actionHandler = actionHandler,
                 backgroundColor = backgroundColor,
+                allowRecordAudio = allowRecordAudio,
+                allowAttachAudio = allowAttachAudio,
                 onDismissRequest = { onDismissRequest(sheetState) },
             )
         }
@@ -329,6 +333,8 @@ fun EditorBottomSheets(
             AddBottomSheet(
                 actionHandler = actionHandler,
                 backgroundColor = backgroundColor,
+                allowRecordAudio = allowRecordAudio,
+                allowAttachAudio = allowAttachAudio,
                 onDismissRequest = { onDismissRequest(sheetState) },
             )
         }

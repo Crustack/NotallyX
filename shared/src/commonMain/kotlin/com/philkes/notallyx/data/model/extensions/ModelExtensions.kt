@@ -254,19 +254,25 @@ fun BaseNote.toHtml(
         images.forEach { image ->
             val file =
                 if (imagesRootFolder != null) File(imagesRootFolder, image.localName) else null
-            file?.readBytes()?.let { bytes ->
-                val base64String = Base64.encode(bytes)
-                val dimensions = decodeImageDimensions?.invoke(file)
-                val sizeAttributes =
-                    if (dimensions != null) {
-                        " width=\"${dimensions.first}\" height=\"${dimensions.second}\""
-                    } else {
-                        ""
-                    }
-                append(
-                    "<img src=\"data:image/jpeg;base64,$base64String\" alt=\"${image.originalName}\"$sizeAttributes />"
-                )
-            }
+            file
+                ?.takeIf { it.exists() && it.isFile }
+                ?.readBytes()
+                ?.let { bytes ->
+                    val base64String = Base64.encode(bytes)
+                    val dimensions = decodeImageDimensions?.invoke(file)
+                    val sizeAttributes =
+                        if (dimensions != null) {
+                            " width=\"${dimensions.first}\" height=\"${dimensions.second}\""
+                        } else {
+                            ""
+                        }
+                    val mimeType =
+                        image.mimeType.takeIf { it.startsWith("image/") && it != "image/*" }
+                            ?: "image/jpeg"
+                    append(
+                        "<img src=\"data:$mimeType;base64,$base64String\" alt=\"${Entities.escape(image.originalName)}\"$sizeAttributes />"
+                    )
+                }
         }
     }
     append("</body></html>")

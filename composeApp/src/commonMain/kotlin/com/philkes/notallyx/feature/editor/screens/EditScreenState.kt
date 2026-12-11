@@ -86,7 +86,10 @@ data class EditNotePreferences(
     val notesSortBy: NotesSortBy = NotesSortBy.CREATION_DATE,
     val dateFormat: DateFormat = DateFormat.DD_MM_YY_GER,
     val timeFormat: TimeFormat = TimeFormat.NONE,
+    val textSizeSp: Float = 16f,
     val topActions: List<EditAction> =
         listOf(EditAction.SEARCH, EditAction.REMINDERS, EditAction.PIN),
     val bottomAction: EditAction = EditAction.TOGGLE_VIEW_MODE,
+    val allowRecordAudio: Boolean = true,
+    val allowAttachAudio: Boolean = false,
 )

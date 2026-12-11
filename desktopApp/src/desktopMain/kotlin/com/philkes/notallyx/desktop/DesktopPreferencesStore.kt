@@ -1,6 +1,10 @@
 package com.philkes.notallyx.desktop
 
 import com.philkes.notallyx.core.platform.PathProvider
+import com.philkes.notallyx.core.preference.EditAction
+import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.Color
+import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.feature.settings.PreferencesUiModel
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,8 +111,36 @@ class DesktopPreferencesStore(
         } catch (_: Exception) {}
     }
 
-    private fun sanitize(prefs: PreferencesUiModel): PreferencesUiModel =
-        prefs.copy(
+    private fun sanitize(prefs: PreferencesUiModel): PreferencesUiModel {
+        val validCustomColors =
+            prefs.customColors
+                .map { it.trim().uppercase() }
+                .filter { HEX_COLOR_REGEX.matches(it) }
+                .distinct()
+        val allowedPalette = buildSet {
+            add(BaseNote.COLOR_DEFAULT)
+            Color.entries.forEach { add(it.toColorString().uppercase()) }
+            addAll(validCustomColors)
+        }
+        val normalizedDefaultColor =
+            prefs.defaultNoteColor.trim().let { raw ->
+                if (raw.equals(BaseNote.COLOR_DEFAULT, ignoreCase = true)) BaseNote.COLOR_DEFAULT
+                else {
+                    val upper = raw.uppercase()
+                    if (upper in allowedPalette) upper else BaseNote.COLOR_DEFAULT
+                }
+            }
+        val sanitizedNoteTop =
+            prefs.noteTopActions.filter { it != EditAction.PIN_TO_STATUS }.distinct().take(4)
+        val sanitizedListTop =
+            prefs.listTopActions.filter { it != EditAction.PIN_TO_STATUS }.distinct().take(4)
+        val sanitizedNoteBottom =
+            if (prefs.noteBottomAction == EditAction.PIN_TO_STATUS) EditAction.TOGGLE_VIEW_MODE
+            else prefs.noteBottomAction
+        val sanitizedListBottom =
+            if (prefs.listBottomAction == EditAction.PIN_TO_STATUS) EditAction.TOGGLE_VIEW_MODE
+            else prefs.listBottomAction
+        return prefs.copy(
             textSizeNoteEditor =
                 if (prefs.textSizeNoteEditor.isFinite()) prefs.textSizeNoteEditor.coerceIn(10f, 36f)
                 else DEFAULT_TEXT_SIZE,
@@ -124,10 +156,34 @@ class DesktopPreferencesStore(
                 else prefs.autoSaveAfterIdleTime.coerceIn(1, 3600),
             autoRemoveDeletedNotesAfterDays =
                 prefs.autoRemoveDeletedNotesAfterDays.coerceIn(0, 3650),
+            customColors = validCustomColors,
+            defaultNoteColor = normalizedDefaultColor,
+            noteTopActions =
+                sanitizedNoteTop.ifEmpty {
+                    listOf(
+                        EditAction.SEARCH,
+                        EditAction.CHANGE_COLOR,
+                        EditAction.DELETE,
+                        EditAction.PIN,
+                    )
+                },
+            noteBottomAction = sanitizedNoteBottom,
+            listTopActions =
+                sanitizedListTop.ifEmpty {
+                    listOf(
+                        EditAction.SEARCH,
+                        EditAction.CHANGE_COLOR,
+                        EditAction.DELETE,
+                        EditAction.PIN,
+                    )
+                },
+            listBottomAction = sanitizedListBottom,
         )
+    }
 
     companion object {
         const val PREFERENCES_FILE_NAME = "desktop_preferences.json"
         private const val DEFAULT_TEXT_SIZE = 16f
+        private val HEX_COLOR_REGEX = Regex("^#([0-9A-F]{6}|[0-9A-F]{8})$")
     }
 }
