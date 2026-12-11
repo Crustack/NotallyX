@@ -1,6 +1,7 @@
 package com.philkes.notallyx.feature.sync
 
 import com.philkes.notallyx.core.preference.SecurePreferencesStore
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.feature.sync.webdav.WebDavCredentials
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -265,6 +266,11 @@ class SyncSettingsViewModel(
             }
             is SyncSettingsAction.BackClicked -> {
                 scope.launch { _sideEffects.send(SyncSettingsSideEffect.NavigateBack) }
+            }
+            is SyncSettingsAction.OpenDocs -> {
+                scope.launch {
+                    _sideEffects.send(SyncSettingsSideEffect.OpenBrowser(DocsLinks.sync))
+                }
             }
         }
     }

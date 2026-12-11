@@ -15,7 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.core.net.toUri
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.philkes.notallyx.R
 import com.philkes.notallyx.core.ui.extensions.checkNotificationPermission
+import com.philkes.notallyx.core.ui.extensions.showToast
+import com.philkes.notallyx.core.ui.platform.AndroidShareHandler
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -101,6 +105,14 @@ fun NoteRemindersRoute(
         state = uiState,
         onAction = viewModel::onAction,
         onBackClick = onBackClick,
+        onHelpClick = {
+            activity?.let { act ->
+                val opened = AndroidShareHandler(act).openUrl(DocsLinks.reminders)
+                if (!opened) {
+                    act.showToast(R.string.open_documentation_failed)
+                }
+            }
+        },
         modifier = modifier,
     )
 }

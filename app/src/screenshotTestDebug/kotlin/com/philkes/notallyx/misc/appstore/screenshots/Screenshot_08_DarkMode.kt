@@ -12,7 +12,7 @@ import com.philkes.notallyx.feature.main.MainScreen
 import com.philkes.notallyx.feature.main.routes.NotesGridScreen
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 8. Battery-Saving Dark Mode */
 @AppStorePreview
@@ -20,7 +20,7 @@ import com.philkes.notallyx.misc.appstore.DeviceFrame
 @Composable
 fun `08_DarkMode`() {
     NotallyXTheme(theme = Theme.SUPER_DARK) {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_dark_mode),
             statusBarColor = Color.Black,
             statusBarContentColor = Color.White,

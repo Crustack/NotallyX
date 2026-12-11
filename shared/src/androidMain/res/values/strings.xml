@@ -502,6 +502,8 @@
     <string name="link_note_not_found">The linked note no longer exists.</string>
     <string name="missing_attachment_file">Attachment file is missing on this device.</string>
     <string name="note_duplicated">Note duplicated</string>
+    <string name="open_documentation">Open documentation</string>
+    <string name="open_documentation_failed">Could not open documentation in browser</string>
     <string name="open_externally">Open externally</string>
     <string name="your_notes_associated">Your notes attached to this label will not be deleted</string>
 </resources>

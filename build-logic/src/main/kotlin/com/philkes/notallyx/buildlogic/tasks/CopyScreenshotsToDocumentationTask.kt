@@ -19,20 +19,20 @@ abstract class CopyScreenshotsToDocumentationTask : DefaultTask() {
     @TaskAction
     fun copyScreenshots() {
         val sourceDir = sourceDirectory.asFile.get()
-        val docusaurusDir = documentationDirectory.asFile.get()
+        val docsDir = documentationDirectory.asFile.get()
         val screenshots = ScreenshotParser.parse(sourceDir)
 
         var copiedCount = 0
         screenshots
             .filter { it.locale == "en-US" || it.locale == "en" }
             .forEach { screenshot ->
-                docusaurusDir.mkdirs()
-                val docusaurusTargetFile = File(docusaurusDir, "${screenshot.baseName}.png")
+                docsDir.mkdirs()
+                val targetFile = File(docsDir, "${screenshot.baseName}.png")
 
-                screenshot.file.copyTo(docusaurusTargetFile, overwrite = true)
-                logger.lifecycle("Copied ${screenshot.file.name} -> ${docusaurusTargetFile.path}")
+                screenshot.file.copyTo(targetFile, overwrite = true)
+                logger.lifecycle("Copied ${screenshot.file.name} -> ${targetFile.path}")
                 copiedCount++
             }
-        logger.lifecycle("Successfully copied $copiedCount screenshots to docusaurus.")
+        logger.lifecycle("Successfully copied $copiedCount screenshots to VitePress documentation.")
     }
 }

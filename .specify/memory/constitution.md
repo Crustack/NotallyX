@@ -1,6 +1,6 @@
 <!--
 Sync Impact Report:
-- Version change: Unratified Template (0.0.0) → 1.0.0
+- Version change: 1.0.0 → 1.1.0 (Updated documentation website constraint from Docusaurus to VitePress under `/documentation`)
 - Principles defined:
   - Principle I: Compose-First UI & Zero XML (Initial Ratification)
   - Principle II: Feature-First MVI & The 4-File Feature Quad (Initial Ratification)
@@ -88,7 +88,7 @@ The following architectural boundaries and component baselines MUST be respected
 - **Dependency Injection**: Koin 4.x (`io.insert-koin`) utilizing the Koin Compiler Plugin (`viewModelOf`, `singleOf`).
 - **Database & Preferences**: Room 3 (`NotallyDatabase`) with KSP schema exports in `app/schemas/`, Jetpack DataStore (`UserPreferences`), and Google Tink AEAD encrypted DataStore (`SecurePreferences`).
 - **Media & Widgets**: Coil 3 for image loading, Jetpack Media3 for audio recording/playback (`AudioPlayService`), and Jetpack Glance for home screen widgets (`NoteWidget`).
-- **Documentation**: User and technical documentation MUST reside in the Docusaurus website under `/documentation` (`@documentation`).
+- **Documentation**: User and technical documentation MUST reside in the VitePress website under `/documentation` (`@documentation`).
 
 ## Development Workflow & Quality Gates
 
@@ -113,4 +113,4 @@ This Constitution acts as the supreme technical authority for the NotallyX codeb
   - **PATCH (x.y.Z)**: Non-semantic clarifications, wording improvements, or typo fixes.
 - **Compliance Review**: All architectural reviews, pull requests, and automated agent workflows MUST verify compliance with this Constitution and `AGENTS.md`.
 
-**Version**: 1.0.0 | **Ratified**: 2026-10-31 | **Last Amended**: 2026-10-31
+**Version**: 1.1.0 | **Ratified**: 2026-10-31 | **Last Amended**: 2026-12-11

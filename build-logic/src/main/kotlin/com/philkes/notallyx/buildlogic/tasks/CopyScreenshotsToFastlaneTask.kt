@@ -23,7 +23,9 @@ abstract class CopyScreenshotsToFastlaneTask : DefaultTask() {
         val screenshots = ScreenshotParser.parse(sourceDir)
 
         var copiedCount = 0
-        screenshots.forEach { screenshot ->
+        screenshots
+            .filterNot { it.baseName.startsWith("Hero_") }
+            .forEach { screenshot ->
             val fastlaneTargetDir =
                 File(fastlaneDir, "${screenshot.locale}/images/phoneScreenshots")
             fastlaneTargetDir.mkdirs()

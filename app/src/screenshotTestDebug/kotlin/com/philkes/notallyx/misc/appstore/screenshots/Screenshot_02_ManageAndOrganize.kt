@@ -11,7 +11,7 @@ import com.philkes.notallyx.feature.main.MainScreen
 import com.philkes.notallyx.feature.main.routes.NotesGridScreen
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 2. Alternatively also in a Grid */
 @AppStorePreview
@@ -19,7 +19,7 @@ import com.philkes.notallyx.misc.appstore.DeviceFrame
 @Composable
 fun `02_ManageAndOrganize`() {
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_alternatively_also_in_a_grid),
             screenContent = {
                 MainScreen(

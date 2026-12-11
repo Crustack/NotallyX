@@ -54,6 +54,7 @@ import com.philkes.notallyx.core.ui.extensions.exportedText
 import com.philkes.notallyx.core.ui.extensions.restartApplication
 import com.philkes.notallyx.core.ui.platform.AndroidPermissionChecker
 import com.philkes.notallyx.core.ui.platform.AppPermission
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.platform.PermissionChecker
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.CommonDao
@@ -843,9 +844,10 @@ class SettingsViewModel(
                 emitSideEffect(SettingsSideEffect.NavigateToSyncSettings)
             }
             SettingsAction.OpenDocumentation -> {
-                emitSideEffect(
-                    SettingsSideEffect.OpenBrowser("https://crustack.github.io/NotallyX")
-                )
+                emitSideEffect(SettingsSideEffect.OpenBrowser(DocsLinks.home))
+            }
+            is SettingsAction.OpenDocs -> {
+                emitSideEffect(SettingsSideEffect.OpenBrowser(action.url))
             }
             SettingsAction.OpenSourceCode -> {
                 emitSideEffect(
@@ -976,11 +978,7 @@ class SettingsViewModel(
                 negativeButtonText = app.getString(R.string.cancel),
                 neutralButtonText = app.getString(R.string.documentation),
                 onNeutralButtonClick = {
-                    emitSideEffect(
-                        SettingsSideEffect.OpenBrowser(
-                            "https://crustack.github.io/NotallyX/docs/features/backups#using-cloud-storagewebdav"
-                        )
-                    )
+                    emitSideEffect(SettingsSideEffect.OpenBrowser(DocsLinks.backupsWebdav))
                 },
                 onConfirm = {
                     _activeDialog.update { null }
@@ -1016,6 +1014,7 @@ class SettingsViewModel(
                 title = app.getString(R.string.choose_other_app),
                 items = iconListItems,
                 onItemClick = { onAction(SettingsAction.SelectImportOtherSource(it)) },
+                helpUrl = DocsLinks.importOtherApps,
             )
         }
     }

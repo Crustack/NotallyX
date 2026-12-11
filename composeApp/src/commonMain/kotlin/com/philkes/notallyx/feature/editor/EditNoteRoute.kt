@@ -32,6 +32,7 @@ import com.philkes.notallyx.core.ui.extensions.toggleBold
 import com.philkes.notallyx.core.ui.extensions.toggleItalic
 import com.philkes.notallyx.core.ui.extensions.toggleMonospace
 import com.philkes.notallyx.core.ui.extensions.toggleStrikethrough
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.platform.FilePicker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.data.dao.BaseNoteDao
@@ -71,6 +72,7 @@ import com.philkes.notallyx.note_duplicated
 import com.philkes.notallyx.open_externally
 import com.philkes.notallyx.save
 import com.philkes.notallyx.save_to_device
+import com.philkes.notallyx.swap_action
 import com.philkes.notallyx.text_file
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -128,6 +130,7 @@ fun EditNoteRoute(
     var pendingNoteLinkRange by remember(noteId) { mutableStateOf<TextRange?>(null) }
     var editVersion by remember(noteId) { mutableStateOf(0) }
 
+    val swapActionTitle = stringResource(Res.string.swap_action)
     val undoStack = remember(noteId) { mutableStateListOf<TextFieldValue>() }
     val redoStack = remember(noteId) { mutableStateListOf<TextFieldValue>() }
 
@@ -823,6 +826,8 @@ fun EditNoteRoute(
                             EditorBottomSheetState.ActionSelection(
                                 actions = EditorRouteHelpers.availableDesktopNoteActions(),
                                 oldAction = action.action,
+                                title = swapActionTitle,
+                                onHelpClick = { shareHandler?.openUrl(DocsLinks.editActions) },
                                 onActionSelected = { replacement ->
                                     onUpdatePreferences { prefs ->
                                         if (isBottom) {

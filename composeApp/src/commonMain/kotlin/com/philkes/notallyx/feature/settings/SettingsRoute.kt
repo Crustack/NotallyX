@@ -25,6 +25,8 @@ import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.preference.DefaultListNoteViewMode
 import com.philkes.notallyx.core.preference.ListItemSort
 import com.philkes.notallyx.core.preference.NotesView
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.settings
 import org.jetbrains.compose.resources.stringResource
@@ -40,6 +42,7 @@ fun SettingsRoute(
     onImportSettings: (() -> Unit)? = null,
     onOpenSyncSettings: (() -> Unit)? = null,
     syncStatusSubtitle: String? = null,
+    onOpenUrl: ((String) -> Unit)? = null,
     onBack: () -> Unit = {},
 ) {
     var preferences by remember(initialPreferences) { mutableStateOf(initialPreferences) }
@@ -206,6 +209,18 @@ fun SettingsRoute(
             is SettingsAction.OpenSyncSettings -> {
                 onOpenSyncSettings?.invoke()
             }
+            is SettingsAction.OpenDocumentation -> {
+                onOpenUrl?.invoke(DocsLinks.home)
+            }
+            is SettingsAction.OpenDocs -> {
+                onOpenUrl?.invoke(action.url)
+            }
+            is SettingsAction.OpenSourceCode -> {
+                onOpenUrl?.invoke("https://github.com/Crustack/NotallyX")
+            }
+            is SettingsAction.Donate -> {
+                onOpenUrl?.invoke("https://ko-fi.com/crustack")
+            }
             else -> {}
         }
     }
@@ -232,6 +247,11 @@ fun SettingsRoute(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    DocsHelpButton(
+                        onClick = { onAction(SettingsAction.OpenDocs(DocsLinks.settings)) }
+                    )
                 },
                 colors =
                     TopAppBarDefaults.topAppBarColors(

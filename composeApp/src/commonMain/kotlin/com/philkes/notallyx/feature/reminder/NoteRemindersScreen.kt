@@ -38,6 +38,7 @@ import com.philkes.notallyx.cancel
 import com.philkes.notallyx.continue_
 import com.philkes.notallyx.core.preference.DateFormat as PrefDateFormat
 import com.philkes.notallyx.core.preference.TimeFormat
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.dialog.ConfirmDialog
 import com.philkes.notallyx.core.ui.dialog.SelectionItem
 import com.philkes.notallyx.core.ui.dialog.SingleSelectionDialog
@@ -102,6 +103,7 @@ fun NoteRemindersScreen(
     onAction: (NoteRemindersAction) -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onHelpClick: (() -> Unit)? = null,
 ) {
     val repetitionStrings = rememberRepetitionStrings()
 
@@ -117,6 +119,7 @@ fun NoteRemindersScreen(
                         )
                     }
                 },
+                actions = { onHelpClick?.let { helpClick -> DocsHelpButton(onClick = helpClick) } },
             )
         },
         floatingActionButton = {

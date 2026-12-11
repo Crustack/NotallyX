@@ -64,6 +64,7 @@ import com.philkes.notallyx.archived
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.DesktopPathProvider
 import com.philkes.notallyx.core.preference.NotesView
+import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Folder
@@ -100,6 +101,7 @@ import com.philkes.notallyx.navigation.RemindersUpdatedResult
 import com.philkes.notallyx.navigation.rememberListDetailSceneStrategy
 import com.philkes.notallyx.navigation.rememberNavigationState
 import com.philkes.notallyx.notes
+import com.philkes.notallyx.open_documentation_failed
 import com.philkes.notallyx.reminders
 import com.philkes.notallyx.search
 import com.philkes.notallyx.settings
@@ -137,6 +139,17 @@ fun DesktopNavDisplay(
     val showMessage: (String) -> Unit =
         remember(scope, snackbarHostState) {
             { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
+        }
+    val openDocsFailedMessage = stringResource(Res.string.open_documentation_failed)
+    val openExternalUrl: (String) -> Unit =
+        remember(openDocsFailedMessage, showMessage) {
+            { url ->
+                val shareHandler = GlobalContext.getOrNull()?.getOrNull<ShareHandler>()
+                val opened = shareHandler?.openUrl(url) == true
+                if (!opened) {
+                    showMessage(openDocsFailedMessage)
+                }
+            }
         }
     val decodeImageDimensions: (java.io.File) -> Pair<Int, Int>? = remember {
         { file -> runCatching { ImageIO.read(file)?.let { it.width to it.height } }.getOrNull() }
@@ -381,6 +394,7 @@ fun DesktopNavDisplay(
                                 onLabelClick = { label ->
                                     navigator.navigate(NotallyNavKey.Search(initialLabel = label))
                                 },
+                                onOpenUrl = openExternalUrl,
                             )
                         }
 
@@ -395,6 +409,7 @@ fun DesktopNavDisplay(
                                     navigator.navigate(NotallyNavKey.EditList(noteId = it))
                                 },
                                 onOpenDrawer = { scope.launch { drawerState.open() } },
+                                onOpenUrl = openExternalUrl,
                             )
                         }
 
@@ -440,6 +455,7 @@ fun DesktopNavDisplay(
                                     navigator.navigate(NotallyNavKey.SyncSettings)
                                 },
                                 syncStatusSubtitle = syncSubtitle,
+                                onOpenUrl = openExternalUrl,
                                 onExportSettings = {
                                     scope.launch {
                                         val uri =
@@ -497,6 +513,7 @@ fun DesktopNavDisplay(
                                         )
                                     }
                                 },
+                                onOpenUrl = openExternalUrl,
                             )
                         }
 
@@ -654,6 +671,7 @@ fun DesktopNavDisplay(
                                     resultBus.sendResult(RemindersUpdatedResult(updatedNoteId))
                                 },
                                 onBackClick = { navigator.goBack() },
+                                onOpenUrl = openExternalUrl,
                             )
                         }
 

@@ -27,7 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.Folder
@@ -47,6 +49,7 @@ fun RemindersRoute(
     modifier: Modifier = Modifier,
     displayConfig: NoteCardDisplayConfig = NoteCardDisplayConfig(),
     onOpenDrawer: () -> Unit = {},
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val notes by noteDao.getByFolder(Folder.NOTES).collectAsState(initial = emptyList())
     var filterMode by remember { mutableStateOf(FilterOptions.UPCOMING) }
@@ -104,6 +107,11 @@ fun RemindersRoute(
                             text = stringResource(Res.string.reminders),
                             style = MaterialTheme.typography.titleLarge,
                         )
+                    }
+                },
+                actions = {
+                    onOpenUrl?.let { open ->
+                        DocsHelpButton(onClick = { open(DocsLinks.reminders) })
                     }
                 },
                 colors =

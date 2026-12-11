@@ -20,7 +20,7 @@ import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.EditNoteState
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 3. Keep track of your task lists */
 @AppStorePreview
@@ -34,7 +34,7 @@ fun `03_TaskLists`() {
     val contentColor = contentColorFor(noteColor)
 
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_task_lists),
             statusBarColor = noteColor,
             statusBarContentColor = contentColor,

@@ -32,12 +32,12 @@ class ScreenshotsPlugin : Plugin<Project> {
                 ) {
                     group = "documentation"
                     description =
-                        "Copies screenshotTest images to Docusaurus documentation phoneScreenshots."
+                        "Copies screenshotTest images to VitePress documentation generated Android screenshots."
                     dependsOn(updateScreenshotsTask)
                     sourceDirectory.set(layout.projectDirectory.dir("src/screenshotTestDebug"))
                     documentationDirectory.set(
                         rootProject.layout.projectDirectory.dir(
-                            "documentation/static/img/phoneScreenshots"
+                            "documentation/public/generated/screenshots/android"
                         )
                     )
                 }

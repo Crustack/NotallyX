@@ -11,7 +11,7 @@ import com.philkes.notallyx.feature.main.MainScreen
 import com.philkes.notallyx.feature.main.routes.NotesGridScreen
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 1. Manage and organize all your notes */
 @AppStorePreview
@@ -19,7 +19,7 @@ import com.philkes.notallyx.misc.appstore.DeviceFrame
 @Composable
 fun `01_ManageAndOrganize`() {
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_manage_and_organize),
             screenContent = {
                 MainScreen(

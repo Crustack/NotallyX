@@ -60,6 +60,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.cancel
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.save
@@ -150,6 +151,7 @@ fun SyncSettingsScreen(
                         )
                     }
                 },
+                actions = { DocsHelpButton(onClick = { onAction(SyncSettingsAction.OpenDocs) }) },
             )
         },
     ) { innerPadding ->

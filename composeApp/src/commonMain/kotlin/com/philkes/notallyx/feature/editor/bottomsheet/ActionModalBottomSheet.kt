@@ -30,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.reset_settings
 import com.philkes.notallyx.undo
 import org.jetbrains.compose.resources.painterResource
@@ -41,6 +42,7 @@ fun ActionBottomSheetContent(
     modifier: Modifier = Modifier,
     title: String? = null,
     onReset: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
     onDismissRequest: () -> Unit = {},
 ) {
@@ -69,6 +71,7 @@ fun ActionBottomSheetContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                onHelpClick?.let { helpClick -> DocsHelpButton(onClick = helpClick) }
                 onReset?.let { reset ->
                     IconButton(onClick = { reset() }) {
                         Icon(
@@ -133,6 +136,7 @@ fun ActionModalBottomSheet(
     modifier: Modifier = Modifier,
     title: String? = null,
     onReset: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onDismissRequest: () -> Unit,
@@ -147,6 +151,7 @@ fun ActionModalBottomSheet(
             actions = actions,
             title = title,
             onReset = onReset,
+            onHelpClick = onHelpClick,
             backgroundColor = backgroundColor,
             onDismissRequest = onDismissRequest,
         )
@@ -160,6 +165,7 @@ fun ActionBottomSheet(
     modifier: Modifier = Modifier,
     title: String? = null,
     onReset: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     onDismissRequest: () -> Unit,
@@ -169,6 +175,7 @@ fun ActionBottomSheet(
         modifier = modifier,
         title = title,
         onReset = onReset,
+        onHelpClick = onHelpClick,
         backgroundColor = backgroundColor,
         sheetState = sheetState,
         onDismissRequest = onDismissRequest,

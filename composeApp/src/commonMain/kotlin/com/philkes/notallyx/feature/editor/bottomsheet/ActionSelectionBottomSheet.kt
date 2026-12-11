@@ -25,6 +25,7 @@ fun ActionSelectionBottomSheet(
     type: Type = Type.NOTE,
     title: String? = null,
     onReset: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
     backgroundColor: Color? = null,
     onDismissRequest: () -> Unit = {},
 ) {
@@ -52,6 +53,7 @@ fun ActionSelectionBottomSheet(
         modifier = modifier,
         title = title,
         onReset = onReset,
+        onHelpClick = onHelpClick,
         backgroundColor = backgroundColor,
         onDismissRequest = onDismissRequest,
     )

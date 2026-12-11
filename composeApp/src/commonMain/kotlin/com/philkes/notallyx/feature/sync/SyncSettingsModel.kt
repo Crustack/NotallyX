@@ -111,6 +111,8 @@ sealed interface SyncSettingsAction {
     data object DismissDialog : SyncSettingsAction
 
     data object BackClicked : SyncSettingsAction
+
+    data object OpenDocs : SyncSettingsAction
 }
 
 sealed interface SyncSettingsSideEffect {
@@ -121,4 +123,6 @@ sealed interface SyncSettingsSideEffect {
     data class ShowSyncError(val error: SyncError) : SyncSettingsSideEffect
 
     data object ShowTestConnectionSuccess : SyncSettingsSideEffect
+
+    data class OpenBrowser(val url: String) : SyncSettingsSideEffect
 }

@@ -37,6 +37,9 @@ import com.philkes.notallyx.core.ui.dialog.ListDialog
 import com.philkes.notallyx.core.ui.dialog.ProgressDialog
 import com.philkes.notallyx.core.ui.dialog.TriStateMultiChoiceDialog
 import com.philkes.notallyx.core.ui.dialog.color.ColorPickerDialog
+import com.philkes.notallyx.core.ui.extensions.showToast
+import com.philkes.notallyx.core.ui.platform.AndroidShareHandler
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
@@ -581,6 +584,12 @@ fun NotallyApp(
                                 pendingCallback.value = onPicked
                                 folderPickerLauncher.launch(null)
                             },
+                            onOpenUrl = { url ->
+                                val opened = AndroidShareHandler(activity).openUrl(url)
+                                if (!opened) {
+                                    activity.showToast(R.string.open_documentation_failed)
+                                }
+                            },
                         )
                     }
 
@@ -878,6 +887,20 @@ fun NotallyApp(
                     if (activeScreenKey is NotallyNavKey.Labels) {
                         { labelsViewModel.showAddDialog() }
                     } else null,
+                onHelpClick =
+                    when (activeScreenKey) {
+                        is NotallyNavKey.Settings -> DocsLinks.settings
+                        is NotallyNavKey.Labels -> DocsLinks.labels
+                        is NotallyNavKey.Reminders -> DocsLinks.reminders
+                        else -> null
+                    }?.let { docsUrl ->
+                        {
+                            val opened = AndroidShareHandler(activity).openUrl(docsUrl)
+                            if (!opened) {
+                                activity.showToast(R.string.open_documentation_failed)
+                            }
+                        }
+                    },
                 actionModeListener = actionModeListener,
                 modifier = modifier,
             ) {

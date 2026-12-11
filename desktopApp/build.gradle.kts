@@ -128,6 +128,29 @@ tasks.register("verifyDesktopBuild") {
     dependsOn(tasks.named("desktopTest"), tasks.named("desktopJar"), tasks.named("assemble"))
 }
 
+tasks.register<Test>("copyDesktopScreenshotsToDocumentation") {
+    group = "documentation"
+    description =
+        "Generates promotional Desktop screenshots into VitePress documentation generated/screenshots/desktop."
+    val desktopTestTask = tasks.named<Test>("desktopTest")
+    testClassesDirs = desktopTestTask.get().testClassesDirs
+    classpath = desktopTestTask.get().classpath
+    filter {
+        includeTestsMatching(
+            "com.philkes.notallyx.desktop.screenshot.DesktopDocsScreenshotGeneratorTest"
+        )
+    }
+    systemProperty(
+        "notallyx.desktop.screenshots.outputDir",
+        rootProject.file("documentation/public/generated/screenshots/desktop").absolutePath,
+    )
+    systemProperty(
+        "notallyx.android.hero.screenshots.outputDir",
+        rootProject.file("documentation/public/generated/screenshots/android").absolutePath,
+    )
+    outputs.upToDateWhen { false }
+}
+
 configurations
     .matching { it.name.contains("Desktop") || it.name.contains("desktop") }
     .configureEach {

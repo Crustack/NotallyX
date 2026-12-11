@@ -23,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.R
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 
 @Composable
@@ -32,11 +33,20 @@ actual fun IconListDialog(
     onDismissRequest: () -> Unit,
     onItemClick: (index: Int) -> Unit,
     modifier: Modifier,
+    onHelpClick: (() -> Unit)?,
 ) {
     AlertDialog(
         modifier = modifier,
         onDismissRequest = onDismissRequest,
-        title = { Text(text = title) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = title, modifier = Modifier.weight(1f))
+                onHelpClick?.let { helpClick -> DocsHelpButton(onClick = helpClick) }
+            }
+        },
         text = {
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
                 itemsIndexed(items, key = { index, item -> "${item.iconResId}_$index" }) {

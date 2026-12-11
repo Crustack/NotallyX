@@ -101,6 +101,7 @@ sealed interface EditorBottomSheetState {
         val oldAction: EditAction,
         val title: String? = null,
         val onReset: (() -> Unit)? = null,
+        val onHelpClick: (() -> Unit)? = null,
         val onActionSelected: (EditAction) -> Unit,
     ) : EditorBottomSheetState
 
@@ -108,5 +109,6 @@ sealed interface EditorBottomSheetState {
         val actions: List<ActionItem>,
         val title: String? = null,
         val onReset: (() -> Unit)? = null,
+        val onHelpClick: (() -> Unit)? = null,
     ) : EditorBottomSheetState
 }

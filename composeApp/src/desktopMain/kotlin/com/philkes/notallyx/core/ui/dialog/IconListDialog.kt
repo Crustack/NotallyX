@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.cancel
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.database
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -32,11 +33,20 @@ actual fun IconListDialog(
     onDismissRequest: () -> Unit,
     onItemClick: (index: Int) -> Unit,
     modifier: Modifier,
+    onHelpClick: (() -> Unit)?,
 ) {
     AlertDialog(
         modifier = modifier,
         onDismissRequest = onDismissRequest,
-        title = { Text(text = title) },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = title, modifier = Modifier.weight(1f))
+                onHelpClick?.let { helpClick -> DocsHelpButton(onClick = helpClick) }
+            }
+        },
         text = {
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
                 itemsIndexed(items, key = { index, item -> "${item.text}_$index" }) { index, item ->

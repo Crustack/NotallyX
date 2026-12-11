@@ -131,6 +131,7 @@ sealed interface SettingsDialogState {
         val title: String,
         val items: List<IconListItem>,
         val onItemClick: (Int) -> Unit,
+        val helpUrl: String? = null,
     ) : SettingsDialogState
 
     data class ListSelection(
@@ -372,6 +373,8 @@ sealed interface SettingsAction {
     data object ShowCrashesDialog : SettingsAction
 
     data object OpenDocumentation : SettingsAction
+
+    data class OpenDocs(val url: String) : SettingsAction
 
     data object OpenSourceCode : SettingsAction
 }

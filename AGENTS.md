@@ -55,7 +55,7 @@
 - **Type Converters**: `Converters.kt` converts complex models (spans, attachments, folders, reminders, labels) to/from JSON strings using `kotlinx.serialization.json`.
 
 ### App Documentation
-- **Docusaurus Website**: App user and developer documentation is located in `@documentation` (`/documentation`). It is a Docusaurus website containing feature guides, setup instructions, FAQs, settings, security & privacy details, and contribution docs.
+- **VitePress Website**: App user and developer documentation is located in `@documentation` (`/documentation`). It is a VitePress website containing installation guides, feature docs with Android/Desktop platform badges, FAQs, settings, security & privacy details, and contribution docs.
 
 ---
 
@@ -90,7 +90,7 @@ NotallyX/
 │       └── androidTest/                               # Instrumented UI tests
 ├── test-lib/                                          # Shared test utilities (UiTestBase, UiUtils, Fakes)
 ├── build-logic/                                       # Gradle convention plugins (Kotlin, Compose, Localization, ktfmt)
-├── documentation/                                     # Docusaurus website for app documentation (@documentation)
+├── documentation/                                     # VitePress website for app documentation (@documentation)
 ├── build.gradle.kts                                   # Root build configuration
 └── settings.gradle.kts                                # Project & repository settings
 ```

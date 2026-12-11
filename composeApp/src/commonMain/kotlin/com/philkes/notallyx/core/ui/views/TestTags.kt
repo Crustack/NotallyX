@@ -95,4 +95,10 @@ object TestTags {
     const val EDITOR_READ_ONLY_BANNER = "EditorReadOnlyBanner"
     const val ADD_SHEET_ATTACH_AUDIO = "AddSheetAttachAudio"
     const val ADD_SHEET_RECORD_AUDIO = "AddSheetRecordAudio"
+
+    // Contextual Documentation Help Buttons
+    const val DOCS_HELP_BUTTON = "DocsHelpButton"
+    const val SETTINGS_SYNC_HELP_BUTTON = "SettingsSyncHelpButton"
+    const val SETTINGS_BACKUP_HELP_BUTTON = "SettingsBackupHelpButton"
+    const val SETTINGS_SECURITY_HELP_BUTTON = "SettingsSecurityHelpButton"
 }

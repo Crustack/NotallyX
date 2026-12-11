@@ -23,7 +23,7 @@ import com.philkes.notallyx.feature.editor.screens.EditNoteScreen
 import com.philkes.notallyx.feature.editor.screens.EditNoteState
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 4. Format your rich text notes */
 @AppStorePreview
@@ -39,7 +39,7 @@ fun `04_RichText`() {
     val annotated = formattingNote.body.toAnnotatedString(formattingNote.spans)
 
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_rich_text),
             statusBarColor = noteColor,
             statusBarContentColor = contentColor,

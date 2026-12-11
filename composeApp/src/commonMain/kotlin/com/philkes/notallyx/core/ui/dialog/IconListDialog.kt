@@ -10,4 +10,5 @@ expect fun IconListDialog(
     onDismissRequest: () -> Unit,
     onItemClick: (index: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onHelpClick: (() -> Unit)? = null,
 )

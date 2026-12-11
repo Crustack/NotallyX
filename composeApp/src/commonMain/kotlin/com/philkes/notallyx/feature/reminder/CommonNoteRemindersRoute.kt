@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.philkes.notallyx.core.preference.DateFormat
 import com.philkes.notallyx.core.preference.TimeFormat
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Repetition
@@ -30,6 +31,7 @@ fun CommonNoteRemindersRoute(
     onRemindersUpdated: (Long) -> Unit,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val reminders = remember(noteId) { mutableStateListOf<Reminder>() }
@@ -275,6 +277,7 @@ fun CommonNoteRemindersRoute(
             }
         },
         onBackClick = onBackClick,
+        onHelpClick = onOpenUrl?.let { open -> { open(DocsLinks.reminders) } },
         modifier = modifier,
     )
 }

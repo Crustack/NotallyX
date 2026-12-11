@@ -7,6 +7,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.philkes.notallyx.R
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.ui.extensions.showToast
+import com.philkes.notallyx.core.ui.platform.AndroidShareHandler
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.feature.editor.EditorBottomSheetState
 import com.philkes.notallyx.feature.editor.NoteModel
@@ -49,6 +52,12 @@ fun openActionSelectionBottomSheet(
             actions = selectableActions,
             oldAction = action,
             title = context.getString(R.string.swap_action),
+            onHelpClick = {
+                val opened = AndroidShareHandler(context).openUrl(DocsLinks.editActions)
+                if (!opened) {
+                    context.showToast(R.string.open_documentation_failed)
+                }
+            },
             onReset = {
                 if (isTopAction) {
                     preferences.editNoteActivityTopActions.save(

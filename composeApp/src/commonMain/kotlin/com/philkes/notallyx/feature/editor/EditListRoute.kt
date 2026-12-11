@@ -22,6 +22,7 @@ import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.EditListAction as PrefEditListAction
 import com.philkes.notallyx.core.preference.ListItemSort
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.platform.FilePicker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.data.dao.BaseNoteDao
@@ -57,6 +58,7 @@ import com.philkes.notallyx.note_duplicated
 import com.philkes.notallyx.open_externally
 import com.philkes.notallyx.save
 import com.philkes.notallyx.save_to_device
+import com.philkes.notallyx.swap_action
 import com.philkes.notallyx.text_file
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -117,6 +119,7 @@ fun EditListRoute(
     val copiedMsg = stringResource(Res.string.copied_to_clipboard)
     val duplicatedMsg = stringResource(Res.string.note_duplicated)
     val missingAttachmentMsg = stringResource(Res.string.missing_attachment_file)
+    val swapActionTitle = stringResource(Res.string.swap_action)
 
     val imagesRoot =
         remember(pathProvider) {
@@ -645,6 +648,8 @@ fun EditListRoute(
                             EditorBottomSheetState.ActionSelection(
                                 actions = EditorRouteHelpers.availableDesktopListActions(),
                                 oldAction = action.action,
+                                title = swapActionTitle,
+                                onHelpClick = { shareHandler?.openUrl(DocsLinks.editActions) },
                                 onActionSelected = { replacement ->
                                     onUpdatePreferences { prefs ->
                                         if (isBottom) {

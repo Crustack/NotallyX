@@ -16,6 +16,7 @@ fun SyncSettingsRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onPickLocalFolder: ((onPicked: (uri: String, displayName: String) -> Unit) -> Unit)? = null,
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val viewModel =
         remember(syncCoordinator, securePreferencesStore) {
@@ -40,6 +41,7 @@ fun SyncSettingsRoute(
                 }
                 is SyncSettingsSideEffect.ShowSyncError -> Unit
                 is SyncSettingsSideEffect.ShowTestConnectionSuccess -> Unit
+                is SyncSettingsSideEffect.OpenBrowser -> onOpenUrl?.invoke(effect.url)
             }
         }
     }

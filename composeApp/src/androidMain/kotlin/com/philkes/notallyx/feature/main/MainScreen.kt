@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.R
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Folder
@@ -246,6 +247,7 @@ fun MainScreen(
     onMakeListClick: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     onAddClick: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
     actionModeListener: ActionModeListener = object : ActionModeListener {},
     content: @Composable () -> Unit = {},
 ) {
@@ -315,6 +317,9 @@ fun MainScreen(
                                             contentDescription = stringResource(R.string.add_label),
                                         )
                                     }
+                                }
+                                if (onHelpClick != null) {
+                                    DocsHelpButton(onClick = onHelpClick)
                                 }
                                 if (showSearchOption) {
                                     IconButton(

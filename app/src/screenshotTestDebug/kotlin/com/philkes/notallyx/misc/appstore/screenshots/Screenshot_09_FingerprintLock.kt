@@ -20,7 +20,7 @@ import com.philkes.notallyx.feature.settings.SettingsScreen
 import com.philkes.notallyx.feature.settings.SettingsUiState
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.BiometricPromptBottomSheet
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 import com.philkes.notallyx.navigation.NotallyNavKey
 
 /** 9. Lock your notes via Fingerprint */
@@ -30,7 +30,7 @@ import com.philkes.notallyx.navigation.NotallyNavKey
 fun `09_FingerprintLock`() {
     NotallyXTheme {
         val backgroundColor = Color.Black.copy(alpha = 0.4f)
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_fingerprint_lock),
             statusBarColor = backgroundColor,
             screenContent = {

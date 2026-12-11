@@ -21,7 +21,7 @@ import com.philkes.notallyx.feature.editor.screens.EditNoteScreen
 import com.philkes.notallyx.feature.editor.screens.EditNoteState
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 5. Enhance your notes with images and files */
 @AppStorePreview
@@ -35,7 +35,7 @@ fun `05_ImagesAndFiles`() {
     val contentColor = contentColorFor(noteColor)
 
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_images_and_files),
             statusBarColor = noteColor,
             statusBarContentColor = contentColor,

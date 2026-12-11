@@ -12,7 +12,7 @@ import com.philkes.notallyx.feature.reminder.FilterOptions
 import com.philkes.notallyx.feature.reminder.RemindersScreen
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 import com.philkes.notallyx.navigation.NotallyNavKey
 
 /** 7. Set reminders for important notes */
@@ -21,7 +21,7 @@ import com.philkes.notallyx.navigation.NotallyNavKey
 @Composable
 fun `07_Reminders`() {
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_reminders),
             screenContent = {
                 MainScreen(

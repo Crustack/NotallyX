@@ -351,6 +351,7 @@ fun EditorBottomSheets(
                 oldAction = sheetState.oldAction,
                 title = sheetState.title,
                 onReset = sheetState.onReset,
+                onHelpClick = sheetState.onHelpClick,
                 backgroundColor = backgroundColor,
                 pinned = pinned,
                 viewMode = viewMode,
@@ -368,6 +369,7 @@ fun EditorBottomSheets(
                 actions = sheetState.actions,
                 title = sheetState.title,
                 onReset = sheetState.onReset,
+                onHelpClick = sheetState.onHelpClick,
                 backgroundColor = backgroundColor,
                 onDismissRequest = { onDismissRequest(sheetState) },
             )

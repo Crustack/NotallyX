@@ -37,7 +37,7 @@ import com.philkes.notallyx.app.R as AppR
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.misc.appstore.AppStorePreview
 import com.philkes.notallyx.misc.appstore.AppStoreSampleData
-import com.philkes.notallyx.misc.appstore.DeviceFrame
+import com.philkes.notallyx.misc.appstore.InDeviceScreenshot
 
 /** 6. Display notes as widgets */
 @AppStorePreview
@@ -45,7 +45,7 @@ import com.philkes.notallyx.misc.appstore.DeviceFrame
 @Composable
 fun `06_Widgets`() {
     NotallyXTheme {
-        DeviceFrame(
+        InDeviceScreenshot(
             title = stringResource(AppR.string.store_headline_widgets),
             statusBarColor = Color(0xFF0F0F19),
             statusBarContentColor = Color.White,

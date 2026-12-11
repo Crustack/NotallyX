@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.add_label
 import com.philkes.notallyx.back
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.CommonDao
 import com.philkes.notallyx.data.dao.LabelDao
@@ -54,6 +56,7 @@ fun LabelsRoute(
     commonDao: CommonDao? = null,
     onBack: () -> Unit = {},
     onLabelClick: (String) -> Unit = {},
+    onOpenUrl: ((String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -102,6 +105,9 @@ fun LabelsRoute(
                             contentDescription = stringResource(Res.string.back),
                         )
                     }
+                },
+                actions = {
+                    onOpenUrl?.let { open -> DocsHelpButton(onClick = { open(DocsLinks.labels) }) }
                 },
                 colors =
                     TopAppBarDefaults.topAppBarColors(

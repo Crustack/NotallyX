@@ -66,6 +66,7 @@ import com.philkes.notallyx.core.preference.PeriodicBackup.Companion.BACKUP_PERI
 import com.philkes.notallyx.core.preference.SortDirection
 import com.philkes.notallyx.core.preference.Theme
 import com.philkes.notallyx.core.preference.TimeFormat
+import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.components.SectionHeaderItem
 import com.philkes.notallyx.core.ui.dialog.ConfirmDialog
 import com.philkes.notallyx.core.ui.dialog.IconListDialog
@@ -74,6 +75,7 @@ import com.philkes.notallyx.core.ui.dialog.ProgressDialog
 import com.philkes.notallyx.core.ui.dialog.SelectionItem
 import com.philkes.notallyx.core.ui.dialog.SingleSelectionDialog
 import com.philkes.notallyx.core.ui.dialog.TextInputDialog
+import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.count
@@ -400,7 +402,15 @@ private fun SettingsBackupSection(
         state.periodicBackups.periodInDays > 0 && state.backupsFolder != EMPTY_PATH
 
     Column(modifier = modifier) {
-        SectionHeaderItem(title = stringResource(Res.string.backup))
+        SectionHeaderItem(
+            title = stringResource(Res.string.backup),
+            trailingContent = {
+                DocsHelpButton(
+                    onClick = { onAction(SettingsAction.OpenDocs(DocsLinks.backups)) },
+                    testTag = TestTags.SETTINGS_BACKUP_HELP_BUTTON,
+                )
+            },
+        )
         PreferenceRow(
             title = stringResource(Res.string.import_backup),
             onClick = { onAction(SettingsAction.RequestImportBackup) },
@@ -491,7 +501,15 @@ private fun SettingsSecuritySection(
         }
 
     Column(modifier = modifier) {
-        SectionHeaderItem(title = stringResource(Res.string.security))
+        SectionHeaderItem(
+            title = stringResource(Res.string.security),
+            trailingContent = {
+                DocsHelpButton(
+                    onClick = { onAction(SettingsAction.OpenDocs(DocsLinks.securityPrivacy)) },
+                    testTag = TestTags.SETTINGS_SECURITY_HELP_BUTTON,
+                )
+            },
+        )
         if (isBiometricsAvailable) {
             PreferenceRow(
                 modifier = Modifier.testTag(TestTags.SETTINGS_BIOMETRIC_LOCK),
@@ -609,7 +627,15 @@ fun SettingsScreen(
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
         SettingsContentDensitySection(state = state.preferences, onAction = onAction)
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        SectionHeaderItem(title = stringResource(Res.string.sync))
+        SectionHeaderItem(
+            title = stringResource(Res.string.sync),
+            trailingContent = {
+                DocsHelpButton(
+                    onClick = { onAction(SettingsAction.OpenDocs(DocsLinks.sync)) },
+                    testTag = TestTags.SETTINGS_SYNC_HELP_BUTTON,
+                )
+            },
+        )
         PreferenceRow(
             title = stringResource(Res.string.sync),
             value = state.syncStatusSubtitle ?: stringResource(Res.string.sync_status_disabled),
@@ -702,6 +728,8 @@ fun SettingsScreen(
                 items = dialogState.items,
                 onDismissRequest = { onAction(SettingsAction.DismissDialog) },
                 onItemClick = dialogState.onItemClick,
+                onHelpClick =
+                    dialogState.helpUrl?.let { url -> { onAction(SettingsAction.OpenDocs(url)) } },
             )
         }
         is SettingsDialogState.ListSelection -> {
