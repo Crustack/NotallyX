@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 interface SyncCoordinator {
     val status: StateFlow<SyncStatus>
@@ -29,6 +30,17 @@ interface SyncCoordinator {
     fun stopObservingDatabase()
 
     suspend fun testConnection(credentials: WebDavCredentials): Result<Unit>
+
+    suspend fun listRemoteFolders(
+        credentials: WebDavCredentials,
+        path: String,
+    ): Result<List<String>> = Result.success(emptyList())
+
+    suspend fun createRemoteFolder(
+        credentials: WebDavCredentials,
+        parentPath: String,
+        folderName: String,
+    ): Result<String> = Result.failure(SyncException(SyncError.Unexpected("Not supported")))
 
     suspend fun saveConfiguration(
         credentials: WebDavCredentials,
@@ -138,6 +150,44 @@ class DefaultSyncCoordinator(
         return webDavClient.testConnection(credentials)
     }
 
+    override suspend fun listRemoteFolders(
+        credentials: WebDavCredentials,
+        path: String,
+    ): Result<List<String>> =
+        withContext(Dispatchers.IO) {
+            val normalizedPath = SyncConfig.normalizeRemotePath(path)
+            webDavClient.listResources(credentials.copy(remoteBasePath = normalizedPath), "").map {
+                resources ->
+                resources.filter { it.isCollection }.map { it.name }.sortedBy { it.lowercase() }
+            }
+        }
+
+    override suspend fun createRemoteFolder(
+        credentials: WebDavCredentials,
+        parentPath: String,
+        folderName: String,
+    ): Result<String> =
+        withContext(Dispatchers.IO) {
+            val cleanName = folderName.trim()
+            if (
+                cleanName.isEmpty() ||
+                    cleanName == "." ||
+                    cleanName == ".." ||
+                    cleanName.contains('/') ||
+                    cleanName.contains('\\')
+            ) {
+                return@withContext Result.failure(
+                    SyncException(SyncError.InvalidUrl, "Invalid folder name")
+                )
+            }
+            val normalizedParent = SyncConfig.normalizeRemotePath(parentPath)
+            val newPath =
+                if (normalizedParent.isEmpty()) "/$cleanName" else "$normalizedParent/$cleanName"
+            webDavClient
+                .ensureCollection(credentials.copy(remoteBasePath = normalizedParent), cleanName)
+                .map { newPath }
+        }
+
     override suspend fun saveConfiguration(
         credentials: WebDavCredentials,
         encryptionEnabled: Boolean,
@@ -146,76 +196,88 @@ class DefaultSyncCoordinator(
         syncIntervalMinutes: Int,
         enableSync: Boolean,
         localFolderDisplayName: String,
-    ): Result<Unit> {
-        val currentSecrets = securePreferencesStore.dataStore.data.first()
-        val effectivePassword =
-            if (credentials.backendType == SyncBackendType.WEBDAV) {
-                credentials.password.ifEmpty { currentSecrets.syncPassword }
-            } else {
-                ""
+    ): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val currentSecrets = runCatching {
+                    securePreferencesStore.dataStore.data.first()
+                }
+                    .getOrNull()
+                val effectivePassword =
+                    when (credentials.backendType) {
+                        SyncBackendType.WEBDAV ->
+                            credentials.password.ifEmpty { currentSecrets?.syncPassword.orEmpty() }
+                        SyncBackendType.SMB ->
+                            if (credentials.username.isBlank() && credentials.password.isEmpty()) ""
+                            else
+                                credentials.password.ifEmpty {
+                                    currentSecrets?.syncPassword.orEmpty()
+                                }
+                        SyncBackendType.LOCAL_FOLDER -> ""
+                    }
+                val effectiveEncryptionEnabled = encryptionEnabled && encryptionFeatureEnabled
+                val effectivePassphrase =
+                    if (effectiveEncryptionEnabled) {
+                        encryptionPassphrase.ifEmpty { currentSecrets?.syncPassphrase.orEmpty() }
+                    } else {
+                        ""
+                    }
+
+                if (effectiveEncryptionEnabled && effectivePassphrase.isBlank()) {
+                    throw SyncException(SyncError.PassphraseRequired)
+                }
+
+                val effectiveCreds = credentials.copy(password = effectivePassword)
+                webDavClient.testConnection(effectiveCreds).getOrThrow()
+
+                securePreferencesStore.dataStore.updateData { prefs ->
+                    prefs.copy(
+                        syncPassword = effectivePassword,
+                        syncPassphrase = effectivePassphrase,
+                    )
+                }
+                activeEngine?.clearCachedKey()
+
+                configStore.update { current ->
+                    current.copy(
+                        backendType = effectiveCreds.backendType,
+                        enabled = enableSync,
+                        serverUrl = effectiveCreds.serverUrl,
+                        smbShareName = effectiveCreds.smbShareName,
+                        smbDomain = effectiveCreds.smbDomain,
+                        remoteBasePath = effectiveCreds.remoteBasePath,
+                        localFolderUri = effectiveCreds.localFolderUri,
+                        localFolderDisplayName =
+                            localFolderDisplayName.ifBlank { effectiveCreds.localFolderUri },
+                        username = effectiveCreds.username,
+                        allowInsecureHttp = effectiveCreds.allowInsecureHttp,
+                        encryptionEnabled = effectiveEncryptionEnabled,
+                        autoSyncEnabled = autoSyncEnabled,
+                        syncIntervalMinutes = syncIntervalMinutes,
+                        lastSyncError = null,
+                    )
+                }
+
+                if (enableSync && autoSyncEnabled && syncIntervalMinutes > 0) {
+                    backgroundScheduler.schedulePeriodicSync(syncIntervalMinutes)
+                } else {
+                    backgroundScheduler.cancelPeriodicSync()
+                }
+
+                if (enableSync) {
+                    if (observerJob?.isActive != true) {
+                        startObservingDatabase()
+                    }
+                    _status.value =
+                        SyncStatus.Idle(
+                            lastSyncTimestamp = configStore.config.value.lastSyncTimestamp,
+                            lastConflictCount = configStore.config.value.lastConflictCount,
+                        )
+                } else {
+                    _status.value = SyncStatus.Disabled
+                }
             }
-        val effectiveEncryptionEnabled = encryptionEnabled && encryptionFeatureEnabled
-        val effectivePassphrase =
-            if (effectiveEncryptionEnabled) {
-                encryptionPassphrase.ifEmpty { currentSecrets.syncPassphrase }
-            } else {
-                ""
-            }
-
-        if (effectiveEncryptionEnabled && effectivePassphrase.isBlank()) {
-            return Result.failure(SyncException(SyncError.PassphraseRequired))
         }
-
-        val effectiveCreds = credentials.copy(password = effectivePassword)
-        val testRes = webDavClient.testConnection(effectiveCreds)
-        if (testRes.isFailure) {
-            return testRes
-        }
-
-        securePreferencesStore.dataStore.updateData { prefs ->
-            prefs.copy(
-                syncPassword = effectivePassword,
-                syncPassphrase = effectivePassphrase,
-            )
-        }
-        activeEngine?.clearCachedKey()
-
-        configStore.update { current ->
-            current.copy(
-                backendType = effectiveCreds.backendType,
-                enabled = enableSync,
-                serverUrl = effectiveCreds.serverUrl,
-                remoteBasePath = effectiveCreds.remoteBasePath,
-                localFolderUri = effectiveCreds.localFolderUri,
-                localFolderDisplayName =
-                    localFolderDisplayName.ifBlank { effectiveCreds.localFolderUri },
-                username = effectiveCreds.username,
-                allowInsecureHttp = effectiveCreds.allowInsecureHttp,
-                encryptionEnabled = effectiveEncryptionEnabled,
-                autoSyncEnabled = autoSyncEnabled,
-                syncIntervalMinutes = syncIntervalMinutes,
-                lastSyncError = null,
-            )
-        }
-
-        if (enableSync && autoSyncEnabled && syncIntervalMinutes > 0) {
-            backgroundScheduler.schedulePeriodicSync(syncIntervalMinutes)
-        } else {
-            backgroundScheduler.cancelPeriodicSync()
-        }
-
-        if (enableSync) {
-            _status.value =
-                SyncStatus.Idle(
-                    lastSyncTimestamp = configStore.config.value.lastSyncTimestamp,
-                    lastConflictCount = configStore.config.value.lastConflictCount,
-                )
-        } else {
-            _status.value = SyncStatus.Disabled
-        }
-
-        return Result.success(Unit)
-    }
 
     override suspend fun syncNow(): Result<SyncSummary> {
         val cfg = configStore.config.value
@@ -225,7 +287,8 @@ class DefaultSyncCoordinator(
         }
 
         if (
-            cfg.backendType == SyncBackendType.WEBDAV && !backgroundScheduler.isNetworkAvailable()
+            (cfg.backendType == SyncBackendType.WEBDAV || cfg.backendType == SyncBackendType.SMB) &&
+                !backgroundScheduler.isNetworkAvailable()
         ) {
             _status.value = SyncStatus.Offline(lastSyncTimestamp = cfg.lastSyncTimestamp)
             return Result.failure(SyncException(SyncError.NetworkUnavailable))
@@ -317,8 +380,16 @@ class DefaultSyncCoordinator(
         val cfg = configStore.config.value
         if (enabled && cfg.autoSyncEnabled && cfg.syncIntervalMinutes > 0) {
             backgroundScheduler.schedulePeriodicSync(cfg.syncIntervalMinutes)
+            if (observerJob?.isActive != true) {
+                startObservingDatabase()
+            }
             _status.value = SyncStatus.Idle(cfg.lastSyncTimestamp, cfg.lastConflictCount)
-        } else if (!enabled) {
+        } else if (enabled) {
+            if (observerJob?.isActive != true) {
+                startObservingDatabase()
+            }
+            _status.value = SyncStatus.Idle(cfg.lastSyncTimestamp, cfg.lastConflictCount)
+        } else {
             debounceJob?.cancel()
             backgroundScheduler.cancelPeriodicSync()
             _status.value = SyncStatus.Disabled
@@ -348,7 +419,14 @@ class DefaultSyncCoordinator(
             securePreferencesStore.dataStore.updateData { prefs ->
                 prefs.copy(syncPassword = "", syncPassphrase = "")
             }
-            configStore.clear()
+            configStore.update { current ->
+                current.copy(
+                    enabled = false,
+                    lastSyncTimestamp = null,
+                    lastSyncError = null,
+                    lastConflictCount = 0,
+                )
+            }
             // Clear sync tracking metadata so reconnecting to a new or existing folder reconciles
             // cleanly
             // without touching any local BaseNote or Label rows!

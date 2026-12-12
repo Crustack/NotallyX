@@ -458,6 +458,27 @@ When modifying Room entities (`BaseNote`, `Label`, etc.):
 
 ---
 
+### 4. Building Release Artifacts
+
+All targets read `app.versionName` and `app.versionCode` from `gradle.properties`. Native desktop installers use `jpackage` and must be built on the matching host OS.
+
+| Target | Gradle Command | Output Path |
+| ------ | -------------- | ----------- |
+| **Android APK (Release)** | `./gradlew :app:assembleRelease -PskipGenerateChangelogs=true -x generateChangelogs` | `app/build/outputs/apk/release/*.apk` (mapping: `app/obfuscation/mapping-release-apk.txt`) |
+| **Android AAB (Play Store)** | `./gradlew :app:bundleRelease -PskipGenerateChangelogs=true -x generateChangelogs` | `app/build/outputs/bundle/release/*.aab` (mapping & symbols: `app/obfuscation/mapping-release-bundle.txt`, `app/obfuscation/release-debug-symbols.zip`) |
+| **Android Beta APK / AAB** | `./gradlew :app:assembleBeta` / `./gradlew :app:bundleBeta` | `app/build/outputs/apk/beta/*.apk` / `app/build/outputs/bundle/beta/*.aab` |
+| **Linux DEB** *(Linux host, needs `fakeroot`)* | `./gradlew :desktopApp:packageDeb` | `desktopApp/build/compose/binaries/main/deb/*.deb` |
+| **Linux RPM** *(Linux host, needs `rpm`)* | `./gradlew :desktopApp:packageRpm` | `desktopApp/build/compose/binaries/main/rpm/*.rpm` |
+| **Windows MSI** *(Windows host)* | `.\gradlew.bat :desktopApp:packageMsi` | `desktopApp/build/compose/binaries/main/msi/*.msi` |
+| **macOS DMG** *(macOS host; matches host arch)* | `./gradlew :desktopApp:packageDmg` | `desktopApp/build/compose/binaries/main/dmg/*.dmg` |
+| **Desktop Fat JAR** *(current OS)* | `./gradlew :desktopApp:packageUberJarForCurrentOS` | `desktopApp/build/compose/jars/*.jar` |
+
+- **Android signing**: Pass `-PRELEASE_STORE_FILE=<path> -PRELEASE_STORE_PASSWORD=<pw> -PRELEASE_KEY_ALIAS=<alias> -PRELEASE_KEY_PASSWORD=<pw>` (or set them in `~/.gradle/gradle.properties`) to produce signed release builds; omitting them produces unsigned release artifacts.
+- **Preventing changelog mutations locally**: Keep `-PskipGenerateChangelogs=true -x generateChangelogs` when running `:app:assembleRelease` / `:app:bundleRelease` locally so Gradle does not modify `CHANGELOG.md` or `gradle.properties`.
+- **Full CI Release**: Pushing tag `v<app.versionName>` runs `.github/workflows/release.yml` to build all Android + Desktop artifacts, publish the GitHub Release, and upload the AAB/symbols to Google Play (`internal` track). See [.agents/skills/release-notallyx/SKILL.md](.agents/skills/release-notallyx/SKILL.md).
+
+---
+
 ## Code Style & Quality Rules
 
 1. **Formatting**: All Kotlin source code must follow `ktfmt` standard style (4-space indent, strict import ordering). Run `./gradlew ktfmtFormat` before committing.
@@ -488,5 +509,6 @@ When modifying Room entities (`BaseNote`, `Label`, etc.):
 - **Code Review**: Dual-axis review (Standards & Spec) for branches and PRs. See [.agents/skills/code-review/SKILL.md](.agents/skills/code-review/SKILL.md).
 - **Domain Modeling**: Terminology, `GLOSSARY.md`, and ADR conventions. See [.agents/skills/domain-modeling/SKILL.md](.agents/skills/domain-modeling/SKILL.md).
 - **Writing for Agents**: Guidelines for authoring skills, `AGENTS.md`, and context pointers. See [.agents/skills/writing-for-agents/SKILL.md](.agents/skills/writing-for-agents/SKILL.md).
+- **Release Workflow**: Preparing, validating, and tagging Android + Desktop releases. See [.agents/skills/release-notallyx/SKILL.md](.agents/skills/release-notallyx/SKILL.md).
 - **Domain Docs**: Repo domain exploration guidelines. See [docs/agents/domain.md](docs/agents/domain.md).
 - **Issue Tracker**: Local file-based issue tracking under `.scratch/`. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).

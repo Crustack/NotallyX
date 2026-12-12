@@ -128,6 +128,17 @@ tasks.register("verifyDesktopBuild") {
     dependsOn(tasks.named("desktopTest"), tasks.named("desktopJar"), tasks.named("assemble"))
 }
 
+tasks.register<Test>("smbDockerE2ETest") {
+    group = "verification"
+    description = "Runs the real Docker Samba (SMBv2/SMBv3) end-to-end synchronization test suite."
+    dependsOn(tasks.named("desktopMainClasses"), tasks.named("desktopTestClasses"))
+    val desktopTestTask = tasks.named<Test>("desktopTest")
+    testClassesDirs = desktopTestTask.get().testClassesDirs
+    classpath = desktopTestTask.get().classpath
+    filter { includeTestsMatching("com.philkes.notallyx.desktop.test.SmbDockerE2ETest") }
+    outputs.upToDateWhen { false }
+}
+
 tasks.register<Test>("copyDesktopScreenshotsToDocumentation") {
     group = "documentation"
     description =

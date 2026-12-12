@@ -1,6 +1,7 @@
 package com.philkes.notallyx.feature.sync
 
 import com.philkes.notallyx.feature.sync.SyncConfig.Companion.DEFAULT_INTERVAL_MINUTES
+import com.philkes.notallyx.feature.sync.webdav.SmbTargetParser
 
 sealed interface ConnectionTestState {
     data object Idle : ConnectionTestState
@@ -21,11 +22,24 @@ sealed interface SyncSettingsDialogState {
     data class EnterPassphrase(val isRetry: Boolean) : SyncSettingsDialogState
 
     data class SelectInterval(val currentMinutes: Int) : SyncSettingsDialogState
+
+    data class BrowseRemoteFolders(
+        val currentPath: String = "",
+        val folders: List<String> = emptyList(),
+        val isLoading: Boolean = true,
+        val error: SyncError? = null,
+        val isCreatingFolder: Boolean = false,
+        val showNewFolderInput: Boolean = false,
+        val newFolderName: String = "",
+        val newFolderError: SyncError? = null,
+    ) : SyncSettingsDialogState
 }
 
 data class SyncSettingsUiState(
     val backendType: SyncBackendType = SyncBackendType.WEBDAV,
     val serverUrl: String = "",
+    val smbShareName: String = "",
+    val smbDomain: String = "",
     val remoteBasePath: String = "/NotallyX",
     val localFolderUri: String = "",
     val localFolderDisplayName: String = "",
@@ -52,6 +66,7 @@ data class SyncSettingsUiState(
                     serverUrl.isNotBlank() &&
                         username.isNotBlank() &&
                         (password.isNotEmpty() || hasStoredPassword)
+                SyncBackendType.SMB -> serverUrl.isNotBlank() && smbShareName.isNotBlank()
                 SyncBackendType.LOCAL_FOLDER -> localFolderUri.isNotBlank()
             }
 
@@ -59,7 +74,22 @@ data class SyncSettingsUiState(
         get() =
             when (backendType) {
                 SyncBackendType.WEBDAV -> serverUrl.isNotBlank()
+                SyncBackendType.SMB ->
+                    serverUrl.isNotBlank() &&
+                        (smbShareName.isNotBlank() ||
+                            SmbTargetParser.trySplitUncOrSmbUrl(serverUrl) != null)
                 SyncBackendType.LOCAL_FOLDER -> localFolderUri.isNotBlank()
+            }
+
+    val canSave: Boolean
+        get() = canTestOrSave && connectionTest is ConnectionTestState.Success && !isSaving
+
+    val canBrowseRemoteFolders: Boolean
+        get() =
+            when (backendType) {
+                SyncBackendType.SMB -> canTestOrSave
+                SyncBackendType.WEBDAV -> serverUrl.isNotBlank()
+                SyncBackendType.LOCAL_FOLDER -> false
             }
 }
 
@@ -67,6 +97,10 @@ sealed interface SyncSettingsAction {
     data class BackendTypeSelected(val backendType: SyncBackendType) : SyncSettingsAction
 
     data class ServerUrlChanged(val value: String) : SyncSettingsAction
+
+    data class SmbShareNameChanged(val value: String) : SyncSettingsAction
+
+    data class SmbDomainChanged(val value: String) : SyncSettingsAction
 
     data class RemoteBasePathChanged(val value: String) : SyncSettingsAction
 
@@ -93,6 +127,22 @@ sealed interface SyncSettingsAction {
     data class IntervalSelected(val minutes: Int) : SyncSettingsAction
 
     data object TestConnectionClicked : SyncSettingsAction
+
+    data object BrowseRemoteFoldersClicked : SyncSettingsAction
+
+    data class NavigateRemoteFolder(val path: String) : SyncSettingsAction
+
+    data object NavigateRemoteFolderUp : SyncSettingsAction
+
+    data object RefreshRemoteFolders : SyncSettingsAction
+
+    data class ToggleNewRemoteFolderInput(val visible: Boolean) : SyncSettingsAction
+
+    data class NewRemoteFolderNameChanged(val name: String) : SyncSettingsAction
+
+    data object CreateRemoteFolderConfirmed : SyncSettingsAction
+
+    data object SelectCurrentRemoteFolder : SyncSettingsAction
 
     data object SaveAndEnableClicked : SyncSettingsAction
 

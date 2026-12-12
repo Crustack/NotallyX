@@ -2,7 +2,10 @@ package com.philkes.notallyx.feature.sync
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -161,5 +164,119 @@ class SyncSettingsScreenTest : CommonComposeUiTestBase() {
         onNodeWithTag(TestTags.SYNC_BACKEND_LOCAL_FOLDER).assertIsDisplayed()
         onNodeWithTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON).performScrollTo().performClick()
         assertTrue(actions.contains(SyncSettingsAction.ChooseLocalFolderClicked))
+    }
+
+    @Test
+    fun syncSettingsScreen_selectsSmbBackendAndDispatchesHostShareDomainAndTest() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            remoteBasePath = "/NotallyX",
+                        ),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_BACKEND_SMB).assertIsDisplayed().performClick()
+        assertTrue(actions.contains(SyncSettingsAction.BackendTypeSelected(SyncBackendType.SMB)))
+
+        onNodeWithTag(TestTags.SYNC_SMB_HOST_INPUT).performScrollTo().assertIsDisplayed()
+        onNodeWithTag(TestTags.SYNC_SMB_SHARE_INPUT).performScrollTo().assertIsDisplayed()
+        onNodeWithTag(TestTags.SYNC_SMB_DOMAIN_INPUT)
+            .performScrollTo()
+            .performTextInput("WORKGROUP")
+        assertTrue(actions.contains(SyncSettingsAction.SmbDomainChanged("WORKGROUP")))
+
+        onNodeWithTag(TestTags.SYNC_TEST_CONNECTION_BUTTON).performScrollTo().performClick()
+        assertTrue(actions.contains(SyncSettingsAction.TestConnectionClicked))
+    }
+
+    @Test
+    fun syncSettingsScreen_saveButtonDisabledUntilConnectionTestSucceeds() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            connectionTest = ConnectionTestState.Idle,
+                        ),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_SAVE_BUTTON).performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test
+    fun syncSettingsScreen_saveButtonEnabledAfterConnectionTestSucceeds() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            connectionTest = ConnectionTestState.Success,
+                        ),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_SAVE_BUTTON).performScrollTo().assertIsEnabled().performClick()
+        assertTrue(actions.contains(SyncSettingsAction.SaveAndEnableClicked))
+    }
+
+    @Test
+    fun syncSettingsScreen_smbFolderBrowserNavigatesCreatesAndSelectsFolder() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            activeDialog =
+                                SyncSettingsDialogState.BrowseRemoteFolders(
+                                    currentPath = "/USB-Drive",
+                                    folders = listOf("Documents", "NotallyX"),
+                                    isLoading = false,
+                                    showNewFolderInput = true,
+                                    newFolderName = "MyNotes",
+                                ),
+                        ),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_DIALOG).assertIsDisplayed()
+        onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_UP).performClick()
+        assertTrue(actions.contains(SyncSettingsAction.NavigateRemoteFolderUp))
+
+        onNodeWithText("NotallyX").performClick()
+        assertTrue(actions.contains(SyncSettingsAction.NavigateRemoteFolder("/USB-Drive/NotallyX")))
+
+        onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_CREATE_CONFIRM).performClick()
+        assertTrue(actions.contains(SyncSettingsAction.CreateRemoteFolderConfirmed))
+
+        onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_SELECT).performClick()
+        assertTrue(actions.contains(SyncSettingsAction.SelectCurrentRemoteFolder))
     }
 }

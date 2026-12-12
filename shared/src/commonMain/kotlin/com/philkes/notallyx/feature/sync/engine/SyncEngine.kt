@@ -74,6 +74,8 @@ class SyncEngine(
                         allowInsecureHttp = config.allowInsecureHttp,
                         backendType = config.backendType,
                         localFolderUri = config.localFolderUri,
+                        smbShareName = config.smbShareName,
+                        smbDomain = config.smbDomain,
                     )
 
                 onProgress(SyncPhase.CONNECTING, 0, 0)

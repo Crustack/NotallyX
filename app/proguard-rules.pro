@@ -46,3 +46,9 @@
 }
 
 -keep class * implements java.io.Serializable
+
+# SMBJ (SMBv2/SMBv3 client & transitive BouncyCastle security provider)
+-keep class com.hierynomus.** { *; }
+-dontwarn com.hierynomus.**
+-keep class org.bouncycastle.jcajce.provider.** { *; }
+-dontwarn org.bouncycastle.**

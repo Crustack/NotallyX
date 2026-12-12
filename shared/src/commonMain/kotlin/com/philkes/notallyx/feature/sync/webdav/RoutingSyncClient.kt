@@ -3,17 +3,19 @@ package com.philkes.notallyx.feature.sync.webdav
 import com.philkes.notallyx.feature.sync.SyncBackendType
 
 /**
- * Dispatches sync storage operations to either the WebDAV HTTP client or the Local Folder sync
- * client depending on [WebDavCredentials.backendType].
+ * Dispatches sync storage operations to the WebDAV HTTP client, SMB / NAS client, or Local Folder
+ * sync client depending on [WebDavCredentials.backendType].
  */
 class RoutingSyncClient(
     private val webDavClient: WebDavClient,
     private val localFolderClient: WebDavClient,
+    private val smbClient: WebDavClient = SmbSyncClient(),
 ) : WebDavClient {
 
     private fun delegateFor(credentials: WebDavCredentials): WebDavClient =
         when (credentials.backendType) {
             SyncBackendType.WEBDAV -> webDavClient
+            SyncBackendType.SMB -> smbClient
             SyncBackendType.LOCAL_FOLDER -> localFolderClient
         }
 

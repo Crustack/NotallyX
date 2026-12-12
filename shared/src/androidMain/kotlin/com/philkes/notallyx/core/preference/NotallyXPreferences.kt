@@ -794,9 +794,11 @@ class NotallyXPreferences(
                         oldInstance.pathProvider
                             .getDataStoreFile(USER_PREFERENCES_FILE_NAME)
                             .delete()
-                        oldInstance.pathProvider
-                            .getDataStoreFile(SECURE_PREFERENCES_FILE_NAME)
-                            .delete()
+                        val secureFile =
+                            oldInstance.pathProvider.getDataStoreFile(SECURE_PREFERENCES_FILE_NAME)
+                        AndroidSecurePreferencesStore.clearActiveStore(secureFile)
+                        JvmSecurePreferencesStore.clearActiveStore(secureFile)
+                        secureFile.delete()
                     } catch (_: Exception) {}
                 }
                 instance = null

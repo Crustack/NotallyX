@@ -51,6 +51,7 @@ import com.philkes.notallyx.feature.sync.engine.SyncEngine
 import com.philkes.notallyx.feature.sync.webdav.LocalFolderSyncClient
 import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
 import com.philkes.notallyx.feature.sync.webdav.RoutingSyncClient
+import com.philkes.notallyx.feature.sync.webdav.SmbSyncClient
 import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import javax.imageio.ImageIO
 import kotlinx.coroutines.flow.StateFlow
@@ -101,6 +102,7 @@ val desktopPlatformModule = module {
         RoutingSyncClient(
             webDavClient = OkHttpWebDavClient(),
             localFolderClient = LocalFolderSyncClient(),
+            smbClient = SmbSyncClient(),
         )
     }
     single<SyncCrypto> { JvmSyncCrypto() }

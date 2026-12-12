@@ -55,6 +55,7 @@ openhtmltopdf = "1.2.4"
 okhttp = "5.5.1"
 jcodec = "0.2.5"
 mp3spi = "1.9.5.4"
+smbj = "0.15.0"
 
 # Test
 espresso = "3.7.0"
@@ -142,6 +143,7 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver3", version.ref = "okhttp" }
 jcodec = { group = "org.jcodec", name = "jcodec", version.ref = "jcodec" }
 mp3spi = { group = "com.googlecode.soundlibs", name = "mp3spi", version.ref = "mp3spi" }
+smbj = { group = "com.hierynomus", name = "smbj", version.ref = "smbj" }
 
 # Test
 androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }

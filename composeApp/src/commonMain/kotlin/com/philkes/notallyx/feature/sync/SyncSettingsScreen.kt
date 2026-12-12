@@ -3,23 +3,32 @@ package com.philkes.notallyx.feature.sync
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Sync
@@ -67,10 +76,14 @@ import com.philkes.notallyx.save
 import com.philkes.notallyx.sync
 import com.philkes.notallyx.sync_auto_sync
 import com.philkes.notallyx.sync_backend_local_folder
+import com.philkes.notallyx.sync_backend_smb
 import com.philkes.notallyx.sync_backend_webdav
+import com.philkes.notallyx.sync_browse_folders
+import com.philkes.notallyx.sync_browse_folders_title
 import com.philkes.notallyx.sync_choose_folder
 import com.philkes.notallyx.sync_confirm
 import com.philkes.notallyx.sync_conflict_notice
+import com.philkes.notallyx.sync_create
 import com.philkes.notallyx.sync_disconnect
 import com.philkes.notallyx.sync_disconnect_confirm_message
 import com.philkes.notallyx.sync_disconnect_confirm_title
@@ -94,6 +107,8 @@ import com.philkes.notallyx.sync_error_rate_limited
 import com.philkes.notallyx.sync_error_server
 import com.philkes.notallyx.sync_error_tls
 import com.philkes.notallyx.sync_error_unsupported_format
+import com.philkes.notallyx.sync_folder_empty
+import com.philkes.notallyx.sync_folder_up
 import com.philkes.notallyx.sync_http_warning_message
 import com.philkes.notallyx.sync_http_warning_title
 import com.philkes.notallyx.sync_interval
@@ -106,18 +121,31 @@ import com.philkes.notallyx.sync_last_synced
 import com.philkes.notallyx.sync_local_folder
 import com.philkes.notallyx.sync_local_folder_hint
 import com.philkes.notallyx.sync_never_synced
+import com.philkes.notallyx.sync_new_folder
+import com.philkes.notallyx.sync_new_folder_name
 import com.philkes.notallyx.sync_now
 import com.philkes.notallyx.sync_password
 import com.philkes.notallyx.sync_password_saved_hint
 import com.philkes.notallyx.sync_remote_path
+import com.philkes.notallyx.sync_retry
 import com.philkes.notallyx.sync_save_and_enable
+import com.philkes.notallyx.sync_select_folder
 import com.philkes.notallyx.sync_server_url
 import com.philkes.notallyx.sync_server_url_hint
+import com.philkes.notallyx.sync_smb_domain
+import com.philkes.notallyx.sync_smb_domain_hint
+import com.philkes.notallyx.sync_smb_hint
+import com.philkes.notallyx.sync_smb_host
+import com.philkes.notallyx.sync_smb_host_hint
+import com.philkes.notallyx.sync_smb_share
+import com.philkes.notallyx.sync_smb_share_hint
+import com.philkes.notallyx.sync_smb_username_hint
 import com.philkes.notallyx.sync_status_disabled
 import com.philkes.notallyx.sync_status_error
 import com.philkes.notallyx.sync_status_idle
 import com.philkes.notallyx.sync_status_offline
 import com.philkes.notallyx.sync_status_syncing
+import com.philkes.notallyx.sync_test_before_save_hint
 import com.philkes.notallyx.sync_test_connection
 import com.philkes.notallyx.sync_test_success
 import com.philkes.notallyx.sync_username
@@ -128,7 +156,7 @@ import java.util.Date
 import java.util.Locale
 import org.jetbrains.compose.resources.stringResource
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SyncSettingsScreen(
     state: SyncSettingsUiState,
@@ -188,9 +216,10 @@ fun SyncSettingsScreen(
             }
 
             HorizontalDivider()
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 FilterChip(
                     selected = state.backendType == SyncBackendType.WEBDAV,
@@ -199,6 +228,14 @@ fun SyncSettingsScreen(
                     },
                     label = { Text(stringResource(Res.string.sync_backend_webdav)) },
                     modifier = Modifier.testTag(TestTags.SYNC_BACKEND_WEBDAV),
+                )
+                FilterChip(
+                    selected = state.backendType == SyncBackendType.SMB,
+                    onClick = {
+                        onAction(SyncSettingsAction.BackendTypeSelected(SyncBackendType.SMB))
+                    },
+                    label = { Text(stringResource(Res.string.sync_backend_smb)) },
+                    modifier = Modifier.testTag(TestTags.SYNC_BACKEND_SMB),
                 )
                 FilterChip(
                     selected = state.backendType == SyncBackendType.LOCAL_FOLDER,
@@ -212,86 +249,182 @@ fun SyncSettingsScreen(
                 )
             }
 
-            if (state.backendType == SyncBackendType.WEBDAV) {
-                Text(
-                    text = stringResource(Res.string.sync_webdav_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                OutlinedTextField(
-                    value = state.serverUrl,
-                    onValueChange = { onAction(SyncSettingsAction.ServerUrlChanged(it)) },
-                    label = { Text(stringResource(Res.string.sync_server_url)) },
-                    placeholder = { Text(stringResource(Res.string.sync_server_url_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SERVER_URL_INPUT),
-                )
-
-                OutlinedTextField(
-                    value = state.remoteBasePath,
-                    onValueChange = { onAction(SyncSettingsAction.RemoteBasePathChanged(it)) },
-                    label = { Text(stringResource(Res.string.sync_remote_path)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
-                )
-
-                OutlinedTextField(
-                    value = state.username,
-                    onValueChange = { onAction(SyncSettingsAction.UsernameChanged(it)) },
-                    label = { Text(stringResource(Res.string.sync_username)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
-                )
-
-                OutlinedTextField(
-                    value = state.password,
-                    onValueChange = { onAction(SyncSettingsAction.PasswordChanged(it)) },
-                    label = { Text(stringResource(Res.string.sync_password)) },
-                    placeholder =
-                        if (state.hasStoredPassword) {
-                            { Text(stringResource(Res.string.sync_password_saved_hint)) }
-                        } else null,
-                    singleLine = true,
-                    visualTransformation =
-                        if (passwordVisible) VisualTransformation.None
-                        else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector =
-                                    if (passwordVisible) Icons.Default.VisibilityOff
-                                    else Icons.Default.Visibility,
-                                contentDescription = null,
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
-                )
-            } else {
-                Text(
-                    text = stringResource(Res.string.sync_local_folder_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = state.localFolderDisplayName.ifEmpty { state.localFolderUri },
-                    onValueChange = { onAction(SyncSettingsAction.LocalFolderPathChanged(it)) },
-                    label = { Text(stringResource(Res.string.sync_local_folder)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_LOCAL_FOLDER_INPUT),
-                )
-                OutlinedButton(
-                    onClick = { onAction(SyncSettingsAction.ChooseLocalFolderClicked) },
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+            when (state.backendType) {
+                SyncBackendType.WEBDAV -> {
+                    Text(
+                        text = stringResource(Res.string.sync_webdav_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(Res.string.sync_choose_folder))
+
+                    OutlinedTextField(
+                        value = state.serverUrl,
+                        onValueChange = { onAction(SyncSettingsAction.ServerUrlChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_server_url)) },
+                        placeholder = { Text(stringResource(Res.string.sync_server_url_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SERVER_URL_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.remoteBasePath,
+                        onValueChange = { onAction(SyncSettingsAction.RemoteBasePathChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_remote_path)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.username,
+                        onValueChange = { onAction(SyncSettingsAction.UsernameChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_username)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.password,
+                        onValueChange = { onAction(SyncSettingsAction.PasswordChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_password)) },
+                        placeholder =
+                            if (state.hasStoredPassword) {
+                                { Text(stringResource(Res.string.sync_password_saved_hint)) }
+                            } else null,
+                        singleLine = true,
+                        visualTransformation =
+                            if (passwordVisible) VisualTransformation.None
+                            else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector =
+                                        if (passwordVisible) Icons.Default.VisibilityOff
+                                        else Icons.Default.Visibility,
+                                    contentDescription = null,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
+                    )
+                }
+                SyncBackendType.SMB -> {
+                    Text(
+                        text = stringResource(Res.string.sync_smb_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    OutlinedTextField(
+                        value = state.serverUrl,
+                        onValueChange = { onAction(SyncSettingsAction.ServerUrlChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_smb_host)) },
+                        placeholder = { Text(stringResource(Res.string.sync_smb_host_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_HOST_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.smbShareName,
+                        onValueChange = { onAction(SyncSettingsAction.SmbShareNameChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_smb_share)) },
+                        placeholder = { Text(stringResource(Res.string.sync_smb_share_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_SHARE_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.username,
+                        onValueChange = { onAction(SyncSettingsAction.UsernameChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_username)) },
+                        placeholder = { Text(stringResource(Res.string.sync_smb_username_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.password,
+                        onValueChange = { onAction(SyncSettingsAction.PasswordChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_password)) },
+                        placeholder =
+                            if (state.hasStoredPassword) {
+                                { Text(stringResource(Res.string.sync_password_saved_hint)) }
+                            } else null,
+                        singleLine = true,
+                        visualTransformation =
+                            if (passwordVisible) VisualTransformation.None
+                            else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector =
+                                        if (passwordVisible) Icons.Default.VisibilityOff
+                                        else Icons.Default.Visibility,
+                                    contentDescription = null,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.smbDomain,
+                        onValueChange = { onAction(SyncSettingsAction.SmbDomainChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_smb_domain)) },
+                        placeholder = { Text(stringResource(Res.string.sync_smb_domain_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_DOMAIN_INPUT),
+                    )
+
+                    OutlinedTextField(
+                        value = state.remoteBasePath,
+                        onValueChange = { onAction(SyncSettingsAction.RemoteBasePathChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_remote_path)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
+                    )
+
+                    OutlinedButton(
+                        onClick = { onAction(SyncSettingsAction.BrowseRemoteFoldersClicked) },
+                        enabled = state.canBrowseRemoteFolders && !state.isSaving,
+                        modifier =
+                            Modifier.fillMaxWidth().testTag(TestTags.SYNC_BROWSE_FOLDERS_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(Res.string.sync_browse_folders))
+                    }
+                }
+                SyncBackendType.LOCAL_FOLDER -> {
+                    Text(
+                        text = stringResource(Res.string.sync_local_folder_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = state.localFolderDisplayName.ifEmpty { state.localFolderUri },
+                        onValueChange = { onAction(SyncSettingsAction.LocalFolderPathChanged(it)) },
+                        label = { Text(stringResource(Res.string.sync_local_folder)) },
+                        singleLine = true,
+                        modifier =
+                            Modifier.fillMaxWidth().testTag(TestTags.SYNC_LOCAL_FOLDER_INPUT),
+                    )
+                    OutlinedButton(
+                        onClick = { onAction(SyncSettingsAction.ChooseLocalFolderClicked) },
+                        modifier =
+                            Modifier.fillMaxWidth().testTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(Res.string.sync_choose_folder))
+                    }
                 }
             }
 
@@ -375,7 +508,16 @@ fun SyncSettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-                else -> Unit
+                is ConnectionTestState.Idle -> {
+                    if (state.canTestOrSave && !state.enabled) {
+                        Text(
+                            text = stringResource(Res.string.sync_test_before_save_hint),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                is ConnectionTestState.Testing -> Unit
             }
 
             Row(
@@ -402,7 +544,7 @@ fun SyncSettingsScreen(
 
                 Button(
                     onClick = { onAction(SyncSettingsAction.SaveAndEnableClicked) },
-                    enabled = state.canTestOrSave && !state.isSaving,
+                    enabled = state.canSave,
                     modifier = Modifier.weight(1f).testTag(TestTags.SYNC_SAVE_BUTTON),
                 ) {
                     if (state.isSaving) {
@@ -458,7 +600,9 @@ fun SyncSettingsScreen(
                 )
             }
 
-            if (state.enabled || state.hasStoredPassword || state.localFolderUri.isNotBlank()) {
+            if (
+                state.enabled || state.hasStoredPassword || state.syncStatus !is SyncStatus.Disabled
+            ) {
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { onAction(SyncSettingsAction.DisconnectClicked) },
@@ -597,8 +741,220 @@ fun SyncSettingsScreen(
                 },
             )
         }
+        is SyncSettingsDialogState.BrowseRemoteFolders -> {
+            BrowseRemoteFoldersDialog(
+                shareLabel =
+                    if (state.backendType == SyncBackendType.SMB) state.smbShareName.trim()
+                    else state.serverUrl.trim(),
+                dialog = dialog,
+                onAction = onAction,
+            )
+        }
         null -> Unit
     }
+}
+
+@Composable
+private fun BrowseRemoteFoldersDialog(
+    shareLabel: String,
+    dialog: SyncSettingsDialogState.BrowseRemoteFolders,
+    onAction: (SyncSettingsAction) -> Unit,
+) {
+    val displayPath = buildString {
+        if (shareLabel.isNotBlank()) append(shareLabel)
+        append(dialog.currentPath.ifEmpty { "/" })
+    }
+
+    AlertDialog(
+        onDismissRequest = { onAction(SyncSettingsAction.DismissDialog) },
+        modifier = Modifier.testTag(TestTags.SYNC_FOLDER_BROWSER_DIALOG),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(Res.string.sync_browse_folders_title))
+                Text(
+                    text = displayPath,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (dialog.currentPath.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { onAction(SyncSettingsAction.NavigateRemoteFolderUp) },
+                            enabled = !dialog.isLoading && !dialog.isCreatingFolder,
+                            modifier = Modifier.testTag(TestTags.SYNC_FOLDER_BROWSER_UP),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowUpward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(Res.string.sync_folder_up))
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onAction(
+                                SyncSettingsAction.ToggleNewRemoteFolderInput(
+                                    !dialog.showNewFolderInput
+                                )
+                            )
+                        },
+                        enabled =
+                            !dialog.isLoading && !dialog.isCreatingFolder && dialog.error == null,
+                        modifier = Modifier.testTag(TestTags.SYNC_FOLDER_BROWSER_NEW_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CreateNewFolder,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(Res.string.sync_new_folder))
+                    }
+                }
+
+                if (dialog.showNewFolderInput) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = dialog.newFolderName,
+                            onValueChange = {
+                                onAction(SyncSettingsAction.NewRemoteFolderNameChanged(it))
+                            },
+                            label = { Text(stringResource(Res.string.sync_new_folder_name)) },
+                            placeholder = { Text("NotallyX") },
+                            singleLine = true,
+                            modifier =
+                                Modifier.weight(1f).testTag(TestTags.SYNC_FOLDER_BROWSER_NEW_INPUT),
+                        )
+                        Button(
+                            onClick = { onAction(SyncSettingsAction.CreateRemoteFolderConfirmed) },
+                            enabled = dialog.newFolderName.isNotBlank() && !dialog.isCreatingFolder,
+                            modifier =
+                                Modifier.testTag(TestTags.SYNC_FOLDER_BROWSER_CREATE_CONFIRM),
+                        ) {
+                            if (dialog.isCreatingFolder) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Text(stringResource(Res.string.sync_create))
+                            }
+                        }
+                    }
+                    if (dialog.newFolderError != null) {
+                        Text(
+                            text = syncErrorMessage(dialog.newFolderError),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+
+                HorizontalDivider()
+
+                when {
+                    dialog.isLoading -> {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().height(120.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    dialog.error != null -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = syncErrorMessage(dialog.error),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            OutlinedButton(
+                                onClick = { onAction(SyncSettingsAction.RefreshRemoteFolders) }
+                            ) {
+                                Text(stringResource(Res.string.sync_retry))
+                            }
+                        }
+                    }
+                    dialog.folders.isEmpty() -> {
+                        Text(
+                            text = stringResource(Res.string.sync_folder_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                    }
+                    else -> {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                            items(dialog.folders) { folderName ->
+                                val childPath =
+                                    if (dialog.currentPath.isEmpty()) "/$folderName"
+                                    else "${dialog.currentPath}/$folderName"
+                                Row(
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .clickable {
+                                                onAction(
+                                                    SyncSettingsAction.NavigateRemoteFolder(
+                                                        childPath
+                                                    )
+                                                )
+                                            }
+                                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = folderName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !dialog.isLoading && !dialog.isCreatingFolder && dialog.error == null,
+                onClick = { onAction(SyncSettingsAction.SelectCurrentRemoteFolder) },
+                modifier = Modifier.testTag(TestTags.SYNC_FOLDER_BROWSER_SELECT),
+            ) {
+                Text(stringResource(Res.string.sync_select_folder))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onAction(SyncSettingsAction.DismissDialog) }) {
+                Text(stringResource(Res.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable

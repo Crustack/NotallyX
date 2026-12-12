@@ -43,6 +43,7 @@ kotlin {
             api(libs.simple.xml)
             api(libs.bundles.commonmark)
             api(libs.okhttp)
+            api(libs.smbj)
         }
 
         androidMain.dependencies {

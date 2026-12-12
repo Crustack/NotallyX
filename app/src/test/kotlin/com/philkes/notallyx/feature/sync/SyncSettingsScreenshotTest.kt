@@ -106,4 +106,53 @@ class SyncSettingsScreenshotTest {
         }
         composeTestRule.onRoot().captureRoboImage("SyncSettings/03_error_dark.png")
     }
+
+    @Test
+    fun syncSettings_smbConnected_light() {
+        composeTestRule.setContent {
+            NotallyXTheme(theme = Theme.LIGHT) {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            remoteBasePath = "/NotallyX",
+                            username = "notallyx",
+                            hasStoredPassword = true,
+                            enabled = true,
+                            syncStatus = SyncStatus.Idle(lastSyncTimestamp = 1_767_355_200_000L),
+                        ),
+                    onAction = {},
+                )
+            }
+        }
+        composeTestRule.onRoot().captureRoboImage("SyncSettings/04_smb_light.png")
+    }
+
+    @Test
+    fun syncSettings_smbFolderBrowser_light() {
+        composeTestRule.setContent {
+            NotallyXTheme(theme = Theme.LIGHT) {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            remoteBasePath = "/USB-Stick/NotallyX",
+                            username = "notallyx",
+                            activeDialog =
+                                SyncSettingsDialogState.BrowseRemoteFolders(
+                                    currentPath = "/USB-Stick",
+                                    folders = listOf("Backups", "Documents", "NotallyX"),
+                                    isLoading = false,
+                                ),
+                        ),
+                    onAction = {},
+                )
+            }
+        }
+        composeTestRule.onRoot().captureRoboImage("SyncSettings/05_smb_folder_browser_light.png")
+    }
 }

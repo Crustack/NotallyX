@@ -12,6 +12,7 @@ import com.philkes.notallyx.core.preference.model.SecurePreferencesCorruptionHan
 import com.philkes.notallyx.core.preference.model.SecurePreferencesSerializer
 import com.philkes.notallyx.core.security.TinkAeadProvider
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,23 +22,36 @@ class AndroidSecurePreferencesStore(
     private val pathProvider: PathProvider,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : SecurePreferencesStore {
-    override val dataStore: DataStore<SecurePreferences> by lazy {
-        val aead = TinkAeadProvider.provideAead(context)
-        DataStoreFactory.create(
-            storage =
-                FileStorage(
-                    serializer =
-                        AeadSerializer(
-                            aead = aead,
-                            wrappedSerializer = SecurePreferencesSerializer,
-                            associatedData = SECURE_PREFERENCES_FILE_NAME.encodeToByteArray(),
+    override val dataStore: DataStore<SecurePreferences>
+        get() {
+            val targetFile = pathProvider.getDataStoreFile(SECURE_PREFERENCES_FILE_NAME)
+            return activeStores.computeIfAbsent(targetFile.canonicalPath) {
+                val aead = TinkAeadProvider.provideAead(context)
+                DataStoreFactory.create(
+                    storage =
+                        FileStorage(
+                            serializer =
+                                AeadSerializer(
+                                    aead = aead,
+                                    wrappedSerializer = SecurePreferencesSerializer,
+                                    associatedData =
+                                        SECURE_PREFERENCES_FILE_NAME.encodeToByteArray(),
+                                ),
+                            produceFile = { targetFile },
                         ),
-                    produceFile = { pathProvider.getDataStoreFile(SECURE_PREFERENCES_FILE_NAME) },
-                ),
-            migrations = listOf(LegacyEncryptedPrefsMigration(context)),
-            corruptionHandler = SecurePreferencesCorruptionHandler,
-            scope = scope,
-        )
+                    migrations = listOf(LegacyEncryptedPrefsMigration(context)),
+                    corruptionHandler = SecurePreferencesCorruptionHandler,
+                    scope = scope,
+                )
+            }
+        }
+
+    companion object {
+        private val activeStores = ConcurrentHashMap<String, DataStore<SecurePreferences>>()
+
+        internal fun clearActiveStore(file: File) {
+            activeStores.remove(file.canonicalPath)
+        }
     }
 }
 
@@ -45,22 +59,36 @@ class JvmSecurePreferencesStore(
     private val pathProvider: PathProvider,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : SecurePreferencesStore {
-    override val dataStore: DataStore<SecurePreferences> by lazy {
-        val keysetFile = File(pathProvider.getPreferencesDirectory(), "notallyx_keyset.json")
-        val aead = TinkAeadProvider.provideDesktopAead(keysetFile)
-        DataStoreFactory.create(
-            storage =
-                FileStorage(
-                    serializer =
-                        AeadSerializer(
-                            aead = aead,
-                            wrappedSerializer = SecurePreferencesSerializer,
-                            associatedData = SECURE_PREFERENCES_FILE_NAME.encodeToByteArray(),
+    override val dataStore: DataStore<SecurePreferences>
+        get() {
+            val targetFile = pathProvider.getDataStoreFile(SECURE_PREFERENCES_FILE_NAME)
+            return activeStores.computeIfAbsent(targetFile.canonicalPath) {
+                val keysetFile =
+                    File(pathProvider.getPreferencesDirectory(), "notallyx_keyset.json")
+                val aead = TinkAeadProvider.provideDesktopAead(keysetFile)
+                DataStoreFactory.create(
+                    storage =
+                        FileStorage(
+                            serializer =
+                                AeadSerializer(
+                                    aead = aead,
+                                    wrappedSerializer = SecurePreferencesSerializer,
+                                    associatedData =
+                                        SECURE_PREFERENCES_FILE_NAME.encodeToByteArray(),
+                                ),
+                            produceFile = { targetFile },
                         ),
-                    produceFile = { pathProvider.getDataStoreFile(SECURE_PREFERENCES_FILE_NAME) },
-                ),
-            corruptionHandler = SecurePreferencesCorruptionHandler,
-            scope = scope,
-        )
+                    corruptionHandler = SecurePreferencesCorruptionHandler,
+                    scope = scope,
+                )
+            }
+        }
+
+    companion object {
+        private val activeStores = ConcurrentHashMap<String, DataStore<SecurePreferences>>()
+
+        internal fun clearActiveStore(file: File) {
+            activeStores.remove(file.canonicalPath)
+        }
     }
 }

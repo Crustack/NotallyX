@@ -46,6 +46,7 @@ import com.philkes.notallyx.feature.sync.engine.SyncEngine
 import com.philkes.notallyx.feature.sync.webdav.AndroidLocalFolderSyncClient
 import com.philkes.notallyx.feature.sync.webdav.OkHttpWebDavClient
 import com.philkes.notallyx.feature.sync.webdav.RoutingSyncClient
+import com.philkes.notallyx.feature.sync.webdav.SmbSyncClient
 import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.dsl.workerOf
@@ -70,6 +71,7 @@ val platformModule = module {
         RoutingSyncClient(
             webDavClient = OkHttpWebDavClient(),
             localFolderClient = AndroidLocalFolderSyncClient(androidContext()),
+            smbClient = SmbSyncClient(),
         )
     }
     single<SyncCrypto> { JvmSyncCrypto() }
@@ -79,7 +81,12 @@ val platformModule = module {
         val context = androidContext()
         val reminderScheduler: ReminderScheduler = get()
         DefaultSyncCoordinator(
-            databaseProvider = { NotallyDatabase.instance.value },
+            databaseProvider = {
+                NotallyDatabase.instance.value
+                    ?: (context as? android.content.ContextWrapper)?.let {
+                        NotallyDatabase.getDatabase(it).value
+                    }
+            },
             webDavClient = get(),
             syncEngineFactory = { db ->
                 SyncEngine(

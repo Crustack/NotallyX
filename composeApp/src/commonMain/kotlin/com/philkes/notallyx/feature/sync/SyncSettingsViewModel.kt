@@ -2,7 +2,9 @@ package com.philkes.notallyx.feature.sync
 
 import com.philkes.notallyx.core.preference.SecurePreferencesStore
 import com.philkes.notallyx.core.ui.platform.DocsLinks
+import com.philkes.notallyx.feature.sync.webdav.SmbTargetParser
 import com.philkes.notallyx.feature.sync.webdav.WebDavCredentials
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,26 +23,19 @@ import kotlinx.coroutines.launch
 class SyncSettingsViewModel(
     private val syncCoordinator: SyncCoordinator,
     private val securePreferencesStore: SecurePreferencesStore,
-    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val encryptionFeatureEnabled: Boolean = SyncConfig.FEATURE_FLAG_SYNC_ENCRYPTION,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     private val _uiState =
-        MutableStateFlow(SyncSettingsUiState(isEncryptionFeatureEnabled = encryptionFeatureEnabled))
-    val uiState: StateFlow<SyncSettingsUiState> = _uiState.asStateFlow()
-
-    private val _sideEffects = Channel<SyncSettingsSideEffect>(Channel.BUFFERED)
-    val sideEffects: Flow<SyncSettingsSideEffect> = _sideEffects.receiveAsFlow()
-
-    init {
-        scope.launch {
-            val initialConfig = syncCoordinator.config.value
-            val secrets = runCatching { securePreferencesStore.dataStore.data.first() }.getOrNull()
-            _uiState.update { state ->
-                state.copy(
+        MutableStateFlow(
+            syncCoordinator.config.value.let { initialConfig ->
+                SyncSettingsUiState(
                     backendType = initialConfig.backendType,
                     serverUrl = initialConfig.serverUrl,
+                    smbShareName = initialConfig.smbShareName,
+                    smbDomain = initialConfig.smbDomain,
                     remoteBasePath = initialConfig.remoteBasePath.ifEmpty { "/NotallyX" },
                     localFolderUri = initialConfig.localFolderUri,
                     localFolderDisplayName =
@@ -48,18 +43,33 @@ class SyncSettingsViewModel(
                             initialConfig.localFolderUri
                         },
                     username = initialConfig.username,
-                    hasStoredPassword = !secrets?.syncPassword.isNullOrEmpty(),
                     isEncryptionFeatureEnabled = encryptionFeatureEnabled,
                     encryptionEnabled =
                         if (encryptionFeatureEnabled) initialConfig.encryptionEnabled else false,
-                    hasStoredPassphrase =
-                        if (encryptionFeatureEnabled) !secrets?.syncPassphrase.isNullOrEmpty()
-                        else false,
                     allowInsecureHttp = initialConfig.allowInsecureHttp,
                     enabled = initialConfig.enabled,
                     autoSyncEnabled = initialConfig.autoSyncEnabled,
                     syncIntervalMinutes = initialConfig.syncIntervalMinutes,
                     syncStatus = syncCoordinator.status.value,
+                )
+            }
+        )
+    val uiState: StateFlow<SyncSettingsUiState> = _uiState.asStateFlow()
+
+    private val _sideEffects = Channel<SyncSettingsSideEffect>(Channel.BUFFERED)
+    val sideEffects: Flow<SyncSettingsSideEffect> = _sideEffects.receiveAsFlow()
+
+    init {
+        scope.launch {
+            val secrets = runCatching { securePreferencesStore.dataStore.data.first() }.getOrNull()
+            val storedPassword = secrets?.syncPassword.orEmpty()
+            _uiState.update { state ->
+                state.copy(
+                    password = state.password.ifEmpty { storedPassword },
+                    hasStoredPassword = storedPassword.isNotEmpty(),
+                    hasStoredPassphrase =
+                        if (encryptionFeatureEnabled) !secrets?.syncPassphrase.isNullOrEmpty()
+                        else false,
                 )
             }
         }
@@ -109,12 +119,42 @@ class SyncSettingsViewModel(
                 }
             }
             is SyncSettingsAction.ServerUrlChanged -> {
+                _uiState.update { current ->
+                    if (current.backendType == SyncBackendType.SMB) {
+                        val parsed = SmbTargetParser.trySplitUncOrSmbUrl(action.value)
+                        if (parsed != null) {
+                            current.copy(
+                                serverUrl = parsed.hostAndPort,
+                                smbShareName = parsed.shareName,
+                                remoteBasePath =
+                                    parsed.remoteBasePath.ifEmpty { current.remoteBasePath },
+                                allowInsecureHttp = false,
+                                connectionTest = ConnectionTestState.Idle,
+                            )
+                        } else {
+                            current.copy(
+                                serverUrl = action.value,
+                                allowInsecureHttp = false,
+                                connectionTest = ConnectionTestState.Idle,
+                            )
+                        }
+                    } else {
+                        current.copy(
+                            serverUrl = action.value,
+                            allowInsecureHttp = false,
+                            connectionTest = ConnectionTestState.Idle,
+                        )
+                    }
+                }
+            }
+            is SyncSettingsAction.SmbShareNameChanged -> {
                 _uiState.update {
-                    it.copy(
-                        serverUrl = action.value,
-                        allowInsecureHttp = false,
-                        connectionTest = ConnectionTestState.Idle,
-                    )
+                    it.copy(smbShareName = action.value, connectionTest = ConnectionTestState.Idle)
+                }
+            }
+            is SyncSettingsAction.SmbDomainChanged -> {
+                _uiState.update {
+                    it.copy(smbDomain = action.value, connectionTest = ConnectionTestState.Idle)
                 }
             }
             is SyncSettingsAction.RemoteBasePathChanged -> {
@@ -204,8 +244,102 @@ class SyncSettingsViewModel(
                     performTestConnection()
                 }
             }
+            is SyncSettingsAction.BrowseRemoteFoldersClicked -> {
+                val state = _uiState.value
+                if (!state.canBrowseRemoteFolders) return
+                _uiState.update {
+                    it.copy(
+                        activeDialog =
+                            SyncSettingsDialogState.BrowseRemoteFolders(
+                                currentPath = "",
+                                isLoading = true,
+                            )
+                    )
+                }
+                loadRemoteFolders("")
+            }
+            is SyncSettingsAction.NavigateRemoteFolder -> {
+                val normalized = SyncConfig.normalizeRemotePath(action.path)
+                _uiState.update { current ->
+                    val dialog =
+                        current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                            ?: return@update current
+                    current.copy(
+                        activeDialog =
+                            dialog.copy(
+                                currentPath = normalized,
+                                isLoading = true,
+                                error = null,
+                                showNewFolderInput = false,
+                                newFolderName = "",
+                                newFolderError = null,
+                            )
+                    )
+                }
+                loadRemoteFolders(normalized)
+            }
+            is SyncSettingsAction.NavigateRemoteFolderUp -> {
+                val dialog =
+                    _uiState.value.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                        ?: return
+                val parentPath = parentRemotePath(dialog.currentPath)
+                onAction(SyncSettingsAction.NavigateRemoteFolder(parentPath))
+            }
+            is SyncSettingsAction.RefreshRemoteFolders -> {
+                val dialog =
+                    _uiState.value.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                        ?: return
+                _uiState.update {
+                    it.copy(activeDialog = dialog.copy(isLoading = true, error = null))
+                }
+                loadRemoteFolders(dialog.currentPath)
+            }
+            is SyncSettingsAction.ToggleNewRemoteFolderInput -> {
+                _uiState.update { current ->
+                    val dialog =
+                        current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                            ?: return@update current
+                    current.copy(
+                        activeDialog =
+                            dialog.copy(
+                                showNewFolderInput = action.visible,
+                                newFolderName = if (action.visible) dialog.newFolderName else "",
+                                newFolderError = null,
+                            )
+                    )
+                }
+            }
+            is SyncSettingsAction.NewRemoteFolderNameChanged -> {
+                _uiState.update { current ->
+                    val dialog =
+                        current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                            ?: return@update current
+                    current.copy(
+                        activeDialog =
+                            dialog.copy(newFolderName = action.name, newFolderError = null)
+                    )
+                }
+            }
+            is SyncSettingsAction.CreateRemoteFolderConfirmed -> {
+                performCreateRemoteFolder()
+            }
+            is SyncSettingsAction.SelectCurrentRemoteFolder -> {
+                val dialog =
+                    _uiState.value.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                        ?: return
+                val chosenPath = dialog.currentPath.ifEmpty { "/" }
+                _uiState.update {
+                    it.copy(
+                        remoteBasePath = chosenPath,
+                        connectionTest = ConnectionTestState.Idle,
+                        activeDialog = null,
+                    )
+                }
+                performTestConnection()
+            }
             is SyncSettingsAction.SaveAndEnableClicked -> {
                 val state = _uiState.value
+                if (!state.canSave) return
                 if (needsHttpConfirmation(state)) {
                     _uiState.update {
                         it.copy(
@@ -242,8 +376,19 @@ class SyncSettingsViewModel(
                 _uiState.update { it.copy(activeDialog = null) }
                 scope.launch {
                     syncCoordinator.disconnect()
-                    _uiState.value =
-                        SyncSettingsUiState(isEncryptionFeatureEnabled = encryptionFeatureEnabled)
+                    _uiState.update { current ->
+                        current.copy(
+                            password = "",
+                            hasStoredPassword = false,
+                            encryptionPassphrase = "",
+                            hasStoredPassphrase = false,
+                            enabled = false,
+                            syncStatus = SyncStatus.Disabled,
+                            connectionTest = ConnectionTestState.Idle,
+                            isSaving = false,
+                            activeDialog = null,
+                        )
+                    }
                 }
             }
             is SyncSettingsAction.SubmitPassphrase -> {
@@ -289,29 +434,177 @@ class SyncSettingsViewModel(
             allowInsecureHttp = state.allowInsecureHttp,
             backendType = state.backendType,
             localFolderUri = state.localFolderUri.trim(),
+            smbShareName = state.smbShareName.trim(),
+            smbDomain = state.smbDomain.trim(),
         )
+
+    private fun parentRemotePath(path: String): String {
+        val normalized = SyncConfig.normalizeRemotePath(path)
+        if (normalized.isEmpty()) return ""
+        val lastSlash = normalized.lastIndexOf('/')
+        return if (lastSlash <= 0) "" else normalized.substring(0, lastSlash)
+    }
+
+    private suspend fun resolveEffectivePassword(state: SyncSettingsUiState): String {
+        if (state.password.isNotEmpty()) return state.password
+        if (state.backendType == SyncBackendType.SMB && state.username.isBlank()) return ""
+        val secrets = runCatching { securePreferencesStore.dataStore.data.first() }.getOrNull()
+        return secrets?.syncPassword.orEmpty()
+    }
+
+    private fun loadRemoteFolders(path: String) {
+        val state = _uiState.value
+        scope.launch {
+            try {
+                val effectivePassword = resolveEffectivePassword(state)
+                val creds = buildCredentials(state, effectivePassword)
+                val result = syncCoordinator.listRemoteFolders(creds, path)
+                _uiState.update { current ->
+                    val dialog =
+                        current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                            ?: return@update current
+                    if (dialog.currentPath != path) return@update current
+                    result.fold(
+                        onSuccess = { folders ->
+                            current.copy(
+                                activeDialog =
+                                    dialog.copy(
+                                        folders = folders,
+                                        isLoading = false,
+                                        error = null,
+                                    )
+                            )
+                        },
+                        onFailure = { throwable ->
+                            val err =
+                                (throwable as? SyncException)?.error
+                                    ?: SyncError.Unexpected(
+                                        throwable.message ?: "Unable to list folders"
+                                    )
+                            current.copy(activeDialog = dialog.copy(isLoading = false, error = err))
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val err =
+                    (t as? SyncException)?.error
+                        ?: SyncError.Unexpected(t.message ?: "Unable to list folders")
+                _uiState.update { current ->
+                    val dialog =
+                        current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                            ?: return@update current
+                    current.copy(activeDialog = dialog.copy(isLoading = false, error = err))
+                }
+            }
+        }
+    }
+
+    private fun performCreateRemoteFolder() {
+        val state = _uiState.value
+        val dialog = state.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders ?: return
+        val folderName = dialog.newFolderName.trim()
+        if (folderName.isEmpty()) return
+
+        _uiState.update {
+            it.copy(activeDialog = dialog.copy(isCreatingFolder = true, newFolderError = null))
+        }
+
+        scope.launch {
+            try {
+                val effectivePassword = resolveEffectivePassword(state)
+                val creds = buildCredentials(state, effectivePassword)
+                val result =
+                    syncCoordinator.createRemoteFolder(creds, dialog.currentPath, folderName)
+                result.fold(
+                    onSuccess = { createdPath ->
+                        _uiState.update { current ->
+                            val active =
+                                current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                                    ?: return@update current
+                            current.copy(
+                                activeDialog =
+                                    active.copy(
+                                        currentPath = createdPath,
+                                        isLoading = true,
+                                        isCreatingFolder = false,
+                                        showNewFolderInput = false,
+                                        newFolderName = "",
+                                        newFolderError = null,
+                                        error = null,
+                                    )
+                            )
+                        }
+                        loadRemoteFolders(createdPath)
+                    },
+                    onFailure = { throwable ->
+                        val err =
+                            (throwable as? SyncException)?.error
+                                ?: SyncError.Unexpected(
+                                    throwable.message ?: "Unable to create folder"
+                                )
+                        _uiState.update { current ->
+                            val active =
+                                current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                                    ?: return@update current
+                            current.copy(
+                                activeDialog =
+                                    active.copy(isCreatingFolder = false, newFolderError = err)
+                            )
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val err =
+                    (t as? SyncException)?.error
+                        ?: SyncError.Unexpected(t.message ?: "Unable to create folder")
+                _uiState.update { current ->
+                    val active =
+                        current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
+                            ?: return@update current
+                    current.copy(
+                        activeDialog = active.copy(isCreatingFolder = false, newFolderError = err)
+                    )
+                }
+            }
+        }
+    }
 
     private fun performTestConnection() {
         val state = _uiState.value
         _uiState.update { it.copy(connectionTest = ConnectionTestState.Testing) }
         scope.launch {
-            val secrets = runCatching { securePreferencesStore.dataStore.data.first() }.getOrNull()
-            val effectivePassword = state.password.ifEmpty { secrets?.syncPassword.orEmpty() }
-            val creds = buildCredentials(state, effectivePassword)
-            val result = syncCoordinator.testConnection(creds)
-            result.fold(
-                onSuccess = {
-                    _uiState.update { it.copy(connectionTest = ConnectionTestState.Success) }
-                    _sideEffects.send(SyncSettingsSideEffect.ShowTestConnectionSuccess)
-                },
-                onFailure = { throwable ->
-                    val err =
-                        (throwable as? SyncException)?.error
-                            ?: SyncError.Unexpected(throwable.message ?: "Connection failed")
-                    _uiState.update { it.copy(connectionTest = ConnectionTestState.Failure(err)) }
-                    _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
-                },
-            )
+            try {
+                val effectivePassword = resolveEffectivePassword(state)
+                val creds = buildCredentials(state, effectivePassword)
+                val result = syncCoordinator.testConnection(creds)
+                result.fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(connectionTest = ConnectionTestState.Success) }
+                        _sideEffects.send(SyncSettingsSideEffect.ShowTestConnectionSuccess)
+                    },
+                    onFailure = { throwable ->
+                        val err =
+                            (throwable as? SyncException)?.error
+                                ?: SyncError.Unexpected(throwable.message ?: "Connection failed")
+                        _uiState.update {
+                            it.copy(connectionTest = ConnectionTestState.Failure(err))
+                        }
+                        _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val err =
+                    (t as? SyncException)?.error
+                        ?: SyncError.Unexpected(t.message ?: "Connection failed")
+                _uiState.update { it.copy(connectionTest = ConnectionTestState.Failure(err)) }
+                _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
+            }
         }
     }
 
@@ -319,48 +612,62 @@ class SyncSettingsViewModel(
         val state = _uiState.value
         _uiState.update { it.copy(isSaving = true, connectionTest = ConnectionTestState.Testing) }
         scope.launch {
-            val creds = buildCredentials(state, state.password)
-            val effectiveEncryptionEnabled = state.encryptionEnabled && encryptionFeatureEnabled
-            val effectivePassphrase =
-                if (effectiveEncryptionEnabled) state.encryptionPassphrase else ""
-            val saveRes =
-                syncCoordinator.saveConfiguration(
-                    credentials = creds,
-                    encryptionEnabled = effectiveEncryptionEnabled,
-                    encryptionPassphrase = effectivePassphrase,
-                    autoSyncEnabled = state.autoSyncEnabled,
-                    syncIntervalMinutes = state.syncIntervalMinutes,
-                    enableSync = true,
-                    localFolderDisplayName = state.localFolderDisplayName,
+            try {
+                val creds = buildCredentials(state, state.password)
+                val effectiveEncryptionEnabled = state.encryptionEnabled && encryptionFeatureEnabled
+                val effectivePassphrase =
+                    if (effectiveEncryptionEnabled) state.encryptionPassphrase else ""
+                val saveRes =
+                    syncCoordinator.saveConfiguration(
+                        credentials = creds,
+                        encryptionEnabled = effectiveEncryptionEnabled,
+                        encryptionPassphrase = effectivePassphrase,
+                        autoSyncEnabled = state.autoSyncEnabled,
+                        syncIntervalMinutes = state.syncIntervalMinutes,
+                        enableSync = true,
+                        localFolderDisplayName = state.localFolderDisplayName,
+                    )
+                saveRes.fold(
+                    onSuccess = {
+                        _uiState.update {
+                            it.copy(
+                                isSaving = false,
+                                hasStoredPassword =
+                                    (state.backendType == SyncBackendType.WEBDAV ||
+                                        (state.backendType == SyncBackendType.SMB &&
+                                            state.username.isNotBlank())) &&
+                                        (state.password.isNotEmpty() || state.hasStoredPassword),
+                                encryptionPassphrase = "",
+                                hasStoredPassphrase = effectiveEncryptionEnabled,
+                                connectionTest = ConnectionTestState.Success,
+                                enabled = true,
+                            )
+                        }
+                        syncCoordinator.syncNow()
+                    },
+                    onFailure = { throwable ->
+                        val err =
+                            (throwable as? SyncException)?.error
+                                ?: SyncError.Unexpected(throwable.message ?: "Save failed")
+                        _uiState.update {
+                            it.copy(
+                                isSaving = false,
+                                connectionTest = ConnectionTestState.Failure(err),
+                            )
+                        }
+                        _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
+                    },
                 )
-            saveRes.fold(
-                onSuccess = {
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            password = "",
-                            hasStoredPassword = state.backendType == SyncBackendType.WEBDAV,
-                            encryptionPassphrase = "",
-                            hasStoredPassphrase = effectiveEncryptionEnabled,
-                            connectionTest = ConnectionTestState.Success,
-                            enabled = true,
-                        )
-                    }
-                    syncCoordinator.syncNow()
-                },
-                onFailure = { throwable ->
-                    val err =
-                        (throwable as? SyncException)?.error
-                            ?: SyncError.Unexpected(throwable.message ?: "Save failed")
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            connectionTest = ConnectionTestState.Failure(err),
-                        )
-                    }
-                    _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
-                },
-            )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val err =
+                    (t as? SyncException)?.error ?: SyncError.Unexpected(t.message ?: "Save failed")
+                _uiState.update {
+                    it.copy(isSaving = false, connectionTest = ConnectionTestState.Failure(err))
+                }
+                _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
+            }
         }
     }
 

@@ -10,6 +10,8 @@ data class WebDavCredentials(
     val allowInsecureHttp: Boolean = false,
     val backendType: SyncBackendType = SyncBackendType.WEBDAV,
     val localFolderUri: String = "",
+    val smbShareName: String = "",
+    val smbDomain: String = "",
 )
 
 data class RemoteResource(

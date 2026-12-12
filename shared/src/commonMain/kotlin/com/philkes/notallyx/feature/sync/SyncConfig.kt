@@ -27,6 +27,7 @@ const val SYNC_CONFIG_FILE_NAME = "notallyx_sync_config.json"
 @Serializable
 enum class SyncBackendType {
     WEBDAV,
+    SMB,
     LOCAL_FOLDER,
 }
 
@@ -35,6 +36,8 @@ data class SyncConfig(
     val backendType: SyncBackendType = SyncBackendType.WEBDAV,
     val enabled: Boolean = false,
     val serverUrl: String = "",
+    val smbShareName: String = "",
+    val smbDomain: String = "",
     val remoteBasePath: String = "/NotallyX",
     val localFolderUri: String = "",
     val localFolderDisplayName: String = "",
@@ -49,12 +52,16 @@ data class SyncConfig(
 ) {
     fun sanitized(): SyncConfig {
         val normalizedUrl = serverUrl.trim().trimEnd('/')
+        val normalizedShare = smbShareName.trim().trim('/', '\\')
+        val normalizedDomain = smbDomain.trim()
         val normalizedPath = normalizeRemotePath(remoteBasePath)
         val validInterval =
             if (syncIntervalMinutes in ALLOWED_INTERVAL_MINUTES) syncIntervalMinutes
             else DEFAULT_INTERVAL_MINUTES
         return copy(
             serverUrl = normalizedUrl,
+            smbShareName = normalizedShare,
+            smbDomain = normalizedDomain,
             remoteBasePath = normalizedPath,
             localFolderUri = localFolderUri.trim(),
             localFolderDisplayName = localFolderDisplayName.trim(),

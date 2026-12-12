@@ -25,10 +25,10 @@ description: "Ordered implementation tasks for SMB (NAS / Network Share) Synchro
 
 **Purpose**: Add pure-JVM SMBv2/SMBv3 dependency, Android R8 keep rules, localized strings, and Compose test tags.
 
-- [ ] T001 Add `smbj = "0.15.0"` (`com.hierynomus:smbj`) to `gradle/libs.versions.toml` and wire `api(libs.smbj)` into `commonMain.dependencies` in `shared/build.gradle.kts`
-- [ ] T002 [P] Add ProGuard/R8 keep rules for `com.hierynomus.**` (and transitive BouncyCastle SMBJ provider classes) in `app/proguard-rules.pro`
-- [ ] T003 [P] Add localized SMB strings (`sync_backend_smb`, `sync_smb_hint`, `sync_smb_host`, `sync_smb_host_hint`, `sync_smb_share`, `sync_smb_share_hint`, `sync_smb_domain`, `sync_smb_domain_hint`, `sync_smb_username_hint`) to `composeApp/src/commonMain/composeResources/values/strings.xml` and `shared/src/androidMain/res/values/strings.xml`
-- [ ] T004 [P] Add SMB test tags (`SYNC_BACKEND_SMB`, `SYNC_SMB_HOST_INPUT`, `SYNC_SMB_SHARE_INPUT`, `SYNC_SMB_DOMAIN_INPUT`) to `composeApp/src/commonMain/kotlin/com/philkes/notallyx/core/ui/views/TestTags.kt`
+- [X] T001 Add `smbj = "0.15.0"` (`com.hierynomus:smbj`) to `gradle/libs.versions.toml` and wire `api(libs.smbj)` into `commonMain.dependencies` in `shared/build.gradle.kts`
+- [X] T002 [P] Add ProGuard/R8 keep rules for `com.hierynomus.**` (and transitive BouncyCastle SMBJ provider classes) in `app/proguard-rules.pro`
+- [X] T003 [P] Add localized SMB strings (`sync_backend_smb`, `sync_smb_hint`, `sync_smb_host`, `sync_smb_host_hint`, `sync_smb_share`, `sync_smb_share_hint`, `sync_smb_domain`, `sync_smb_domain_hint`, `sync_smb_username_hint`) to `composeApp/src/commonMain/composeResources/values/strings.xml` and `shared/src/androidMain/res/values/strings.xml`
+- [X] T004 [P] Add SMB test tags (`SYNC_BACKEND_SMB`, `SYNC_SMB_HOST_INPUT`, `SYNC_SMB_SHARE_INPUT`, `SYNC_SMB_DOMAIN_INPUT`) to `composeApp/src/commonMain/kotlin/com/philkes/notallyx/core/ui/views/TestTags.kt`
 
 ---
 
@@ -38,9 +38,9 @@ description: "Ordered implementation tasks for SMB (NAS / Network Share) Synchro
 
 **⚠️ CRITICAL**: Complete before starting User Stories 1–3.
 
-- [ ] T005 [P] Add `SyncBackendType.SMB` and backward-compatible fields (`smbShareName: String = ""`, `smbDomain: String = ""`) with sanitization (trimming and stripping leading/trailing `/` and `\` on `smbShareName`) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncConfig.kt`
-- [ ] T006 [P] Add `smbShareName: String = ""` and `smbDomain: String = ""` to `WebDavCredentials` in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/WebDavClient.kt`
-- [ ] T007 Forward `smbShareName` and `smbDomain` when constructing `WebDavCredentials` in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/engine/SyncEngine.kt`
+- [X] T005 [P] Add `SyncBackendType.SMB` and backward-compatible fields (`smbShareName: String = ""`, `smbDomain: String = ""`) with sanitization (trimming and stripping leading/trailing `/` and `\` on `smbShareName`) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncConfig.kt`
+- [X] T006 [P] Add `smbShareName: String = ""` and `smbDomain: String = ""` to `WebDavCredentials` in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/WebDavClient.kt`
+- [X] T007 Forward `smbShareName` and `smbDomain` when constructing `WebDavCredentials` in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/engine/SyncEngine.kt`
 
 **Checkpoint**: Foundation ready — SMB target parser, client, UI, and offline coordination can now be built.
 
@@ -54,20 +54,20 @@ description: "Ordered implementation tasks for SMB (NAS / Network Share) Synchro
 
 ### Core SMB Parser & Client for User Story 1
 
-- [ ] T008 [P] [US1] Implement `SmbTargetParser` (`parse`, `trySplitUncOrSmbUrl` supporting `host`, `host:port` with default `445` and range `1..65535`, `[ipv6]:port`, UNC `\\host\share\path`, `smb://host[:port]/share/path`, backslash normalization, and `..` path-traversal rejection) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/SmbTargetParser.kt`
-- [ ] T009 [US1] Implement `SmbShareGateway`, `SmbjShareGateway` (using `com.hierynomus:smbj` with SMBv2/SMBv3 dialects, `BCSecurityProvider`, bounded 15s/20s timeouts, NTLMv2 + guest/anonymous auth, atomic temp-file writes, and `*.tmp` filtering), and `SmbSyncClient : WebDavClient` with typed `SyncError` mapping (auth failure, missing share/path, permission denied, disk full, unreachable host → `NetworkUnavailable`, SMBv1 rejection) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/SmbSyncClient.kt`
-- [ ] T010 [US1] Register `SmbSyncClient` as the `SyncBackendType.SMB` delegate in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/RoutingSyncClient.kt`, `app/src/main/java/com/philkes/notallyx/di/AppModule.kt`, and `desktopApp/src/desktopMain/kotlin/com/philkes/notallyx/desktop/di/DesktopModule.kt`
+- [X] T008 [P] [US1] Implement `SmbTargetParser` (`parse`, `trySplitUncOrSmbUrl` supporting `host`, `host:port` with default `445` and range `1..65535`, `[ipv6]:port`, UNC `\\host\share\path`, `smb://host[:port]/share/path`, backslash normalization, and `..` path-traversal rejection) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/SmbTargetParser.kt`
+- [X] T009 [US1] Implement `SmbShareGateway`, `SmbjShareGateway` (using `com.hierynomus:smbj` with SMBv2/SMBv3 dialects, `BCSecurityProvider`, bounded 15s/20s timeouts, NTLMv2 + guest/anonymous auth, atomic temp-file writes, and `*.tmp` filtering), and `SmbSyncClient : WebDavClient` with typed `SyncError` mapping (auth failure, missing share/path, permission denied, disk full, unreachable host → `NetworkUnavailable`, SMBv1 rejection) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/SmbSyncClient.kt`
+- [X] T010 [US1] Register `SmbSyncClient` as the `SyncBackendType.SMB` delegate in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/webdav/RoutingSyncClient.kt`, `app/src/main/java/com/philkes/notallyx/di/AppModule.kt`, and `desktopApp/src/desktopMain/kotlin/com/philkes/notallyx/desktop/di/DesktopModule.kt`
 
 ### Sync Settings MVI UI for User Story 1
 
-- [ ] T011 [P] [US1] Add `smbShareName` and `smbDomain` state fields, `SmbShareNameChanged` and `SmbDomainChanged` actions, and SMB `isConfigured`/`canTestOrSave` rules (allowing guest shares with empty username/password) in `composeApp/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsModel.kt`
-- [ ] T012 [US1] Handle `SmbShareNameChanged`, `SmbDomainChanged`, automatic UNC/`smb://` splitting inside `ServerUrlChanged`, and SMB credential persistence in `composeApp/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsViewModel.kt`
-- [ ] T013 [US1] Add **SMB / NAS** `FilterChip` (`TestTags.SYNC_BACKEND_SMB`), FRITZ!NAS/NAS helper text, and Server host, Share name, Folder path, Username, Password, and optional Domain/Workgroup inputs in `composeApp/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsScreen.kt`
+- [X] T011 [P] [US1] Add `smbShareName` and `smbDomain` state fields, `SmbShareNameChanged` and `SmbDomainChanged` actions, and SMB `isConfigured`/`canTestOrSave` rules (allowing guest shares with empty username/password) in `composeApp/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsModel.kt`
+- [X] T012 [US1] Handle `SmbShareNameChanged`, `SmbDomainChanged`, automatic UNC/`smb://` splitting inside `ServerUrlChanged`, and SMB credential persistence in `composeApp/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsViewModel.kt`
+- [X] T013 [US1] Add **SMB / NAS** `FilterChip` (`TestTags.SYNC_BACKEND_SMB`), FRITZ!NAS/NAS helper text, and Server host, Share name, Folder path, Username, Password, and optional Domain/Workgroup inputs in `composeApp/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsScreen.kt`
 
 ### Tests for User Story 1
 
-- [ ] T014 [P] [US1] Add unit tests for `SmbTargetParser` (host/port defaults, custom port, IPv6, UNC `\\fritz.box\FRITZ.NAS\NotallyX`, `smb://` shorthand, invalid port, missing share, path traversal rejection) in `shared/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SmbTargetParserTest.kt`
-- [ ] T015 [P] [US1] Add Compose UI tests verifying **SMB / NAS** chip selection, host/share/domain inputs, and `TestConnectionClicked` dispatch in `composeApp/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsScreenTest.kt`
+- [X] T014 [P] [US1] Add unit tests for `SmbTargetParser` (host/port defaults, custom port, IPv6, UNC `\\fritz.box\FRITZ.NAS\NotallyX`, `smb://` shorthand, invalid port, missing share, path traversal rejection) in `shared/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SmbTargetParserTest.kt`
+- [X] T015 [P] [US1] Add Compose UI tests verifying **SMB / NAS** chip selection, host/share/domain inputs, and `TestConnectionClicked` dispatch in `composeApp/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsScreenTest.kt`
 
 **Checkpoint**: User Story 1 complete — users can configure, test, and securely store SMB / NAS connections on Android, Windows 11, and Linux (MVP!).
 
@@ -81,7 +81,7 @@ description: "Ordered implementation tasks for SMB (NAS / Network Share) Synchro
 
 ### Implementation & Verification for User Story 2
 
-- [ ] T016 [US2] Add comprehensive SMB client and two-device `SyncEngine` tests (using `FakeSmbShareGateway` covering `testConnection`, nested `ensureCollection`, `listResources` `.tmp` filtering, conditional `ifMatch`/`ifNoneMatchStar` conflict detection, atomic temp-file writes, guest auth, error mapping for auth/missing-share/permission/disk-full/SMBv1, binary attachment sync, and cross-backend layout parity) in `shared/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SmbSyncClientAndEngineTest.kt`
+- [X] T016 [US2] Add comprehensive SMB client and two-device `SyncEngine` tests (using `FakeSmbShareGateway` covering `testConnection`, nested `ensureCollection`, `listResources` `.tmp` filtering, conditional `ifMatch`/`ifNoneMatchStar` conflict detection, atomic temp-file writes, guest auth, error mapping for auth/missing-share/permission/disk-full/SMBv1, binary attachment sync, and cross-backend layout parity) in `shared/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SmbSyncClientAndEngineTest.kt`
 
 **Checkpoint**: User Stories 1 and 2 complete — full two-way sync of notes, checklists, labels, and attachments works cleanly over SMB.
 
@@ -95,8 +95,8 @@ description: "Ordered implementation tasks for SMB (NAS / Network Share) Synchro
 
 ### Implementation & Verification for User Story 3
 
-- [ ] T017 [US3] Update `DefaultSyncCoordinator` (`saveConfiguration` persisting `smbShareName`/`smbDomain` and preserving password for `SyncBackendType.SMB`, and `syncNow` checking `backgroundScheduler.isNetworkAvailable()` for both `WEBDAV` and `SMB`) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncCoordinator.kt`
-- [ ] T018 [US3] Add SMB coordinator lifecycle tests (offline network check, unreachable host → `SyncStatus.Offline`, reconnect catch-up, pause with zero requests, disconnect wiping SMB password/config while preserving local notes) in `shared/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SmbSyncClientAndEngineTest.kt`
+- [X] T017 [US3] Update `DefaultSyncCoordinator` (`saveConfiguration` persisting `smbShareName`/`smbDomain` and preserving password for `SyncBackendType.SMB`, and `syncNow` checking `backgroundScheduler.isNetworkAvailable()` for both `WEBDAV` and `SMB`) in `shared/src/commonMain/kotlin/com/philkes/notallyx/feature/sync/SyncCoordinator.kt`
+- [X] T018 [US3] Add SMB coordinator lifecycle tests (offline network check, unreachable host → `SyncStatus.Offline`, reconnect catch-up, pause with zero requests, disconnect wiping SMB password/config while preserving local notes) in `shared/src/commonTest/kotlin/com/philkes/notallyx/feature/sync/SmbSyncClientAndEngineTest.kt`
 
 **Checkpoint**: All 3 user stories complete and independently verified.
 
@@ -106,9 +106,9 @@ description: "Ordered implementation tasks for SMB (NAS / Network Share) Synchro
 
 **Purpose**: User documentation, Roborazzi visual verification, formatting, and full multi-module regression build.
 
-- [ ] T019 [P] Update `documentation/docs/features/sync.mdx` with **SMB / NAS** setup instructions (FRITZ!Box FRITZ!NAS, Synology, QNAP, Windows/Linux shares, and WireGuard VPN remote access tip)
-- [ ] T020 [P] Add an SMB screenshot test case in `app/src/test/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsScreenshotTest.kt`, re-record & visually inspect Roborazzi screenshots
-- [ ] T021 Run full verification suite (`./gradlew ktfmtFormat :shared:desktopTest :shared:testAndroidHostTest --tests "com.philkes.notallyx.feature.sync.*" :composeApp:desktopTest --tests "com.philkes.notallyx.feature.sync.*" :composeApp:testAndroidHostTest --tests "com.philkes.notallyx.feature.sync.*" :desktopApp:verifyDesktopBuild :app:testDebugUnitTest --tests "com.philkes.notallyx.feature.sync.*" :app:verifyRoborazziDebug --tests "com.philkes.notallyx.feature.sync.SyncSettingsScreenshotTest"`)
+- [X] T019 [P] Update `documentation/sync-backups/sync.md` with **SMB / NAS** setup instructions (FRITZ!Box FRITZ!NAS, Synology, QNAP, Windows/Linux shares, and WireGuard VPN remote access tip)
+- [X] T020 [P] Add an SMB screenshot test case in `app/src/test/kotlin/com/philkes/notallyx/feature/sync/SyncSettingsScreenshotTest.kt`, re-record & visually inspect Roborazzi screenshots
+- [X] T021 Run full verification suite (`./gradlew ktfmtFormat :shared:desktopTest :shared:testAndroidHostTest --tests "com.philkes.notallyx.feature.sync.*" :composeApp:desktopTest --tests "com.philkes.notallyx.feature.sync.*" :composeApp:testAndroidHostTest --tests "com.philkes.notallyx.feature.sync.*" :desktopApp:verifyDesktopBuild :app:testDebugUnitTest --tests "com.philkes.notallyx.feature.sync.*" :app:verifyRoborazziDebug --tests "com.philkes.notallyx.feature.sync.SyncSettingsScreenshotTest"`)
 
 ---
 
