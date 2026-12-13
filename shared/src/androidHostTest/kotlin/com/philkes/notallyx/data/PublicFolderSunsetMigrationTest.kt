@@ -7,10 +7,15 @@ import com.philkes.notallyx.core.common.extensions.getExternalMediaDirectory
 import com.philkes.notallyx.core.common.extensions.getPrivateAttachmentsRoot
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.test.FakeAndroidKeyStore
 import java.io.File
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,11 +25,25 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35], shadows = [ShadowContextImplMedia::class])
 class PublicFolderSunsetMigrationTest {
 
+    @Before
+    fun setUp() {
+        FakeAndroidKeyStore.setup
+        NotallyXPreferences.clearInstance()
+    }
+
+    @After
+    fun tearDown() {
+        NotallyXPreferences.clearInstance()
+    }
+
     @Test
     fun migratePublicDataToInternalOnStartupIfNeeded_movesDatabaseAndAttachmentsAndClearsFlag() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val prefs = NotallyXPreferences.getInstance(app)
-        prefs.dataInPublicFolder.save(true)
+        runBlocking {
+            prefs.dataInPublicFolder.update(true)
+            prefs.dataInPublicFolder.flow.first { it }
+        }
 
         val externalDb = NotallyDatabase.getExternalDatabaseFile(app)
         externalDb.parentFile?.mkdirs()
@@ -37,6 +56,7 @@ class PublicFolderSunsetMigrationTest {
 
         val migrated = NotallyDatabase.migratePublicDataToInternalOnStartupIfNeeded(app, prefs)
         assertTrue(migrated)
+        runBlocking { prefs.dataInPublicFolder.flow.first { !it } }
         assertFalse(prefs.dataInPublicFolder.value)
 
         val internalDb = NotallyDatabase.getInternalDatabaseFile(app)

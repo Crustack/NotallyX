@@ -3,7 +3,10 @@ package com.philkes.notallyx.desktop.test
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -209,15 +212,31 @@ class SmbDockerE2ETest {
                 composeTestRule
                     .onAllNodesWithText("FRITZ.NAS/USB-Stick")
                     .fetchSemanticsNodes()
-                    .isNotEmpty()
+                    .isNotEmpty() &&
+                    composeTestRule
+                        .onAllNodes(
+                            hasTestTag(TestTags.SYNC_FOLDER_BROWSER_NEW_BUTTON) and isEnabled()
+                        )
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
             }
 
-            composeTestRule.onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_NEW_BUTTON).performClick()
+            composeTestRule
+                .onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_NEW_BUTTON)
+                .assertIsEnabled()
+                .performClick()
+            composeTestRule.waitUntil(timeoutMillis = 10_000L) {
+                composeTestRule
+                    .onAllNodesWithTag(TestTags.SYNC_FOLDER_BROWSER_NEW_INPUT)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            }
             composeTestRule
                 .onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_NEW_INPUT)
                 .performTextInput("NotallyX")
             composeTestRule
                 .onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_CREATE_CONFIRM)
+                .assertIsEnabled()
                 .performClick()
 
             // Creating navigates into /USB-Stick/NotallyX automatically
@@ -225,11 +244,18 @@ class SmbDockerE2ETest {
                 composeTestRule
                     .onAllNodesWithText("FRITZ.NAS/USB-Stick/NotallyX")
                     .fetchSemanticsNodes()
-                    .isNotEmpty()
+                    .isNotEmpty() &&
+                    composeTestRule
+                        .onAllNodes(hasTestTag(TestTags.SYNC_FOLDER_BROWSER_SELECT) and isEnabled())
+                        .fetchSemanticsNodes()
+                        .isNotEmpty()
             }
 
             // Select this folder -> closes dialog and auto-runs Test connection
-            composeTestRule.onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_SELECT).performClick()
+            composeTestRule
+                .onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_SELECT)
+                .assertIsEnabled()
+                .performClick()
 
             // Wait for automatic Test connection to succeed and unlock Save & enable
             composeTestRule.waitUntil(timeoutMillis = 15_000L) {
@@ -249,7 +275,13 @@ class SmbDockerE2ETest {
                 .performScrollTo()
                 .performClick()
 
-            waitUntilCondition(timeoutMillis = 20_000L, description = "Device A initial SMB sync") {
+            waitUntilCondition(
+                timeoutMillis = 60_000L,
+                description = "Device A initial SMB sync",
+                diagnostics = {
+                    "status=${deviceA.coordinator.status.value}, config=${deviceA.configStore.config.value}"
+                },
+            ) {
                 val status = deviceA.coordinator.status.value
                 status is SyncStatus.Idle && status.lastSyncTimestamp != null
             }
@@ -300,13 +332,23 @@ class SmbDockerE2ETest {
             assertFalse(viewModelB.uiState.value.canSave)
 
             viewModelB.onAction(SyncSettingsAction.TestConnectionClicked)
-            waitUntilCondition(timeoutMillis = 15_000L, description = "Device B test connection") {
+            waitUntilCondition(
+                timeoutMillis = 30_000L,
+                description = "Device B test connection",
+                diagnostics = { "connectionTest=${viewModelB.uiState.value.connectionTest}" },
+            ) {
                 viewModelB.uiState.value.connectionTest is ConnectionTestState.Success
             }
             assertTrue(viewModelB.uiState.value.canSave)
 
             viewModelB.onAction(SyncSettingsAction.SaveAndEnableClicked)
-            waitUntilCondition(timeoutMillis = 20_000L, description = "Device B initial SMB sync") {
+            waitUntilCondition(
+                timeoutMillis = 60_000L,
+                description = "Device B initial SMB sync",
+                diagnostics = {
+                    "status=${deviceB.coordinator.status.value}, uiState=${viewModelB.uiState.value}"
+                },
+            ) {
                 val status = deviceB.coordinator.status.value
                 status is SyncStatus.Idle && status.lastSyncTimestamp != null
             }
@@ -386,7 +428,13 @@ class SmbDockerE2ETest {
                 // preserving configured SMB options and local notes
                 val noteCountBeforeDisconnect = deviceB.db.getBaseNoteDao().count()
                 viewModelB.onAction(SyncSettingsAction.ConfirmDisconnect)
-                waitUntilCondition(timeoutMillis = 10_000L, description = "Device B disconnect") {
+                waitUntilCondition(
+                    timeoutMillis = 30_000L,
+                    description = "Device B disconnect",
+                    diagnostics = {
+                        "enabled=${viewModelB.uiState.value.enabled}, syncStatus=${viewModelB.uiState.value.syncStatus}"
+                    },
+                ) {
                     !viewModelB.uiState.value.enabled &&
                         viewModelB.uiState.value.syncStatus is SyncStatus.Disabled
                 }
@@ -490,6 +538,7 @@ class SmbDockerE2ETest {
     private fun waitUntilCondition(
         timeoutMillis: Long,
         description: String,
+        diagnostics: () -> String = { "" },
         predicate: () -> Boolean,
     ) {
         val deadline = System.currentTimeMillis() + timeoutMillis
@@ -497,7 +546,9 @@ class SmbDockerE2ETest {
             if (predicate()) return
             Thread.sleep(100L)
         }
-        assertTrue("Timed out waiting for: $description", predicate())
+        val extra = runCatching { diagnostics() }.getOrDefault("")
+        val suffix = if (extra.isNotBlank()) " ($extra)" else ""
+        assertTrue("Timed out waiting for: $description$suffix", predicate())
     }
 
     private class RealNotallyDevice(name: String) : AutoCloseable {
@@ -579,7 +630,24 @@ class SmbDockerE2ETest {
                 }
             }
 
+            private fun isImagePresent(image: String): Boolean {
+                return try {
+                    val process =
+                        ProcessBuilder("docker", "image", "inspect", image)
+                            .redirectErrorStream(true)
+                            .start()
+                    val finished = process.waitFor(10, TimeUnit.SECONDS)
+                    finished && process.exitValue() == 0
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
             fun start(shareName: String, username: String, password: String): DockerSambaServer {
+                if (!isImagePresent(SAMBA_IMAGE)) {
+                    execDocker("pull", SAMBA_IMAGE, timeoutSeconds = 180)
+                }
+
                 val containerId =
                     execDocker(
                             "run",
@@ -595,7 +663,10 @@ class SmbDockerE2ETest {
                             "PASS=$password",
                             SAMBA_IMAGE,
                         )
-                        .trim()
+                        .lineSequence()
+                        .map { it.trim() }
+                        .lastOrNull { it.isNotEmpty() }
+                        .orEmpty()
                 assertTrue("Failed to start Samba container", containerId.isNotEmpty())
 
                 try {
@@ -649,21 +720,36 @@ class SmbDockerE2ETest {
                 }
             }
 
-            private fun execDocker(vararg args: String): String {
+            private fun execDocker(vararg args: String, timeoutSeconds: Long = 120): String {
                 val cmd = listOf("docker") + args.toList()
-                val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
-                val output = process.inputStream.bufferedReader().readText()
-                val finished = process.waitFor(120, TimeUnit.SECONDS)
+                val process = ProcessBuilder(cmd).start()
+                var stderr = ""
+                val stderrThread = Thread {
+                    stderr =
+                        runCatching { process.errorStream.bufferedReader().readText() }
+                            .getOrDefault("")
+                }
+                    .apply {
+                        isDaemon = true
+                        start()
+                    }
+                val stdout = process.inputStream.bufferedReader().readText()
+                val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
                 if (!finished) {
                     process.destroyForcibly()
                     error("Docker command timed out: ${cmd.joinToString(" ")}")
                 }
+                stderrThread.join(5_000)
                 if (process.exitValue() != 0) {
+                    val details =
+                        listOf(stdout.trim(), stderr.trim())
+                            .filter { it.isNotEmpty() }
+                            .joinToString("\n")
                     error(
-                        "Docker command failed (exit=${process.exitValue()}): ${cmd.joinToString(" ")}\n$output"
+                        "Docker command failed (exit=${process.exitValue()}): ${cmd.joinToString(" ")}\n$details"
                     )
                 }
-                return output
+                return stdout
             }
         }
     }

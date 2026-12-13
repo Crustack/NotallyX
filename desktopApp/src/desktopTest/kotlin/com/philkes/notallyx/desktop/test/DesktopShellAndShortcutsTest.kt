@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -65,13 +66,17 @@ class DesktopShellAndShortcutsTest : DesktopComposeUiTestBase() {
 
             // Open note -> 3-pane with draggable split divider
             onNodeWithText("Split Note").performClick()
-            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithTag(TestTags.SPLIT_PANE_DIVIDER).fetchSemanticsNodes().isNotEmpty()
+            }
             onNodeWithTag(TestTags.SPLIT_PANE_DIVIDER).assertIsDisplayed()
             onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertIsDisplayed()
 
             // Close editor -> collapses back to 2-pane
             onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
-            waitForIdle()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithTag(TestTags.SPLIT_PANE_DIVIDER).fetchSemanticsNodes().isEmpty()
+            }
             onNodeWithTag(TestTags.SPLIT_PANE_DIVIDER).assertDoesNotExist()
         }
     }

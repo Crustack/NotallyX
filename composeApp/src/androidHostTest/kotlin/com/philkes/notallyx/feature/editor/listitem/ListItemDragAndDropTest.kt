@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(manifest = Config.NONE, sdk = [35])
 class ListItemDragAndDropTest {
 
     private lateinit var lazyListState: LazyListState

@@ -83,13 +83,15 @@ jobs:
 
       - name: Run unit and desktop tests
         run: |
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
-            ./gradlew \
+          ./gradlew \
             :shared:desktopTest \
             :shared:testAndroidHostTest \
             :composeApp:testAndroidHostTest \
-            :desktopApp:desktopTest \
             :app:testDebugUnitTest \
+            --no-daemon --stacktrace
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+            ./gradlew \
+            :desktopApp:desktopTest \
             --no-daemon --stacktrace
 
   # ─── 2. Android Release Build (APK + Play Store AAB) ─────────────────────────
@@ -143,7 +145,18 @@ jobs:
           fi
 
           KEYSTORE_PATH="${RUNNER_TEMP}/notallyx-release.jks"
-          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_PATH}"
+          KEYSTORE_SIZE=$(stat -c%s "${KEYSTORE_PATH}" 2>/dev/null || wc -c < "${KEYSTORE_PATH}")
+          echo "Decoded release keystore (${KEYSTORE_SIZE} bytes)"
+          if [[ "${KEYSTORE_SIZE}" -lt 64 ]]; then
+            echo "ERROR: Decoded keystore is too small (${KEYSTORE_SIZE} bytes). Re-encode your keystore with 'base64 -w 0 <keystore>' and update the RELEASE_KEYSTORE_BASE64 secret."
+            exit 1
+          fi
+          if ! keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${RELEASE_STORE_PASSWORD}" -alias "${RELEASE_KEY_ALIAS}" >/dev/null 2>&1; then
+            echo "ERROR: Failed to verify keystore with keytool (size=${KEYSTORE_SIZE} bytes). Check that RELEASE_KEYSTORE_BASE64 (encode via 'base64 -w 0 <keystore>'), RELEASE_STORE_PASSWORD, and RELEASE_KEY_ALIAS are valid."
+            keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${RELEASE_STORE_PASSWORD}" -alias "${RELEASE_KEY_ALIAS}" || true
+            exit 1
+          fi
           echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
           echo "signed=true" >> "$GITHUB_OUTPUT"
 

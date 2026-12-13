@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -68,6 +69,9 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size == 2
+        }
         onNodeWithTag(TestTags.NOTES_GRID).assertIsDisplayed()
         onNodeWithText("First Note").assertIsDisplayed()
         onNodeWithText("Second Note").assertIsDisplayed()
@@ -92,18 +96,27 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size == 2
+        }
         onNodeWithText("Apple Pie Recipe").assertIsDisplayed()
         onNodeWithText("Banana Smoothie").assertIsDisplayed()
 
         // Filter by typing "Apple"
         onNodeWithTag(TestTags.SEARCH_INPUT).performTextInput("Apple")
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size == 1
+        }
         onNodeWithText("Apple Pie Recipe").assertIsDisplayed()
         assertEquals(1, onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size)
 
         // Clear search
         onNodeWithTag(TestTags.SEARCH_CLEAR_BUTTON).performClick()
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size == 2
+        }
         onNodeWithText("Banana Smoothie").assertIsDisplayed()
         assertEquals(2, onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size)
     }
@@ -147,6 +160,9 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Weekend Tasks").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Weekend Tasks").assertIsDisplayed()
         onNodeWithText("Weekend Tasks").performClick()
         assertEquals(listId, openedListId)
@@ -171,7 +187,13 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size == 2
+        }
         onNodeWithTag(TestTags.SEARCH_INPUT).performTextInput("Cheddar")
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size == 1
+        }
         onNodeWithText("Pantry Inventory").assertIsDisplayed()
         assertEquals(1, onAllNodesWithTag(TestTags.NOTE_CARD).fetchSemanticsNodes().size)
     }
@@ -274,6 +296,9 @@ class NotesRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Bulk Note 1").fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithText("Bulk Note 1").performTouchInput { longClick() }
         onNodeWithText("Bulk Note 2").performClick()
 
