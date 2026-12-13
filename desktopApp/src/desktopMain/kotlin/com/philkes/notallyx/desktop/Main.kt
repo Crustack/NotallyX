@@ -75,6 +75,7 @@ fun main() = application {
         startKoin { modules(desktopAppModules) }
     }
     val koin = GlobalContext.get()
+    val appInfo = koin.get<DesktopAppInfo>()
     val database = koin.get<NotallyDatabase>()
     val windowStateStore = koin.get<DesktopWindowStateStore>()
     val commandBus = koin.get<DesktopCommandBus>()
@@ -131,7 +132,7 @@ fun main() = application {
 
     Window(
         onCloseRequest = shutdownApp,
-        title = "NotallyX",
+        title = appInfo.appName,
         icon = windowIcon,
         state = windowState,
     ) {

@@ -15,13 +15,13 @@ class AndroidPackagingPlugin : Plugin<Project> {
 
             androidComponents.onVariants { variant ->
                 val versionName = project.findProperty("app.versionName")?.toString() ?: ""
-                variant.outputs.forEach { output ->
-                    output.outputFileName.set("NotallyX-$versionName.apk")
-                }
-
                 val variantName = variant.name
                 val variantCapitalized = variantName.replaceFirstChar { it.uppercase() }
                 val buildTypeName = variant.buildType ?: variantName
+                val apkSuffix = if (buildTypeName == "beta") "-BETA" else ""
+                variant.outputs.forEach { output ->
+                    output.outputFileName.set("NotallyX-$versionName$apkSuffix.apk")
+                }
 
                 if (buildTypeName == "release" || buildTypeName == "beta") {
                     fun copyMapping(suffix: String) {

@@ -1,0 +1,222 @@
+workflows:
+  macos-release:
+    name: Build NotallyX macOS DMG
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    # Intentionally no `triggering:` block: this workflow is triggered on demand by
+    # `.github/workflows/release.yml` (via the Codemagic API) after validation passes.
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+        - $HOME/.gradle/nucleus
+        - $HOME/.jdk
+    scripts:
+      - name: Set up Temurin JDK 21
+        script: |
+          set -euo pipefail
+          JDK_DIR="$HOME/.jdk/temurin-21"
+
+          is_jdk21() {
+            local candidate="$1"
+            [[ -x "$candidate/bin/java" ]] || return 1
+            "$candidate/bin/java" -version 2>&1 | grep -Eq 'version "21(\.|"|$)'
+          }
+
+          JAVA_HOME=""
+
+          # Note: `--failfast` is required on macOS so `java_home` does not silently
+          # fall back to a different default JDK with exit code 0.
+          if EXISTING_HOME=$(/usr/libexec/java_home -v 21 --failfast 2>/dev/null) && is_jdk21 "$EXISTING_HOME"; then
+            JAVA_HOME="$EXISTING_HOME"
+          elif is_jdk21 "$JDK_DIR/Contents/Home"; then
+            JAVA_HOME="$JDK_DIR/Contents/Home"
+          elif is_jdk21 "$JDK_DIR"; then
+            JAVA_HOME="$JDK_DIR"
+          else
+            echo "Installing Eclipse Temurin JDK 21 (macOS arm64)..."
+            mkdir -p "$HOME/.jdk"
+            TMP_TAR=$(mktemp /tmp/temurin21.XXXXXX)
+            curl -fsSL \
+              "https://api.adoptium.net/v3/binary/latest/21/ga/mac/aarch64/jdk/hotspot/normal/eclipse" \
+              -o "$TMP_TAR"
+            rm -rf "$JDK_DIR"
+            mkdir -p "$JDK_DIR"
+            tar -xzf "$TMP_TAR" -C "$JDK_DIR" --strip-components=1
+            rm -f "$TMP_TAR"
+            if is_jdk21 "$JDK_DIR/Contents/Home"; then
+              JAVA_HOME="$JDK_DIR/Contents/Home"
+            elif is_jdk21 "$JDK_DIR"; then
+              JAVA_HOME="$JDK_DIR"
+            fi
+          fi
+
+          if ! is_jdk21 "$JAVA_HOME"; then
+            echo "ERROR: Failed to provision JDK 21 (resolved JAVA_HOME='$JAVA_HOME')"
+            [[ -x "$JAVA_HOME/bin/java" ]] && "$JAVA_HOME/bin/java" -version || true
+            exit 1
+          fi
+
+          echo "Using JDK 21 at: $JAVA_HOME"
+          "$JAVA_HOME/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME" >> "$CM_ENV"
+          echo "PATH=$JAVA_HOME/bin:$PATH" >> "$CM_ENV"
+
+      - name: Read app version
+        script: |
+          set -euo pipefail
+          PROP_VERSION=$(grep '^app\.versionName=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VERSION="${APP_VERSION_OVERRIDE:-$PROP_VERSION}"
+          if [[ -z "$VERSION" ]]; then
+            echo "ERROR: app.versionName not found in gradle.properties"
+            exit 1
+          fi
+          echo "APP_VERSION=$VERSION" >> "$CM_ENV"
+          echo "Detected NotallyX version: $VERSION"
+
+      - name: Build macOS DMG
+        script: |
+          set -euo pipefail
+          echo "Gradle JAVA_HOME=$JAVA_HOME"
+          "$JAVA_HOME/bin/java" -version
+          chmod +x gradlew
+          ./gradlew \
+            clean \
+            :desktopApp:packageDmg \
+            -Papp.versionName="$APP_VERSION" \
+            -Porg.gradle.java.installations.paths="$JAVA_HOME" \
+            -Dorg.gradle.java.home="$JAVA_HOME" \
+            --no-daemon --stacktrace
+
+      - name: Collect and rename macOS artifact
+        script: |
+          set -euo pipefail
+          DIST="desktopApp/build/distribute"
+          mkdir -p "$DIST"
+
+          SRC=$(find "desktopApp/build/compose/binaries/main/dmg" \
+                  -maxdepth 1 -name "*.dmg" 2>/dev/null | head -1 || true)
+          if [[ -z "$SRC" || ! -s "$SRC" ]]; then
+            echo "ERROR: No *.dmg found under desktopApp/build/compose/binaries/main/dmg"
+            ls -R desktopApp/build/compose/binaries/ 2>/dev/null || true
+            exit 1
+          fi
+
+          TARGET="${DIST}/NotallyX-${APP_VERSION}-macos-arm64.dmg"
+          cp "$SRC" "$TARGET"
+          echo "Staged: $TARGET"
+          ls -lh "$DIST"
+    artifacts:
+      - desktopApp/build/distribute/NotallyX-*-macos-arm64.dmg
+
+  macos-beta:
+    name: Build NotallyX BETA macOS DMG
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    # Intentionally no `triggering:` block: this workflow is triggered on demand by
+    # `.github/workflows/beta-release.yml` (via the Codemagic API) after validation passes.
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+        - $HOME/.gradle/nucleus
+        - $HOME/.jdk
+    scripts:
+      - name: Set up Temurin JDK 21
+        script: |
+          set -euo pipefail
+          JDK_DIR="$HOME/.jdk/temurin-21"
+
+          is_jdk21() {
+            local candidate="$1"
+            [[ -x "$candidate/bin/java" ]] || return 1
+            "$candidate/bin/java" -version 2>&1 | grep -Eq 'version "21(\.|"|$)'
+          }
+
+          JAVA_HOME=""
+
+          # Note: `--failfast` is required on macOS so `java_home` does not silently
+          # fall back to a different default JDK with exit code 0.
+          if EXISTING_HOME=$(/usr/libexec/java_home -v 21 --failfast 2>/dev/null) && is_jdk21 "$EXISTING_HOME"; then
+            JAVA_HOME="$EXISTING_HOME"
+          elif is_jdk21 "$JDK_DIR/Contents/Home"; then
+            JAVA_HOME="$JDK_DIR/Contents/Home"
+          elif is_jdk21 "$JDK_DIR"; then
+            JAVA_HOME="$JDK_DIR"
+          else
+            echo "Installing Eclipse Temurin JDK 21 (macOS arm64)..."
+            mkdir -p "$HOME/.jdk"
+            TMP_TAR=$(mktemp /tmp/temurin21.XXXXXX)
+            curl -fsSL \
+              "https://api.adoptium.net/v3/binary/latest/21/ga/mac/aarch64/jdk/hotspot/normal/eclipse" \
+              -o "$TMP_TAR"
+            rm -rf "$JDK_DIR"
+            mkdir -p "$JDK_DIR"
+            tar -xzf "$TMP_TAR" -C "$JDK_DIR" --strip-components=1
+            rm -f "$TMP_TAR"
+            if is_jdk21 "$JDK_DIR/Contents/Home"; then
+              JAVA_HOME="$JDK_DIR/Contents/Home"
+            elif is_jdk21 "$JDK_DIR"; then
+              JAVA_HOME="$JDK_DIR"
+            fi
+          fi
+
+          if ! is_jdk21 "$JAVA_HOME"; then
+            echo "ERROR: Failed to provision JDK 21 (resolved JAVA_HOME='$JAVA_HOME')"
+            [[ -x "$JAVA_HOME/bin/java" ]] && "$JAVA_HOME/bin/java" -version || true
+            exit 1
+          fi
+
+          echo "Using JDK 21 at: $JAVA_HOME"
+          "$JAVA_HOME/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME" >> "$CM_ENV"
+          echo "PATH=$JAVA_HOME/bin:$PATH" >> "$CM_ENV"
+
+      - name: Read beta app version
+        script: |
+          set -euo pipefail
+          PROP_VERSION=$(grep '^app\.versionName=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          RAW_VERSION="${APP_VERSION_OVERRIDE:-$PROP_VERSION}"
+          VERSION=$(printf '%s' "$RAW_VERSION" | tr -d '[:space:]' | sed -E 's/^[vV]//; s/-[bB][eE][tT][aA]$//')
+          if [[ -z "$VERSION" ]]; then
+            echo "ERROR: Could not resolve beta app version"
+            exit 1
+          fi
+          echo "APP_VERSION=$VERSION" >> "$CM_ENV"
+          echo "Detected NotallyX Beta version: $VERSION"
+
+      - name: Build macOS BETA DMG
+        script: |
+          set -euo pipefail
+          echo "Gradle JAVA_HOME=$JAVA_HOME"
+          "$JAVA_HOME/bin/java" -version
+          chmod +x gradlew
+          ./gradlew \
+            clean \
+            :desktopApp:packageDmg \
+            -Pnotallyx.beta=true \
+            -Papp.versionName="$APP_VERSION" \
+            -Porg.gradle.java.installations.paths="$JAVA_HOME" \
+            -Dorg.gradle.java.home="$JAVA_HOME" \
+            --no-daemon --stacktrace
+
+      - name: Collect and rename macOS BETA artifact
+        script: |
+          set -euo pipefail
+          DIST="desktopApp/build/distribute"
+          mkdir -p "$DIST"
+
+          SRC=$(find "desktopApp/build/compose/binaries/main/dmg" \
+                  -maxdepth 1 -name "*.dmg" 2>/dev/null | head -1 || true)
+          if [[ -z "$SRC" || ! -s "$SRC" ]]; then
+            echo "ERROR: No *.dmg found under desktopApp/build/compose/binaries/main/dmg"
+            ls -R desktopApp/build/compose/binaries/ 2>/dev/null || true
+            exit 1
+          fi
+
+          TARGET="${DIST}/NotallyX-${APP_VERSION}-BETA-macos-arm64.dmg"
+          cp "$SRC" "$TARGET"
+          echo "Staged: $TARGET"
+          ls -lh "$DIST"
+    artifacts:
+      - desktopApp/build/distribute/NotallyX-*-BETA-macos-arm64.dmg

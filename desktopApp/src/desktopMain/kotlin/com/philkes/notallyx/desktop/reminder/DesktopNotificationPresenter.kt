@@ -1,6 +1,7 @@
 package com.philkes.notallyx.desktop.reminder
 
 import com.philkes.notallyx.core.platform.PathProvider
+import com.philkes.notallyx.desktop.DesktopAppInfo
 import java.awt.GraphicsEnvironment
 import java.awt.Image
 import java.awt.SystemTray
@@ -102,6 +103,7 @@ object DesktopNotificationPresenterFactory {
         osName: String = System.getProperty("os.name").orEmpty(),
         isHeadless: Boolean = GraphicsEnvironment.isHeadless(),
         env: Map<String, String> = System.getenv(),
+        appName: String = DesktopAppInfo.DEFAULT_APP_NAME,
     ): DesktopNotificationPresenter {
         val normalized = osName.lowercase()
         return when {
@@ -109,18 +111,19 @@ object DesktopNotificationPresenterFactory {
                 LinuxNotifySendPresenter(
                     pathProvider = pathProvider,
                     env = env,
+                    appName = appName,
                 )
             normalized.contains("mac") || normalized.contains("darwin") ->
                 if (isHeadless) {
                     UnavailableNotificationPresenter("Headless macOS environment")
                 } else {
-                    MacOsNotificationPresenter()
+                    MacOsNotificationPresenter(appName = appName)
                 }
             normalized.contains("win") ->
                 if (isHeadless) {
                     UnavailableNotificationPresenter("Headless Windows environment")
                 } else {
-                    WindowsNotificationPresenter()
+                    WindowsNotificationPresenter(appName = appName)
                 }
             else -> UnavailableNotificationPresenter("Unsupported desktop OS: $osName")
         }
@@ -151,6 +154,7 @@ internal class LinuxNotifySendPresenter(
     private val env: Map<String, String> = System.getenv(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val actionWaitTimeoutMs: Long = ACTION_WAIT_TIMEOUT_MS,
+    private val appName: String = DesktopAppInfo.DEFAULT_APP_NAME,
 ) : DesktopNotificationPresenter {
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -266,7 +270,7 @@ internal class LinuxNotifySendPresenter(
         actionSpec: String?,
     ): List<String> = buildList {
         add("notify-send")
-        add("--app-name=NotallyX")
+        add("--app-name=$appName")
         add("--category=reminder")
         add("--urgency=normal")
         if (!iconPath.isNullOrBlank()) {
@@ -352,6 +356,7 @@ internal class LinuxNotifySendPresenter(
 internal class MacOsNotificationPresenter(
     private val processRunner: DesktopProcessRunner = JvmDesktopProcessRunner,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val appName: String = DesktopAppInfo.DEFAULT_APP_NAME,
 ) : DesktopNotificationPresenter {
 
     override suspend fun present(
@@ -384,12 +389,13 @@ internal class MacOsNotificationPresenter(
             "-e",
             "on run argv",
             "-e",
-            "display notification (item 2 of argv) with title (item 1 of argv) subtitle \"NotallyX\"",
+            "display notification (item 2 of argv) with title (item 1 of argv) subtitle (item 3 of argv)",
             "-e",
             "end run",
             "--",
             payload.title,
             payload.body.ifEmpty { payload.title },
+            appName,
         )
 
     companion object {
@@ -406,6 +412,7 @@ internal class WindowsNotificationPresenter(
     private val processRunner: DesktopProcessRunner = JvmDesktopProcessRunner,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val trayBalloonLifetimeMs: Long = TRANSIENT_TRAY_LIFETIME_MS,
+    private val appName: String = DesktopAppInfo.DEFAULT_APP_NAME,
 ) : DesktopNotificationPresenter {
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -458,6 +465,7 @@ internal class WindowsNotificationPresenter(
 
     internal fun buildPowerShellCommand(payload: DesktopNotificationPayload): List<String> {
         val toastXml = buildToastXml(payload)
+        val escapedAppName = appName.replace("'", "''")
         val script =
             """
             [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
@@ -467,7 +475,7 @@ internal class WindowsNotificationPresenter(
             $toastXml
             '@)
             ${'$'}toast = [Windows.UI.Notifications.ToastNotification]::new(${'$'}xml)
-            ${'$'}notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('NotallyX')
+            ${'$'}notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('$escapedAppName')
             ${'$'}notifier.Show(${'$'}toast)
             """
                 .trimIndent()
@@ -494,7 +502,7 @@ internal class WindowsNotificationPresenter(
         return try {
             val tray = SystemTray.getSystemTray()
             val image: Image = loadTrayImage() ?: return null
-            val icon = TrayIcon(image, "NotallyX").apply { isImageAutoSize = true }
+            val icon = TrayIcon(image, appName).apply { isImageAutoSize = true }
             val listener = ActionListener {
                 onActivated()
                 removeTrayIcon(tray, icon)

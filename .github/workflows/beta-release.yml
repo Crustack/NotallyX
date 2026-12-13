@@ -1,0 +1,654 @@
+name: Build & Publish Beta Release
+
+# ─── Triggers ──────────────────────────────────────────────────────────────────
+# • manual workflow_dispatch → validate, build signed Android BETA APK +
+#   side-by-side Desktop BETA installers, re-tag the target commit as `beta`,
+#   and publish a GitHub Pre-Release (GitHub only — never deploys to Google Play).
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Optional version override (MAJOR.MINOR.PATCH, e.g. 8.0.0). Defaults to app.versionName in gradle.properties."
+        required: false
+        type: string
+        default: ""
+      release_notes:
+        description: "Optional custom changelog markdown. Leave empty to use an unreleased CHANGELOG.md section or auto-generate from commits/PRs."
+        required: false
+        type: string
+        default: ""
+      skip_tests:
+        description: "Skip the unit & desktop test suite for faster beta turnaround"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: beta-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write # needed to re-tag `beta`, delete stale beta release, and publish pre-release
+
+jobs:
+  # ─── 1. Resolve version & run test gate ──────────────────────────────────────
+  validate:
+    name: Validate & Quality Gate (Beta)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      release_name: ${{ steps.version.outputs.release_name }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Resolve beta version metadata
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          PROP_VERSION=$(grep '^app\.versionName=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VERSION_CODE=$(grep '^app\.versionCode=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+
+          RAW_VERSION="${INPUT_VERSION:-${PROP_VERSION}}"
+          # Strip optional leading 'v'/'V' and optional trailing '-BETA'
+          VERSION=$(printf '%s' "${RAW_VERSION}" | tr -d '[:space:]' | sed -E 's/^[vV]//; s/-[bB][eE][tT][aA]$//')
+
+          if [[ -z "${VERSION}" || -z "${VERSION_CODE}" ]]; then
+            echo "ERROR: Could not resolve app.versionName or app.versionCode"
+            exit 1
+          fi
+
+          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Beta version '${VERSION}' must be numeric MAJOR.MINOR.PATCH (required by jpackage MSI/DMG)."
+            exit 1
+          fi
+
+          RELEASE_NAME="v${VERSION}-BETA"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "release_name=${RELEASE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Preparing NotallyX Beta release=${RELEASE_NAME} (versionCode=${VERSION_CODE}, commit=${GITHUB_SHA})"
+
+      - name: Set up JDK 21
+        if: inputs.skip_tests != true
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        if: inputs.skip_tests != true
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        if: inputs.skip_tests != true
+        run: chmod +x gradlew
+
+      - name: Run unit and desktop tests
+        if: inputs.skip_tests != true
+        run: |
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+            ./gradlew \
+            :shared:desktopTest \
+            :shared:testAndroidHostTest \
+            :composeApp:testAndroidHostTest \
+            :desktopApp:desktopTest \
+            :app:testDebugUnitTest \
+            --no-daemon --stacktrace
+
+  # ─── 2. Android BETA Build (signed APK only — no Play Store AAB) ────────────
+  build-android-beta:
+    name: Build (Android BETA APK)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Configure Android release signing
+        id: signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          for var in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [[ -z "${!var:-}" ]]; then
+              MISSING+=("$var")
+            fi
+          done
+
+          if [[ "${#MISSING[@]}" -gt 0 ]]; then
+            echo "ERROR: Missing Android signing secret(s) required for beta APK release: ${MISSING[*]}"
+            exit 1
+          fi
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/notallyx-release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+          echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android BETA APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew \
+            :app:assembleBeta \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
+            -Papp.versionName="${VERSION}" \
+            -PskipGenerateChangelogs=true \
+            -x generateChangelogs \
+            -PRELEASE_STORE_FILE="${KEYSTORE_PATH}" \
+            -PRELEASE_STORE_PASSWORD="${RELEASE_STORE_PASSWORD}" \
+            -PRELEASE_KEY_ALIAS="${RELEASE_KEY_ALIAS}" \
+            -PRELEASE_KEY_PASSWORD="${RELEASE_KEY_PASSWORD}" \
+            --no-daemon --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always() && steps.signing.outputs.keystore_path != ''
+        shell: bash
+        run: rm -f "${{ steps.signing.outputs.keystore_path }}"
+
+      - name: Collect, rename, and verify Android BETA APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIST="app/build/distribute"
+          MAPPING_DIR="app/build/beta-mapping"
+          mkdir -p "${DIST}" "${MAPPING_DIR}"
+
+          APK_SRC=$(find app/build/outputs/apk/beta -maxdepth 2 -name "*.apk" | head -1 || true)
+          if [[ -z "${APK_SRC}" || ! -s "${APK_SRC}" ]]; then
+            echo "ERROR: Beta APK not found under app/build/outputs/apk/beta"
+            find app/build/outputs/apk -maxdepth 3 -ls 2>/dev/null || true
+            exit 1
+          fi
+
+          TARGET_APK="${DIST}/NotallyX-${VERSION}-BETA.apk"
+          cp "${APK_SRC}" "${TARGET_APK}"
+
+          # Verify APK signature and beta applicationId when Android build-tools are present
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -n "${APKSIGNER}" ]]; then
+            "${APKSIGNER}" verify --print-certs "${TARGET_APK}"
+          fi
+
+          AAPT2=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "aapt2" 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -n "${AAPT2}" ]]; then
+            BADGING=$("${AAPT2}" dump badging "${TARGET_APK}" | head -n 5)
+            echo "${BADGING}"
+            if ! grep -q "name='com.philkes.notallyx.beta'" <<< "${BADGING}"; then
+              echo "ERROR: Expected beta applicationId 'com.philkes.notallyx.beta' in APK badging"
+              exit 1
+            fi
+          fi
+
+          if [[ -f "app/obfuscation/mapping-beta-apk.txt" ]]; then
+            cp "app/obfuscation/mapping-beta-apk.txt" "${MAPPING_DIR}/"
+          fi
+
+          ls -lh "${DIST}" "${MAPPING_DIR}"
+
+      - name: Upload Android BETA APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-beta-android-${{ github.sha }}
+          path: app/build/distribute/
+          if-no-files-found: error
+
+      - name: Upload Android BETA ProGuard mapping artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-beta-mapping-${{ github.sha }}
+          path: app/build/beta-mapping/
+          if-no-files-found: ignore
+
+  # ─── 3. Desktop BETA Native Installers (Linux DEB/RPM, Windows MSI) ─────────
+  build-desktop-beta:
+    name: Build (${{ matrix.name }})
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux BETA DEB & RPM
+            os: ubuntu-latest
+            platform: linux-x64
+          - name: Windows BETA MSI
+            os: windows-latest
+            platform: windows-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        if: runner.os != 'Windows'
+        run: chmod +x gradlew
+
+      - name: Install Linux packaging tools (rpmbuild / fakeroot)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot
+
+      - name: Build native desktop BETA packages (Linux)
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          ./gradlew \
+            :desktopApp:packageDeb \
+            :desktopApp:packageRpm \
+            -Pnotallyx.beta=true \
+            -Papp.versionName="${VERSION}" \
+            --no-daemon --stacktrace
+
+      - name: Build native desktop BETA package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          .\gradlew.bat `
+            :desktopApp:packageMsi `
+            -Pnotallyx.beta=true `
+            "-Papp.versionName=$env:VERSION" `
+            --no-daemon --stacktrace
+
+      # Final naming schema (matching NotallyX-<VERSION>-BETA.apk):
+      #   Linux:   NotallyX-<VERSION>-BETA-linux-amd64.deb
+      #            NotallyX-<VERSION>-BETA-linux-x86_64.rpm
+      #   Windows: NotallyX-<VERSION>-BETA-windows-x64.msi
+      - name: Collect, rename, and verify desktop BETA artifacts
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          DIST="desktopApp/build/distribute"
+          mkdir -p "${DIST}"
+
+          stage_package() {
+            local subdir="$1"
+            local ext="$2"
+            local target="$3"
+            local src
+            src=$(find "desktopApp/build/compose/binaries/main/${subdir}" \
+                    -maxdepth 1 -name "*.${ext}" 2>/dev/null | head -1 || true)
+            if [[ -z "${src}" || ! -s "${src}" ]]; then
+              echo "ERROR: No *.${ext} found under desktopApp/build/compose/binaries/main/${subdir}"
+              ls -R desktopApp/build/compose/binaries/ 2>/dev/null || true
+              exit 1
+            fi
+            cp "${src}" "${target}"
+            echo "Staged: ${target}"
+          }
+
+          case "${PLATFORM}" in
+            linux-x64)
+              stage_package "deb" "deb" "${DIST}/NotallyX-${VERSION}-BETA-linux-amd64.deb"
+              stage_package "rpm" "rpm" "${DIST}/NotallyX-${VERSION}-BETA-linux-x86_64.rpm"
+              ;;
+            windows-x64)
+              stage_package "msi" "msi" "${DIST}/NotallyX-${VERSION}-BETA-windows-x64.msi"
+              ;;
+            *)
+              echo "ERROR: Unsupported platform '${PLATFORM}'"
+              exit 1
+              ;;
+          esac
+
+          for f in "${DIST}"/*; do
+            name=$(basename "${f}")
+            if [[ "${name}" != *"${VERSION}-BETA"* ]]; then
+              echo "FAIL: '${name}' does not contain '${VERSION}-BETA'"
+              exit 1
+            fi
+          done
+
+          ls -lh "${DIST}"
+
+      - name: Upload desktop BETA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-beta-desktop-${{ matrix.platform }}-${{ github.sha }}
+          path: desktopApp/build/distribute/
+          if-no-files-found: error
+
+  # ─── 3b. macOS BETA Native Installer via Codemagic ──────────────────────────
+  build-macos-beta:
+    name: Build (macOS BETA via Codemagic)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Validate Codemagic secrets
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ secrets.CODEMAGIC_APP_ID }}
+        run: |
+          if [[ -z "${CODEMAGIC_API_TOKEN}" ]]; then
+            echo "ERROR: Repository secret CODEMAGIC_API_TOKEN is not set."
+            exit 1
+          fi
+          if [[ -z "${CODEMAGIC_APP_ID}" ]]; then
+            echo "ERROR: Repository secret CODEMAGIC_APP_ID is not set."
+            exit 1
+          fi
+
+      - name: Trigger Codemagic macOS BETA workflow
+        id: codemagic
+        uses: codemagic-ci-cd/trigger-codemagic-workflow-action@v3.0.1
+        with:
+          app-id: ${{ secrets.CODEMAGIC_APP_ID }}
+          workflow-id: macos-beta
+          token: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          labels: |
+            github-actions
+            beta
+            sha-${{ github.sha }}
+        env:
+          CM_APP_VERSION_OVERRIDE: ${{ needs.validate.outputs.version }}
+
+      - name: Wait for Codemagic build and download macOS BETA DMG
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_API_URL: ${{ steps.codemagic.outputs.build-api-url }}
+          BUILD_URL: ${{ steps.codemagic.outputs.build-url }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "Codemagic build triggered: ${BUILD_URL}"
+          echo "Polling ${BUILD_API_URL} ..."
+
+          STATUS="queued"
+          CONSECUTIVE_ERRORS=0
+          RESPONSE=""
+
+          while true; do
+            sleep 20
+            if ! RESPONSE=$(curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${BUILD_API_URL}"); then
+              CONSECUTIVE_ERRORS=$((CONSECUTIVE_ERRORS + 1))
+              echo "Warning: Codemagic status poll failed (${CONSECUTIVE_ERRORS}/5)"
+              if [[ "${CONSECUTIVE_ERRORS}" -ge 5 ]]; then
+                echo "ERROR: Failed to poll Codemagic build status 5 times in a row. Check ${BUILD_URL}"
+                exit 1
+              fi
+              continue
+            fi
+            CONSECUTIVE_ERRORS=0
+
+            STATUS=$(echo "${RESPONSE}" | jq -r '.build.status // "unknown"')
+            echo "Codemagic build status: ${STATUS}"
+
+            case "${STATUS}" in
+              finished)
+                break
+                ;;
+              failed|canceled|cancelled|timeout|skipped)
+                echo "ERROR: Codemagic build ended with status '${STATUS}'. Logs: ${BUILD_URL}"
+                echo "${RESPONSE}" | jq -r '
+                  (.build.buildActions // [])
+                  | map("  - \(.name // "step"): \(.status // "unknown")")
+                  | join("\n")
+                ' || true
+                FAILED_LOG_URL=$(echo "${RESPONSE}" | jq -r '
+                  (.build.buildActions // [])
+                  | map(select(.status == "failed" and (.logUrl // "") != ""))
+                  | first
+                  | .logUrl // empty
+                ' || true)
+                if [[ -n "${FAILED_LOG_URL}" ]]; then
+                  echo "::group::Failed Codemagic step log (tail)"
+                  curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${FAILED_LOG_URL}" | tail -n 120 || true
+                  echo "::endgroup::"
+                fi
+                exit 1
+                ;;
+              *)
+                ;;
+            esac
+          done
+
+          # Codemagic wraps non-mobile artifacts (like .dmg) into a *_artifacts.zip bundle.
+          # Prefer a direct .dmg artifact if present; otherwise download the .zip bundle and extract the .dmg.
+          ARTIFACT_JSON=$(echo "${RESPONSE}" | jq -c '
+            (.build.artefacts // .build.artifactLinks // []) as $list
+            | (($list | map(select((.name // "") | endswith(".dmg"))) | first)
+               // ($list | map(select(((.name // "") | endswith(".zip")) or (.type // "") == "bundle")) | first)
+               // empty)
+          ')
+
+          ARTIFACT_URL=$(echo "${ARTIFACT_JSON}" | jq -r '.url // empty')
+          ARTIFACT_NAME=$(echo "${ARTIFACT_JSON}" | jq -r '.name // empty')
+
+          if [[ -z "${ARTIFACT_URL}" ]]; then
+            echo "ERROR: Codemagic build finished without a .dmg or .zip artifact bundle."
+            echo "${RESPONSE}" | jq '.build | {status, artefacts, artifactLinks}'
+            exit 1
+          fi
+
+          DIST="desktopApp/build/distribute"
+          mkdir -p "${DIST}"
+          TARGET="${DIST}/NotallyX-${VERSION}-BETA-macos-arm64.dmg"
+
+          # Prefer a short-lived public download URL (15 min) so redirects to object storage
+          # do not forward or fail on x-auth-token; fall back to direct authenticated download.
+          EXPIRES_AT=$(($(date +%s) + 900))
+          PUBLIC_URL=$(curl -fsSL -X POST "${ARTIFACT_URL}/public-url" \
+            -H "Content-Type: application/json" \
+            -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" \
+            -d "{\"expiresAt\": ${EXPIRES_AT}}" 2>/dev/null | jq -r '.url // empty' || true)
+
+          download_artifact() {
+            local dest="$1"
+            if [[ -n "${PUBLIC_URL}" ]]; then
+              echo "Downloading ${ARTIFACT_NAME} via temporary Codemagic artifact URL..."
+              curl -fsSL "${PUBLIC_URL}" -o "${dest}"
+            else
+              echo "Downloading ${ARTIFACT_NAME} via authenticated Codemagic artifact URL..."
+              curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${ARTIFACT_URL}" -o "${dest}"
+            fi
+          }
+
+          if [[ "${ARTIFACT_NAME}" == *.dmg ]]; then
+            download_artifact "${TARGET}"
+          else
+            TMP_DIR=$(mktemp -d)
+            trap 'rm -rf "${TMP_DIR}"' EXIT
+            ZIP_FILE="${TMP_DIR}/codemagic-artifacts.zip"
+            download_artifact "${ZIP_FILE}"
+            unzip -q "${ZIP_FILE}" -d "${TMP_DIR}/extracted"
+            DMG_FOUND=$(find "${TMP_DIR}/extracted" -type f -name "*.dmg" | head -1 || true)
+            if [[ -z "${DMG_FOUND}" ]]; then
+              echo "ERROR: No *.dmg found inside ${ARTIFACT_NAME}."
+              find "${TMP_DIR}/extracted" -maxdepth 4 -ls || true
+              exit 1
+            fi
+            cp "${DMG_FOUND}" "${TARGET}"
+            echo "Extracted $(basename "${DMG_FOUND}") -> ${TARGET}"
+          fi
+
+          if [[ ! -s "${TARGET}" ]]; then
+            echo "ERROR: Downloaded macOS BETA DMG is missing or empty at ${TARGET}"
+            exit 1
+          fi
+
+          ls -lh "${DIST}"
+
+      - name: Cancel Codemagic build if workflow was canceled
+        if: cancelled() && steps.codemagic.outputs.build-id != ''
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_ID: ${{ steps.codemagic.outputs.build-id }}
+        run: |
+          curl -fsSL -X POST \
+            -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" \
+            "https://api.codemagic.io/builds/${BUILD_ID}/cancel" || true
+
+      - name: Upload macOS BETA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-beta-desktop-macos-arm64-${{ github.sha }}
+          path: desktopApp/build/distribute/
+          if-no-files-found: error
+
+  # ─── 4. Re-tag `beta` & Publish GitHub Pre-Release (GitHub only) ─────────────
+  publish-beta-release:
+    name: Re-tag & Publish GitHub Beta Pre-Release
+    needs: [validate, build-android-beta, build-desktop-beta, build-macos-beta]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout full history & tags
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download Android BETA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: notallyx-beta-android-${{ github.sha }}
+          path: raw-artifacts
+
+      - name: Download Desktop BETA artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: notallyx-beta-desktop-*-${{ github.sha }}
+          path: raw-artifacts
+          merge-multiple: true
+
+      - name: Stage public beta release assets
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp \
+            "raw-artifacts/NotallyX-${VERSION}-BETA.apk" \
+            "raw-artifacts/NotallyX-${VERSION}-BETA-linux-amd64.deb" \
+            "raw-artifacts/NotallyX-${VERSION}-BETA-linux-x86_64.rpm" \
+            "raw-artifacts/NotallyX-${VERSION}-BETA-windows-x64.msi" \
+            "raw-artifacts/NotallyX-${VERSION}-BETA-macos-arm64.dmg" \
+            release-assets/
+          ls -lh release-assets
+
+      - name: Generate beta release notes
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [[ -n "${INPUT_RELEASE_NOTES}" ]]; then
+            NOTES_FILE="${RUNNER_TEMP}/manual_beta_notes.md"
+            printf '%s\n' "${INPUT_RELEASE_NOTES}" > "${NOTES_FILE}"
+            EXTRA_ARGS=(--notes-file "${NOTES_FILE}")
+          fi
+
+          python3 .github/scripts/generate_beta_notes.py \
+            --version "${VERSION}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target-sha "${GITHUB_SHA}" \
+            --output BETA_RELEASE_NOTES.md \
+            "${EXTRA_ARGS[@]}"
+
+          echo "=== Generated BETA_RELEASE_NOTES.md ==="
+          cat BETA_RELEASE_NOTES.md
+
+      - name: Replace existing `beta` release & re-tag current commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NAME: ${{ needs.validate.outputs.release_name }}
+        run: |
+          set -euo pipefail
+
+          # 1. Remove any existing `beta` GitHub Release so stale assets are purged cleanly
+          if gh release view beta >/dev/null 2>&1; then
+            echo "Deleting existing 'beta' GitHub release..."
+            gh release delete beta --yes
+          fi
+
+          # 2. Delete existing local & remote `beta` tag and re-tag the current commit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git tag -d beta 2>/dev/null || true
+          if git ls-remote --tags origin refs/tags/beta | grep -q 'refs/tags/beta'; then
+            echo "Deleting existing remote 'beta' tag..."
+            git push origin :refs/tags/beta
+          fi
+
+          echo "Tagging ${GITHUB_SHA} as 'beta' (${RELEASE_NAME})..."
+          git tag -a beta "${GITHUB_SHA}" -m "Beta release ${RELEASE_NAME}"
+          git push origin refs/tags/beta
+
+      - name: Publish Beta GitHub Pre-Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: beta
+          name: "${{ needs.validate.outputs.release_name }}"
+          body_path: BETA_RELEASE_NOTES.md
+          prerelease: true
+          make_latest: false
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/NotallyX-*-BETA.apk
+            release-assets/NotallyX-*-BETA-*.deb
+            release-assets/NotallyX-*-BETA-*.rpm
+            release-assets/NotallyX-*-BETA-*.msi
+            release-assets/NotallyX-*-BETA-*.dmg

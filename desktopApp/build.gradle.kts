@@ -46,24 +46,49 @@ kotlin {
     }
 }
 
+val isBetaBuild =
+    providers
+        .gradleProperty("notallyx.beta")
+        .map { it.equals("true", ignoreCase = true) }
+        .getOrElse(false)
 val rawAppVersionName = project.findProperty("app.versionName")?.toString()?.trim().orEmpty()
 val rawAppVersionCode = project.findProperty("app.versionCode")?.toString()?.trim().orEmpty()
 val desktopPackageVersion =
     Regex("""^(\d+\.\d+\.\d+)""").find(rawAppVersionName)?.groupValues?.get(1) ?: "1.0.0"
+val desktopDisplayAppName = if (isBetaBuild) "NotallyX BETA" else "NotallyX"
+val desktopAppDataDirName = if (isBetaBuild) "NotallyX-BETA" else "NotallyX"
+val desktopVersionName =
+    rawAppVersionName
+        .ifEmpty { desktopPackageVersion }
+        .let { base ->
+            if (isBetaBuild && !base.endsWith("-BETA", ignoreCase = true)) "$base-BETA" else base
+        }
 
 val generateDesktopVersionProperties =
     tasks.register("generateDesktopVersionProperties") {
         val outputDir = layout.buildDirectory.dir("generated/desktopResources")
-        val versionNameProp = rawAppVersionName.ifEmpty { desktopPackageVersion }
+        val versionNameProp = desktopVersionName
         val versionCodeProp = rawAppVersionCode.ifEmpty { "1" }
+        val appNameProp = desktopDisplayAppName
+        val appDataDirNameProp = desktopAppDataDirName
+        val isBetaProp = isBetaBuild.toString()
         inputs.property("versionName", versionNameProp)
         inputs.property("versionCode", versionCodeProp)
+        inputs.property("appName", appNameProp)
+        inputs.property("appDataDirName", appDataDirNameProp)
+        inputs.property("isBeta", isBetaProp)
         outputs.dir(outputDir)
         doLast {
             val outFile = outputDir.get().file("notallyx_version.properties").asFile
             outFile.parentFile.mkdirs()
             outFile.writeText(
-                "versionName=$versionNameProp\nversionCode=$versionCodeProp\n",
+                buildString {
+                    appendLine("versionName=$versionNameProp")
+                    appendLine("versionCode=$versionCodeProp")
+                    appendLine("appName=$appNameProp")
+                    appendLine("appDataDirName=$appDataDirNameProp")
+                    appendLine("isBeta=$isBetaProp")
+                },
                 Charsets.UTF_8,
             )
         }
@@ -89,7 +114,7 @@ compose.desktop {
                 "jdk.crypto.ec",
                 "jdk.unsupported",
             )
-            packageName = "NotallyX"
+            packageName = if (isBetaBuild) "NotallyX-BETA" else "NotallyX"
             packageVersion = desktopPackageVersion
             description = "Minimalistic, offline-first note-taking app"
             copyright = "© NotallyX contributors"
@@ -98,16 +123,21 @@ compose.desktop {
 
             windows {
                 iconFile.set(project.file("packaging/icons/icon.ico"))
-                menuGroup = "NotallyX"
+                menuGroup = if (isBetaBuild) "NotallyX BETA" else "NotallyX"
                 shortcut = true
                 dirChooser = true
                 perUserInstall = true
-                upgradeUuid = "8f4b7e2c-5c3a-4b91-9e1d-3a6c2f8d4e10"
+                upgradeUuid =
+                    if (isBetaBuild) {
+                        "b2a4f9c1-7d83-4e65-9c12-6f8a0e3b5d21"
+                    } else {
+                        "8f4b7e2c-5c3a-4b91-9e1d-3a6c2f8d4e10"
+                    }
             }
 
             linux {
                 iconFile.set(project.file("packaging/icons/icon.png"))
-                packageName = "notallyx"
+                packageName = if (isBetaBuild) "notallyx-beta" else "notallyx"
                 debMaintainer = "crustack@users.noreply.github.com"
                 menuGroup = "Office"
                 appCategory = "Office"
@@ -117,8 +147,8 @@ compose.desktop {
 
             macOS {
                 iconFile.set(project.file("packaging/icons/icon.icns"))
-                bundleID = "com.philkes.notallyx"
-                dockName = "NotallyX"
+                bundleID = if (isBetaBuild) "com.philkes.notallyx.beta" else "com.philkes.notallyx"
+                dockName = if (isBetaBuild) "NotallyX BETA" else "NotallyX"
                 appCategory = "public.app-category.productivity"
             }
         }

@@ -130,11 +130,15 @@ fun DesktopNavDisplay(
     },
     preferencesStore: DesktopPreferencesStore = remember {
         GlobalContext.get().getOrNull<DesktopPreferencesStore>()
-            ?: DesktopPreferencesStore(DesktopPathProvider())
+            ?: DesktopPreferencesStore(
+                DesktopPathProvider(appName = DesktopAppInfo.defaultAppDataDirName())
+            )
     },
     windowStateStore: DesktopWindowStateStore = remember {
         GlobalContext.getOrNull()?.getOrNull<DesktopWindowStateStore>()
-            ?: DesktopWindowStateStore(DesktopPathProvider())
+            ?: DesktopWindowStateStore(
+                DesktopPathProvider(appName = DesktopAppInfo.defaultAppDataDirName())
+            )
     },
     commandBus: DesktopCommandBus = remember {
         GlobalContext.getOrNull()?.getOrNull<DesktopCommandBus>() ?: DesktopCommandBus()

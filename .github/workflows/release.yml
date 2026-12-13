@@ -172,6 +172,7 @@ jobs:
           ./gradlew \
             :app:assembleRelease \
             :app:bundleRelease \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
             -PskipGenerateChangelogs=true \
             -x generateChangelogs \
             "${SIGNING_ARGS[@]}" \
@@ -234,7 +235,7 @@ jobs:
           path: app/build/play-store/
           if-no-files-found: error
 
-  # ─── 3. Desktop Native Installers (Linux DEB/RPM, Windows MSI, macOS DMG) ───
+  # ─── 3. Desktop Native Installers (Linux DEB/RPM, Windows MSI) ──────────────
   build-desktop:
     name: Build (${{ matrix.name }})
     needs: validate
@@ -251,12 +252,6 @@ jobs:
           - name: Windows MSI
             os: windows-latest
             platform: windows-x64
-          - name: macOS Apple Silicon DMG
-            os: macos-15
-            platform: macos-arm64
-          - name: macOS Intel DMG
-            os: macos-15-intel
-            platform: macos-x64
 
     steps:
       - name: Checkout
@@ -297,19 +292,10 @@ jobs:
             :desktopApp:packageMsi `
             --no-daemon --stacktrace
 
-      - name: Build native desktop package (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          ./gradlew \
-            :desktopApp:packageDmg \
-            --no-daemon --stacktrace
-
       # Final naming schema (matching NotallyX-<VERSION>.apk):
       #   Linux:   NotallyX-<VERSION>-linux-amd64.deb
       #            NotallyX-<VERSION>-linux-x86_64.rpm
       #   Windows: NotallyX-<VERSION>-windows-x64.msi
-      #   macOS:   NotallyX-<VERSION>-macos-arm64.dmg
-      #            NotallyX-<VERSION>-macos-x64.dmg
       - name: Collect, rename, and verify desktop artifacts
         shell: bash
         env:
@@ -344,12 +330,6 @@ jobs:
             windows-x64)
               stage_package "msi" "msi" "${DIST}/NotallyX-${VERSION}-windows-x64.msi"
               ;;
-            macos-arm64)
-              stage_package "dmg" "dmg" "${DIST}/NotallyX-${VERSION}-macos-arm64.dmg"
-              ;;
-            macos-x64)
-              stage_package "dmg" "dmg" "${DIST}/NotallyX-${VERSION}-macos-x64.dmg"
-              ;;
             *)
               echo "ERROR: Unsupported platform '${PLATFORM}'"
               exit 1
@@ -373,10 +353,189 @@ jobs:
           path: desktopApp/build/distribute/
           if-no-files-found: error
 
+  # ─── 3b. macOS Native Installer via Codemagic ───────────────────────────────
+  build-macos:
+    name: Build (macOS via Codemagic)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Validate Codemagic secrets
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ secrets.CODEMAGIC_APP_ID }}
+        run: |
+          if [[ -z "${CODEMAGIC_API_TOKEN}" ]]; then
+            echo "ERROR: Repository secret CODEMAGIC_API_TOKEN is not set."
+            exit 1
+          fi
+          if [[ -z "${CODEMAGIC_APP_ID}" ]]; then
+            echo "ERROR: Repository secret CODEMAGIC_APP_ID is not set."
+            exit 1
+          fi
+
+      - name: Trigger Codemagic macOS workflow
+        id: codemagic
+        uses: codemagic-ci-cd/trigger-codemagic-workflow-action@v3.0.1
+        with:
+          app-id: ${{ secrets.CODEMAGIC_APP_ID }}
+          workflow-id: macos-release
+          token: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          labels: |
+            github-actions
+            sha-${{ github.sha }}
+
+      - name: Wait for Codemagic build and download macOS DMG
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_API_URL: ${{ steps.codemagic.outputs.build-api-url }}
+          BUILD_URL: ${{ steps.codemagic.outputs.build-url }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "Codemagic build triggered: ${BUILD_URL}"
+          echo "Polling ${BUILD_API_URL} ..."
+
+          STATUS="queued"
+          CONSECUTIVE_ERRORS=0
+          RESPONSE=""
+
+          while true; do
+            sleep 20
+            if ! RESPONSE=$(curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${BUILD_API_URL}"); then
+              CONSECUTIVE_ERRORS=$((CONSECUTIVE_ERRORS + 1))
+              echo "Warning: Codemagic status poll failed (${CONSECUTIVE_ERRORS}/5)"
+              if [[ "${CONSECUTIVE_ERRORS}" -ge 5 ]]; then
+                echo "ERROR: Failed to poll Codemagic build status 5 times in a row. Check ${BUILD_URL}"
+                exit 1
+              fi
+              continue
+            fi
+            CONSECUTIVE_ERRORS=0
+
+            STATUS=$(echo "${RESPONSE}" | jq -r '.build.status // "unknown"')
+            echo "Codemagic build status: ${STATUS}"
+
+            case "${STATUS}" in
+              finished)
+                break
+                ;;
+              failed|canceled|cancelled|timeout|skipped)
+                echo "ERROR: Codemagic build ended with status '${STATUS}'. Logs: ${BUILD_URL}"
+                echo "${RESPONSE}" | jq -r '
+                  (.build.buildActions // [])
+                  | map("  - \(.name // "step"): \(.status // "unknown")")
+                  | join("\n")
+                ' || true
+                FAILED_LOG_URL=$(echo "${RESPONSE}" | jq -r '
+                  (.build.buildActions // [])
+                  | map(select(.status == "failed" and (.logUrl // "") != ""))
+                  | first
+                  | .logUrl // empty
+                ' || true)
+                if [[ -n "${FAILED_LOG_URL}" ]]; then
+                  echo "::group::Failed Codemagic step log (tail)"
+                  curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${FAILED_LOG_URL}" | tail -n 120 || true
+                  echo "::endgroup::"
+                fi
+                exit 1
+                ;;
+              *)
+                ;;
+            esac
+          done
+
+          # Codemagic wraps non-mobile artifacts (like .dmg) into a *_artifacts.zip bundle.
+          # Prefer a direct .dmg artifact if present; otherwise download the .zip bundle and extract the .dmg.
+          ARTIFACT_JSON=$(echo "${RESPONSE}" | jq -c '
+            (.build.artefacts // .build.artifactLinks // []) as $list
+            | (($list | map(select((.name // "") | endswith(".dmg"))) | first)
+               // ($list | map(select(((.name // "") | endswith(".zip")) or (.type // "") == "bundle")) | first)
+               // empty)
+          ')
+
+          ARTIFACT_URL=$(echo "${ARTIFACT_JSON}" | jq -r '.url // empty')
+          ARTIFACT_NAME=$(echo "${ARTIFACT_JSON}" | jq -r '.name // empty')
+
+          if [[ -z "${ARTIFACT_URL}" ]]; then
+            echo "ERROR: Codemagic build finished without a .dmg or .zip artifact bundle."
+            echo "${RESPONSE}" | jq '.build | {status, artefacts, artifactLinks}'
+            exit 1
+          fi
+
+          DIST="desktopApp/build/distribute"
+          mkdir -p "${DIST}"
+          TARGET="${DIST}/NotallyX-${VERSION}-macos-arm64.dmg"
+
+          # Prefer a short-lived public download URL (15 min) so redirects to object storage
+          # do not forward or fail on x-auth-token; fall back to direct authenticated download.
+          EXPIRES_AT=$(($(date +%s) + 900))
+          PUBLIC_URL=$(curl -fsSL -X POST "${ARTIFACT_URL}/public-url" \
+            -H "Content-Type: application/json" \
+            -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" \
+            -d "{\"expiresAt\": ${EXPIRES_AT}}" 2>/dev/null | jq -r '.url // empty' || true)
+
+          download_artifact() {
+            local dest="$1"
+            if [[ -n "${PUBLIC_URL}" ]]; then
+              echo "Downloading ${ARTIFACT_NAME} via temporary Codemagic artifact URL..."
+              curl -fsSL "${PUBLIC_URL}" -o "${dest}"
+            else
+              echo "Downloading ${ARTIFACT_NAME} via authenticated Codemagic artifact URL..."
+              curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${ARTIFACT_URL}" -o "${dest}"
+            fi
+          }
+
+          if [[ "${ARTIFACT_NAME}" == *.dmg ]]; then
+            download_artifact "${TARGET}"
+          else
+            TMP_DIR=$(mktemp -d)
+            trap 'rm -rf "${TMP_DIR}"' EXIT
+            ZIP_FILE="${TMP_DIR}/codemagic-artifacts.zip"
+            download_artifact "${ZIP_FILE}"
+            unzip -q "${ZIP_FILE}" -d "${TMP_DIR}/extracted"
+            DMG_FOUND=$(find "${TMP_DIR}/extracted" -type f -name "*.dmg" | head -1 || true)
+            if [[ -z "${DMG_FOUND}" ]]; then
+              echo "ERROR: No *.dmg found inside ${ARTIFACT_NAME}."
+              find "${TMP_DIR}/extracted" -maxdepth 4 -ls || true
+              exit 1
+            fi
+            cp "${DMG_FOUND}" "${TARGET}"
+            echo "Extracted $(basename "${DMG_FOUND}") -> ${TARGET}"
+          fi
+
+          if [[ ! -s "${TARGET}" ]]; then
+            echo "ERROR: Downloaded macOS DMG is missing or empty at ${TARGET}"
+            exit 1
+          fi
+
+          ls -lh "${DIST}"
+
+      - name: Cancel Codemagic build if workflow was canceled
+        if: cancelled() && steps.codemagic.outputs.build-id != ''
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_ID: ${{ steps.codemagic.outputs.build-id }}
+        run: |
+          curl -fsSL -X POST \
+            -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" \
+            "https://api.codemagic.io/builds/${BUILD_ID}/cancel" || true
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-desktop-macos-arm64-${{ github.sha }}
+          path: desktopApp/build/distribute/
+          if-no-files-found: error
+
   # ─── 4. Create GitHub Release (tag pushes only) ──────────────────────────────
   release:
     name: Create GitHub Release
-    needs: [validate, build-android, build-desktop]
+    needs: [validate, build-android, build-desktop, build-macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
 
@@ -404,7 +563,6 @@ jobs:
             "raw-artifacts/NotallyX-${VERSION}-linux-x86_64.rpm" \
             "raw-artifacts/NotallyX-${VERSION}-windows-x64.msi" \
             "raw-artifacts/NotallyX-${VERSION}-macos-arm64.dmg" \
-            "raw-artifacts/NotallyX-${VERSION}-macos-x64.dmg" \
             release-assets/
           ls -lh release-assets
 

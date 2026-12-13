@@ -61,9 +61,10 @@ import org.koin.core.context.GlobalContext
 import org.koin.dsl.module
 
 val desktopPlatformModule = module {
-    single<AppInfo> { DesktopAppInfo() }
+    single<DesktopAppInfo> { DesktopAppInfo() }
+    single<AppInfo> { get<DesktopAppInfo>() }
     single<FileStorage> { DesktopFileStorage() }
-    single<PathProvider> { DesktopPathProvider() }
+    single<PathProvider> { DesktopPathProvider(appName = get<DesktopAppInfo>().appDataDirName) }
     single<Logger> { DesktopLogger(get()) }
     single<FilePicker> { DesktopFilePicker() }
     single<ShareHandler> { DesktopShareHandler() }
@@ -72,7 +73,12 @@ val desktopPlatformModule = module {
     single<DesktopClock> { DesktopClock { System.currentTimeMillis() } }
     single<DesktopReminderStateStore> { FileDesktopReminderStateStore(get()) }
     single<DesktopNotificationStringsProvider> { ComposeDesktopNotificationStringsProvider() }
-    single<DesktopNotificationPresenter> { DesktopNotificationPresenterFactory.create(get()) }
+    single<DesktopNotificationPresenter> {
+        DesktopNotificationPresenterFactory.create(
+            pathProvider = get(),
+            appName = get<DesktopAppInfo>().appName,
+        )
+    }
     single<DesktopReminderScheduler> {
         DesktopReminderScheduler(
             database = get(),

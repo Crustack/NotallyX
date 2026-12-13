@@ -8,6 +8,11 @@ class DesktopAppInfo(
         loadVersionProperties().getProperty("versionCode")?.toIntOrNull() ?: 1,
     override val versionName: String =
         loadVersionProperties().getProperty("versionName") ?: "1.0.0",
+    val appName: String = loadVersionProperties().getProperty("appName") ?: DEFAULT_APP_NAME,
+    val appDataDirName: String =
+        loadVersionProperties().getProperty("appDataDirName") ?: DEFAULT_APP_NAME,
+    val isBeta: Boolean =
+        loadVersionProperties().getProperty("isBeta")?.toBooleanStrictOrNull() ?: false,
     override val model: String = System.getProperty("os.arch") ?: "JVM",
     override val device: String = System.getProperty("os.name") ?: "Desktop",
     override val brand: String = System.getProperty("java.vendor") ?: "Unknown",
@@ -18,8 +23,13 @@ class DesktopAppInfo(
     val hostSummary: String
         get() = "$osVersion [$model]"
 
-    private companion object {
-        fun loadVersionProperties(): Properties {
+    companion object {
+        const val DEFAULT_APP_NAME = "NotallyX"
+
+        fun defaultAppDataDirName(): String =
+            loadVersionProperties().getProperty("appDataDirName") ?: DEFAULT_APP_NAME
+
+        internal fun loadVersionProperties(): Properties {
             val props = Properties()
             runCatching {
                 DesktopAppInfo::class

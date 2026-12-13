@@ -66,7 +66,19 @@ Pushing `v<versionName>` triggers `.github/workflows/release.yml`, which builds 
   - `NotallyX-<versionName>.apk`
   - `NotallyX-<versionName>-linux-amd64.deb` and `NotallyX-<versionName>-linux-x86_64.rpm`
   - `NotallyX-<versionName>-windows-x64.msi`
-  - `NotallyX-<versionName>-macos-arm64.dmg` and `NotallyX-<versionName>-macos-x64.dmg`
+  - `NotallyX-<versionName>-macos-arm64.dmg` (built via Codemagic `macos-release` workflow in `codemagic.yaml`)
 - Google Play `internal` track upload via `fastlane android upload_internal` (uploads `NotallyX-<versionName>.aab`, ProGuard mapping, native debug symbols, and `fastlane/metadata/android` changelogs when `GOOGLE_PLAY_JSON_KEY` is configured; skips cleanly if unset). Promote to production manually in Play Console.
 
-**CI secrets required for tagged releases:** `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` (Android signing, mandatory on `v*` tags), and `GOOGLE_PLAY_JSON_KEY` (optional, enables automatic Google Play internal track upload via Fastlane). Desktop builds require no secrets.
+**CI secrets required for tagged releases:** `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD` (Android signing, mandatory on `v*` tags), `CODEMAGIC_APP_ID` and `CODEMAGIC_API_TOKEN` (macOS DMG builds via Codemagic), and `GOOGLE_PLAY_JSON_KEY` (optional, enables automatic Google Play internal track upload via Fastlane).
+
+## Beta Pre-Releases (`beta` tag)
+
+To publish a preview build without deploying to Google Play, trigger `.github/workflows/beta-release.yml` manually (`workflow_dispatch`) from GitHub Actions on the target branch:
+- **Inputs**:
+  - `version_name` (optional, `MAJOR.MINOR.PATCH`): overrides `app.versionName` for the beta version label (`v<version>-BETA`).
+  - `release_notes` (optional): custom Markdown changelog; if omitted, uses any unreleased `CHANGELOG.md` section matching the version or auto-generates from commits/PRs since the latest `v*` tag via `.github/scripts/generate_beta_notes.py`.
+  - `skip_tests` (optional, default `false`): skips the unit & desktop test gate.
+- **What CI builds & publishes (GitHub only)**:
+  - Signed Android BETA APK (`:app:assembleBeta`, `com.philkes.notallyx.beta`, `NotallyX-<version>-BETA.apk`)
+  - Side-by-side Desktop BETA installers (`-Pnotallyx.beta=true`, separate `NotallyX-BETA` data directory & package IDs: `.deb`, `.rpm`, `.msi`, and `macos-arm64.dmg` via Codemagic `macos-beta` workflow)
+  - Replaces any existing `beta` GitHub Release and moves the `beta` tag to the triggered commit, publishing a GitHub Pre-Release (`prerelease: true`, `make_latest: false`). No Google Play upload occurs.
