@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="cache"
+        path="." />
+    <cache-path
+        name="exported"
+        path="/exported" />
+    <files-path
+        name="logs"
+        path="/logs" />
+    <files-path
+        name="attachments"
+        path="/attachments" />
+    <files-path
+        name="crashes_internal"
+        path="/crashes" />
+    <files-path
+        name="backups_internal"
+        path="/backups" />
+    <external-media-path
+      name="."
+      path="." />
+    <external-media-path
+        name="images"
+        path="/Images" />
+    <external-media-path
+        name="files"
+        path="/Files" />
+    <external-media-path
+        name="audios"
+        path="/Audios" />
+    <external-media-path
+        name="logs"
+        path="/logs" />
+    <external-media-path
+        name="crashes"
+        path="/Crashes" />
+    <external-media-path
+        name="backups"
+        path="/Backups" />
+</paths>

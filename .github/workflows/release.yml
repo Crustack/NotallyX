@@ -1,0 +1,684 @@
+name: Build Artifacts & Release
+
+# ─── Triggers ──────────────────────────────────────────────────────────────────
+# • push of a v* tag      → validate, build Android + Desktop artifacts, publish GitHub Release
+# • manual workflow_dispatch → validate and build all platform artifacts (no GitHub Release)
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write # needed to create releases and upload assets
+
+jobs:
+  # ─── 1. Release pre-flight checks & test gate ────────────────────────────────
+  validate:
+    name: Validate & Quality Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Read app version from gradle.properties
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(grep '^app\.versionName=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VERSION_CODE=$(grep '^app\.versionCode=' gradle.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          if [[ -z "${VERSION}" || -z "${VERSION_CODE}" ]]; then
+            echo "ERROR: app.versionName or app.versionCode not found in gradle.properties"
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Detected NotallyX version=${VERSION} (versionCode=${VERSION_CODE})"
+
+      - name: Verify release metadata (tag, CHANGELOG.md, Fastlane changelogs)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG_VER="${TAG_NAME#v}"
+          if [[ "${TAG_VER}" != "${VERSION}" ]]; then
+            echo "ERROR: Git tag '${TAG_NAME}' does not match app.versionName '${VERSION}' in gradle.properties"
+            exit 1
+          fi
+
+          python3 .github/scripts/check_release.py \
+            --expected-version "${VERSION}" \
+            --allow-same-as-tag \
+            --extract-notes RELEASE_NOTES.md
+
+          if [[ ! -s RELEASE_NOTES.md ]]; then
+            echo "ERROR: Extracted release notes are empty for ${VERSION}"
+            exit 1
+          fi
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit and desktop tests
+        run: |
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" \
+            ./gradlew \
+            :shared:desktopTest \
+            :shared:testAndroidHostTest \
+            :composeApp:testAndroidHostTest \
+            :desktopApp:desktopTest \
+            :app:testDebugUnitTest \
+            --no-daemon --stacktrace
+
+  # ─── 2. Android Release Build (APK + Play Store AAB) ─────────────────────────
+  build-android:
+    name: Build (Android APK & AAB)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Configure Android release signing
+        id: signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          for var in RELEASE_KEYSTORE_BASE64 RELEASE_STORE_PASSWORD RELEASE_KEY_ALIAS RELEASE_KEY_PASSWORD; do
+            if [[ -z "${!var:-}" ]]; then
+              MISSING+=("$var")
+            fi
+          done
+
+          if [[ "${#MISSING[@]}" -gt 0 ]]; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "ERROR: Missing Android signing secret(s) required for tagged release: ${MISSING[*]}"
+              exit 1
+            fi
+            echo "::warning::Android signing secret(s) not configured (${MISSING[*]}). Building unsigned release artifacts for workflow_dispatch."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/notallyx-release.jks"
+          printf '%s' "${RELEASE_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+          echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android release APK and AAB
+        shell: bash
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SIGNING_ARGS=()
+          if [[ "${SIGNED}" == "true" ]]; then
+            SIGNING_ARGS=(
+              "-PRELEASE_STORE_FILE=${KEYSTORE_PATH}"
+              "-PRELEASE_STORE_PASSWORD=${RELEASE_STORE_PASSWORD}"
+              "-PRELEASE_KEY_ALIAS=${RELEASE_KEY_ALIAS}"
+              "-PRELEASE_KEY_PASSWORD=${RELEASE_KEY_PASSWORD}"
+            )
+          fi
+
+          # Disable generateChangelogs in CI so assembleRelease never mutates
+          # CHANGELOG.md or gradle.properties (app.lastVersionName).
+          ./gradlew \
+            :app:assembleRelease \
+            :app:bundleRelease \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" \
+            -PskipGenerateChangelogs=true \
+            -x generateChangelogs \
+            "${SIGNING_ARGS[@]}" \
+            --no-daemon --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always() && steps.signing.outputs.keystore_path != ''
+        shell: bash
+        run: rm -f "${{ steps.signing.outputs.keystore_path }}"
+
+      - name: Collect, rename, and verify Android artifacts
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIST="app/build/distribute"
+          PLAY="app/build/play-store"
+          mkdir -p "${DIST}" "${PLAY}"
+
+          # Preserve exact historical Android APK name schema: NotallyX-<VERSION>.apk
+          APK_SRC=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -1 || true)
+          if [[ -z "${APK_SRC}" || ! -s "${APK_SRC}" ]]; then
+            echo "ERROR: Release APK not found under app/build/outputs/apk/release"
+            find app/build/outputs/apk -maxdepth 3 -ls 2>/dev/null || true
+            exit 1
+          fi
+          cp "${APK_SRC}" "${DIST}/NotallyX-${VERSION}.apk"
+
+          AAB_SRC=$(find app/build/outputs/bundle/release -maxdepth 2 -name "*.aab" | head -1 || true)
+          if [[ -z "${AAB_SRC}" || ! -s "${AAB_SRC}" ]]; then
+            echo "ERROR: Release AAB not found under app/build/outputs/bundle/release"
+            find app/build/outputs/bundle -maxdepth 3 -ls 2>/dev/null || true
+            exit 1
+          fi
+          cp "${AAB_SRC}" "${PLAY}/NotallyX-${VERSION}.aab"
+
+          for extra in \
+            app/obfuscation/mapping-release-apk.txt \
+            app/obfuscation/mapping-release-bundle.txt \
+            app/obfuscation/release-debug-symbols.zip; do
+            if [[ -f "${extra}" ]]; then
+              cp "${extra}" "${PLAY}/"
+            fi
+          done
+
+          ls -lh "${DIST}" "${PLAY}"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-android-${{ github.sha }}
+          path: app/build/distribute/
+          if-no-files-found: error
+
+      - name: Upload Play Store AAB & symbols artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-android-play-store-${{ github.sha }}
+          path: app/build/play-store/
+          if-no-files-found: error
+
+  # ─── 3. Desktop Native Installers (Linux DEB/RPM, Windows MSI) ──────────────
+  build-desktop:
+    name: Build (${{ matrix.name }})
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux DEB & RPM
+            os: ubuntu-latest
+            platform: linux-x64
+          - name: Windows MSI
+            os: windows-latest
+            platform: windows-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        if: runner.os != 'Windows'
+        run: chmod +x gradlew
+
+      - name: Install Linux packaging tools (rpmbuild / fakeroot)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot
+
+      - name: Build native desktop packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./gradlew \
+            :desktopApp:packageDeb \
+            :desktopApp:packageRpm \
+            --no-daemon --stacktrace
+
+      - name: Build native desktop package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\gradlew.bat `
+            :desktopApp:packageMsi `
+            --no-daemon --stacktrace
+
+      # Final naming schema (matching NotallyX-<VERSION>.apk):
+      #   Linux:   NotallyX-<VERSION>-linux-amd64.deb
+      #            NotallyX-<VERSION>-linux-x86_64.rpm
+      #   Windows: NotallyX-<VERSION>-windows-x64.msi
+      - name: Collect, rename, and verify desktop artifacts
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          DIST="desktopApp/build/distribute"
+          mkdir -p "${DIST}"
+
+          stage_package() {
+            local subdir="$1"
+            local ext="$2"
+            local target="$3"
+            local src
+            src=$(find "desktopApp/build/compose/binaries/main/${subdir}" \
+                    -maxdepth 1 -name "*.${ext}" 2>/dev/null | head -1 || true)
+            if [[ -z "${src}" || ! -s "${src}" ]]; then
+              echo "ERROR: No *.${ext} found under desktopApp/build/compose/binaries/main/${subdir}"
+              ls -R desktopApp/build/compose/binaries/ 2>/dev/null || true
+              exit 1
+            fi
+            cp "${src}" "${target}"
+            echo "Staged: ${target}"
+          }
+
+          case "${PLATFORM}" in
+            linux-x64)
+              stage_package "deb" "deb" "${DIST}/NotallyX-${VERSION}-linux-amd64.deb"
+              stage_package "rpm" "rpm" "${DIST}/NotallyX-${VERSION}-linux-x86_64.rpm"
+              ;;
+            windows-x64)
+              stage_package "msi" "msi" "${DIST}/NotallyX-${VERSION}-windows-x64.msi"
+              ;;
+            *)
+              echo "ERROR: Unsupported platform '${PLATFORM}'"
+              exit 1
+              ;;
+          esac
+
+          for f in "${DIST}"/*; do
+            name=$(basename "${f}")
+            if [[ "${name}" != *"${VERSION}"* ]]; then
+              echo "FAIL: '${name}' does not contain version '${VERSION}'"
+              exit 1
+            fi
+          done
+
+          ls -lh "${DIST}"
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-desktop-${{ matrix.platform }}-${{ github.sha }}
+          path: desktopApp/build/distribute/
+          if-no-files-found: error
+
+  # ─── 3b. macOS Native Installer via Codemagic ───────────────────────────────
+  build-macos:
+    name: Build (macOS via Codemagic)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Validate Codemagic secrets
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          CODEMAGIC_APP_ID: ${{ secrets.CODEMAGIC_APP_ID }}
+        run: |
+          if [[ -z "${CODEMAGIC_API_TOKEN}" ]]; then
+            echo "ERROR: Repository secret CODEMAGIC_API_TOKEN is not set."
+            exit 1
+          fi
+          if [[ -z "${CODEMAGIC_APP_ID}" ]]; then
+            echo "ERROR: Repository secret CODEMAGIC_APP_ID is not set."
+            exit 1
+          fi
+
+      - name: Trigger Codemagic macOS workflow
+        id: codemagic
+        uses: codemagic-ci-cd/trigger-codemagic-workflow-action@v3.0.1
+        with:
+          app-id: ${{ secrets.CODEMAGIC_APP_ID }}
+          workflow-id: macos-release
+          token: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          labels: |
+            github-actions
+            sha-${{ github.sha }}
+
+      - name: Wait for Codemagic build and download macOS DMG
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_API_URL: ${{ steps.codemagic.outputs.build-api-url }}
+          BUILD_URL: ${{ steps.codemagic.outputs.build-url }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "Codemagic build triggered: ${BUILD_URL}"
+          echo "Polling ${BUILD_API_URL} ..."
+
+          STATUS="queued"
+          CONSECUTIVE_ERRORS=0
+          RESPONSE=""
+
+          while true; do
+            sleep 20
+            if ! RESPONSE=$(curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${BUILD_API_URL}"); then
+              CONSECUTIVE_ERRORS=$((CONSECUTIVE_ERRORS + 1))
+              echo "Warning: Codemagic status poll failed (${CONSECUTIVE_ERRORS}/5)"
+              if [[ "${CONSECUTIVE_ERRORS}" -ge 5 ]]; then
+                echo "ERROR: Failed to poll Codemagic build status 5 times in a row. Check ${BUILD_URL}"
+                exit 1
+              fi
+              continue
+            fi
+            CONSECUTIVE_ERRORS=0
+
+            STATUS=$(echo "${RESPONSE}" | jq -r '.build.status // "unknown"')
+            echo "Codemagic build status: ${STATUS}"
+
+            case "${STATUS}" in
+              finished)
+                break
+                ;;
+              failed|canceled|cancelled|timeout|skipped)
+                echo "ERROR: Codemagic build ended with status '${STATUS}'. Logs: ${BUILD_URL}"
+                echo "${RESPONSE}" | jq -r '
+                  (.build.buildActions // [])
+                  | map("  - \(.name // "step"): \(.status // "unknown")")
+                  | join("\n")
+                ' || true
+                FAILED_LOG_URL=$(echo "${RESPONSE}" | jq -r '
+                  (.build.buildActions // [])
+                  | map(select(.status == "failed" and (.logUrl // "") != ""))
+                  | first
+                  | .logUrl // empty
+                ' || true)
+                if [[ -n "${FAILED_LOG_URL}" ]]; then
+                  echo "::group::Failed Codemagic step log (tail)"
+                  curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${FAILED_LOG_URL}" | tail -n 120 || true
+                  echo "::endgroup::"
+                fi
+                exit 1
+                ;;
+              *)
+                ;;
+            esac
+          done
+
+          # Codemagic wraps non-mobile artifacts (like .dmg) into a *_artifacts.zip bundle.
+          # Prefer a direct .dmg artifact if present; otherwise download the .zip bundle and extract the .dmg.
+          ARTIFACT_JSON=$(echo "${RESPONSE}" | jq -c '
+            (.build.artefacts // .build.artifactLinks // []) as $list
+            | (($list | map(select((.name // "") | endswith(".dmg"))) | first)
+               // ($list | map(select(((.name // "") | endswith(".zip")) or (.type // "") == "bundle")) | first)
+               // empty)
+          ')
+
+          ARTIFACT_URL=$(echo "${ARTIFACT_JSON}" | jq -r '.url // empty')
+          ARTIFACT_NAME=$(echo "${ARTIFACT_JSON}" | jq -r '.name // empty')
+
+          if [[ -z "${ARTIFACT_URL}" ]]; then
+            echo "ERROR: Codemagic build finished without a .dmg or .zip artifact bundle."
+            echo "${RESPONSE}" | jq '.build | {status, artefacts, artifactLinks}'
+            exit 1
+          fi
+
+          DIST="desktopApp/build/distribute"
+          mkdir -p "${DIST}"
+          TARGET="${DIST}/NotallyX-${VERSION}-macos-arm64.dmg"
+
+          # Prefer a short-lived public download URL (15 min) so redirects to object storage
+          # do not forward or fail on x-auth-token; fall back to direct authenticated download.
+          EXPIRES_AT=$(($(date +%s) + 900))
+          PUBLIC_URL=$(curl -fsSL -X POST "${ARTIFACT_URL}/public-url" \
+            -H "Content-Type: application/json" \
+            -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" \
+            -d "{\"expiresAt\": ${EXPIRES_AT}}" 2>/dev/null | jq -r '.url // empty' || true)
+
+          download_artifact() {
+            local dest="$1"
+            if [[ -n "${PUBLIC_URL}" ]]; then
+              echo "Downloading ${ARTIFACT_NAME} via temporary Codemagic artifact URL..."
+              curl -fsSL "${PUBLIC_URL}" -o "${dest}"
+            else
+              echo "Downloading ${ARTIFACT_NAME} via authenticated Codemagic artifact URL..."
+              curl -fsSL -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" "${ARTIFACT_URL}" -o "${dest}"
+            fi
+          }
+
+          if [[ "${ARTIFACT_NAME}" == *.dmg ]]; then
+            download_artifact "${TARGET}"
+          else
+            TMP_DIR=$(mktemp -d)
+            trap 'rm -rf "${TMP_DIR}"' EXIT
+            ZIP_FILE="${TMP_DIR}/codemagic-artifacts.zip"
+            download_artifact "${ZIP_FILE}"
+            unzip -q "${ZIP_FILE}" -d "${TMP_DIR}/extracted"
+            DMG_FOUND=$(find "${TMP_DIR}/extracted" -type f -name "*.dmg" | head -1 || true)
+            if [[ -z "${DMG_FOUND}" ]]; then
+              echo "ERROR: No *.dmg found inside ${ARTIFACT_NAME}."
+              find "${TMP_DIR}/extracted" -maxdepth 4 -ls || true
+              exit 1
+            fi
+            cp "${DMG_FOUND}" "${TARGET}"
+            echo "Extracted $(basename "${DMG_FOUND}") -> ${TARGET}"
+          fi
+
+          if [[ ! -s "${TARGET}" ]]; then
+            echo "ERROR: Downloaded macOS DMG is missing or empty at ${TARGET}"
+            exit 1
+          fi
+
+          ls -lh "${DIST}"
+
+      - name: Cancel Codemagic build if workflow was canceled
+        if: cancelled() && steps.codemagic.outputs.build-id != ''
+        shell: bash
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_ID: ${{ steps.codemagic.outputs.build-id }}
+        run: |
+          curl -fsSL -X POST \
+            -H "x-auth-token: ${CODEMAGIC_API_TOKEN}" \
+            "https://api.codemagic.io/builds/${BUILD_ID}/cancel" || true
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notallyx-desktop-macos-arm64-${{ github.sha }}
+          path: desktopApp/build/distribute/
+          if-no-files-found: error
+
+  # ─── 4. Create GitHub Release (tag pushes only) ──────────────────────────────
+  release:
+    name: Create GitHub Release
+    needs: [validate, build-android, build-desktop, build-macos]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: notallyx-*-${{ github.sha }}
+          path: raw-artifacts
+          merge-multiple: true
+
+      - name: Stage public release assets
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp \
+            "raw-artifacts/NotallyX-${VERSION}.apk" \
+            "raw-artifacts/NotallyX-${VERSION}-linux-amd64.deb" \
+            "raw-artifacts/NotallyX-${VERSION}-linux-x86_64.rpm" \
+            "raw-artifacts/NotallyX-${VERSION}-windows-x64.msi" \
+            "raw-artifacts/NotallyX-${VERSION}-macos-arm64.dmg" \
+            release-assets/
+          ls -lh release-assets
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/check_release.py \
+            --expected-version "${VERSION}" \
+            --allow-same-as-tag \
+            --extract-notes RELEASE_NOTES.md
+          echo "=== Extracted RELEASE_NOTES.md ==="
+          cat RELEASE_NOTES.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "${{ github.ref_name }}"
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/NotallyX-*.apk
+            release-assets/NotallyX-*.deb
+            release-assets/NotallyX-*.rpm
+            release-assets/NotallyX-*.msi
+            release-assets/NotallyX-*.dmg
+
+  # ─── 5. Google Play internal track upload via Fastlane (tag pushes only) ─────
+  publish-play-internal:
+    name: Publish to Google Play (Internal Track)
+    needs: [validate, release]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check Google Play credentials
+        id: check_secrets
+        shell: bash
+        env:
+          GOOGLE_PLAY_JSON_KEY: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+        run: |
+          if [[ -z "${GOOGLE_PLAY_JSON_KEY}" ]]; then
+            echo "::notice::Skipping Google Play internal track upload because GOOGLE_PLAY_JSON_KEY is not configured. Download the 'notallyx-android-play-store-${{ github.sha }}' artifact to upload manually."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/checkout@v5
+
+      - name: Download Play Store AAB & symbols artifact
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: notallyx-android-play-store-${{ github.sha }}
+          path: play-store-artifacts
+
+      - name: Set up Ruby
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Install Fastlane
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: gem install fastlane --no-document
+
+      - name: Write Google Play service account key
+        if: steps.check_secrets.outputs.configured == 'true'
+        id: play_key
+        shell: bash
+        env:
+          GOOGLE_PLAY_JSON_KEY: ${{ secrets.GOOGLE_PLAY_JSON_KEY }}
+        run: |
+          set -euo pipefail
+          KEY_PATH="${RUNNER_TEMP}/google-play-key.json"
+          TRIMMED="${GOOGLE_PLAY_JSON_KEY#"${GOOGLE_PLAY_JSON_KEY%%[![:space:]]*}"}"
+          if [[ "${TRIMMED}" == \{* ]]; then
+            printf '%s' "${GOOGLE_PLAY_JSON_KEY}" > "${KEY_PATH}"
+          else
+            printf '%s' "${GOOGLE_PLAY_JSON_KEY}" | base64 --decode > "${KEY_PATH}"
+          fi
+          chmod 600 "${KEY_PATH}"
+          echo "key_path=${KEY_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload AAB, mappings, and changelogs to Play internal track
+        if: steps.check_secrets.outputs.configured == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          GOOGLE_PLAY_JSON_KEYFILE: ${{ steps.play_key.outputs.key_path }}
+        run: |
+          set -euo pipefail
+          AAB="${GITHUB_WORKSPACE}/play-store-artifacts/NotallyX-${VERSION}.aab"
+          MAPPING="${GITHUB_WORKSPACE}/play-store-artifacts/mapping-release-bundle.txt"
+          SYMBOLS="${GITHUB_WORKSPACE}/play-store-artifacts/release-debug-symbols.zip"
+
+          if [[ ! -s "${AAB}" ]]; then
+            echo "ERROR: Expected AAB not found or empty at ${AAB}"
+            ls -la play-store-artifacts || true
+            exit 1
+          fi
+
+          fastlane android upload_internal \
+            "aab:${AAB}" \
+            "mapping:${MAPPING}" \
+            "debug_symbols:${SYMBOLS}"
+
+      - name: Clean up temporary Google Play key
+        if: always() && steps.play_key.outputs.key_path != ''
+        shell: bash
+        run: rm -f "${{ steps.play_key.outputs.key_path }}"

@@ -1,0 +1,369 @@
+/**
+ * Custom Material 3 Styling Tokens for NotallyX Documentation
+ */
+
+:root {
+  --vp-c-brand-1: #5468b8;
+  --vp-c-brand-2: #7285d0;
+  --vp-c-brand-3: #8c9de0;
+  --vp-c-brand-soft: rgba(114, 133, 208, 0.14);
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(135deg, #5468b8 0%, #006874 100%);
+
+  --vp-badge-info-border: rgba(84, 104, 184, 0.3);
+  --vp-badge-info-text: #5468b8;
+  --vp-badge-info-bg: rgba(114, 133, 208, 0.12);
+}
+
+.dark {
+  --vp-c-brand-1: #b7c4ff;
+  --vp-c-brand-2: #98a9f5;
+  --vp-c-brand-3: #7285d0;
+  --vp-c-brand-soft: rgba(183, 196, 255, 0.16);
+
+  --vp-home-hero-name-background: linear-gradient(135deg, #b7c4ff 0%, #4fd8eb 100%);
+
+  --vp-badge-info-border: rgba(183, 196, 255, 0.3);
+  --vp-badge-info-text: #b7c4ff;
+  --vp-badge-info-bg: rgba(183, 196, 255, 0.12);
+}
+
+/* Platform & Feature Badges */
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+
+.badge-android {
+  background: rgba(61, 220, 132, 0.14);
+  color: #167945;
+  border: 1px solid rgba(22, 121, 69, 0.4);
+}
+
+.dark .badge-android {
+  background: rgba(61, 220, 132, 0.16);
+  color: #6ee7a8;
+  border: 1px solid rgba(110, 231, 168, 0.42);
+}
+
+.badge-desktop {
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+  border: 1px solid var(--vp-badge-info-border);
+}
+
+.badge-version {
+  background: rgba(0, 104, 116, 0.12);
+  color: #006874;
+  border: 1px solid #006874;
+}
+
+.dark .badge-version {
+  background: rgba(79, 216, 235, 0.16);
+  color: #4fd8eb;
+  border: 1px solid #4fd8eb;
+}
+
+/* Images & Screenshots */
+.vp-doc img {
+  border-radius: 8px;
+  border: 1px solid var(--vp-c-divider);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.dark .vp-doc img {
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+}
+
+.vp-doc .store-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 1rem 0 1.25rem;
+}
+
+.vp-doc .store-badges img {
+  height: 56px;
+  width: auto;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+
+/* Theme-adaptive screenshots */
+html:not(.dark) .screenshot-dark,
+html:not(.dark) .dark-only,
+:root:not(.dark) .screenshot-dark,
+:root:not(.dark) .dark-only {
+  display: none !important;
+}
+
+.dark .screenshot-light,
+.dark .light-only,
+html.dark .screenshot-light,
+html.dark .light-only,
+:root.dark .screenshot-light,
+:root.dark .light-only {
+  display: none !important;
+}
+
+.themed-screenshot img,
+.themed-screenshot-frame img,
+.lightbox-content img {
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+/* Side-by-side phone screenshot grid */
+.screenshot-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  align-items: flex-start;
+  margin: 1rem 0 1.25rem;
+}
+
+.screenshot-row > * {
+  flex: 1 1 260px;
+  max-width: 340px;
+  margin: 0 !important;
+}
+
+/* Hero Screenshot Styling (Dual Android clean UI showcase) */
+.VPHero.has-image .container {
+  max-width: 1280px;
+}
+
+.VPHero .image-bg {
+  display: none !important;
+}
+
+.VPHero .image-container {
+  width: 100% !important;
+  max-width: 620px !important;
+  height: auto !important;
+  min-height: unset !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  margin: 1.5rem auto !important;
+}
+
+@media (min-width: 960px) {
+  .VPHero.has-image .container {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2.5rem;
+  }
+
+  .VPHero.has-image .main {
+    flex: 0 1 46% !important;
+    max-width: 540px !important;
+    padding-right: 0.5rem;
+  }
+
+  .VPHero.has-image .image {
+    flex: 1 1 54% !important;
+    max-width: 620px !important;
+    margin: 0 !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .VPHero .image-container {
+    max-width: 620px !important;
+    margin: 0 !important;
+  }
+}
+
+/* Widen documentation content area */
+.content-container {
+  margin-left: 0 !important;
+  margin-right: auto !important;
+}
+
+.VPDoc.has-aside .content-container {
+  max-width: 860px !important;
+}
+
+.VPDoc:not(.has-aside) .content-container {
+  max-width: 960px !important;
+}
+
+@media (min-width: 1440px) {
+  .VPDoc.has-aside .content-container {
+    max-width: 960px !important;
+  }
+
+  .VPDoc:not(.has-aside) .content-container {
+    max-width: 1100px !important;
+  }
+}
+
+@media (min-width: 1600px) {
+  :root {
+    --vp-layout-max-width: 1600px;
+  }
+
+  .VPDoc.has-aside .content-container {
+    max-width: 1040px !important;
+  }
+
+  .VPDoc:not(.has-aside) .content-container {
+    max-width: 1200px !important;
+  }
+}
+
+/* Nav Bar Group Buttons as Clickable Links */
+.VPNavBarMenuGroup > .button {
+  cursor: pointer;
+}
+
+/* Keep search first, Download CTA immediately after Search, nav links after */
+.VPNavBarSearch {
+  order: 1;
+}
+
+.nav-search-cta {
+  order: 2;
+  display: flex;
+  align-items: center;
+  margin-left: 16px;
+}
+
+.VPNavBarMenu,
+.VPNavBarTranslations,
+.VPNavBarAppearance,
+.VPNavBarSocialLinks,
+.VPNavBarExtra,
+.VPNavBarHamburger {
+  order: 3;
+}
+
+@media (max-width: 767px) {
+  .nav-search-cta {
+    margin-left: 8px;
+  }
+}
+
+/* Center flyout dropdown directly under parent nav item */
+.VPNavBarMenuGroup .menu {
+  left: 50% !important;
+  right: auto !important;
+  transform: translateX(-50%) !important;
+}
+
+.VPFlyout:hover .menu,
+.VPFlyout.open .menu {
+  transform: translateX(-50%) translateY(0) !important;
+}
+
+/* Display NotallyX logo beside hero name */
+.VPHero .name {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 14px;
+}
+
+.VPHero .name::after {
+  content: '';
+  display: inline-block;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  background-image: url('../../public/logo.png');
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  border-radius: 12px;
+}
+
+@media (max-width: 639px) {
+  .VPHero .name {
+    gap: 10px;
+  }
+  .VPHero .name::after {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* Hero image slide-up + fade-in animation */
+@keyframes heroSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(48px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.VPHome .VPHero .image {
+  animation: heroSlideUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes heroGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.VPHome .VPHero .name,
+.VPHome .VPHero .clip {
+  background-image: linear-gradient(135deg, #5468b8 0%, #006874 50%, #5468b8 100%) !important;
+  background-size: 200% auto !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  animation: heroGradientFlow 9s ease-in-out infinite !important;
+}
+
+.dark .VPHome .VPHero .name,
+.dark .VPHome .VPHero .clip {
+  background-image: linear-gradient(135deg, #b7c4ff 0%, #4fd8eb 50%, #b7c4ff 100%) !important;
+  background-size: 200% auto !important;
+  -webkit-background-clip: text !important;
+  background-clip: text !important;
+  -webkit-text-fill-color: transparent !important;
+  animation: heroGradientFlow 6s ease-in-out infinite !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .VPHome .VPHero .image,
+  .VPHome .VPHero .name,
+  .VPHome .VPHero .clip {
+    animation: none !important;
+  }
+}

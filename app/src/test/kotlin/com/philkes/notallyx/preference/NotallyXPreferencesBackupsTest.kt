@@ -3,26 +3,28 @@ package com.philkes.notallyx.preference
 import android.app.Application
 import android.os.Environment
 import androidx.core.net.toUri
-import androidx.room.Room
+import androidx.room3.Room
 import androidx.test.core.app.ApplicationProvider
-import com.philkes.notallyx.data.NotallyDatabase
+import com.philkes.notallyx.core.common.extensions.SUBFOLDER_BACKUPS
+import com.philkes.notallyx.core.common.extensions.getDefaultSharedPreferences
+import com.philkes.notallyx.core.common.extensions.getDocumentFolder
+import com.philkes.notallyx.core.common.extensions.getExternalBackupsDirectory
+import com.philkes.notallyx.core.database.BackupSQLiteDriver
+import com.philkes.notallyx.core.database.NotallyDatabase
+import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.preference.PeriodicBackup
 import com.philkes.notallyx.data.ShadowContextImplMedia
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Type
-import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
-import com.philkes.notallyx.presentation.viewmodel.preference.PeriodicBackup
+import com.philkes.notallyx.feature.migration.backup.ON_SAVE_BACKUP_FILE
+import com.philkes.notallyx.feature.migration.backup.PERIODIC_BACKUP_FILE_PREFIX
+import com.philkes.notallyx.feature.migration.backup.autoBackupOnSave
+import com.philkes.notallyx.feature.migration.backup.autoBackupOnSaveFileExists
+import com.philkes.notallyx.feature.migration.backup.createBackup
+import com.philkes.notallyx.feature.migration.backup.deleteModifiedNoteBackup
+import com.philkes.notallyx.feature.migration.backup.modifiedNoteBackupExists
 import com.philkes.notallyx.test.FakeAndroidKeyStore
-import com.philkes.notallyx.utils.SUBFOLDER_BACKUPS
-import com.philkes.notallyx.utils.backup.ON_SAVE_BACKUP_FILE
-import com.philkes.notallyx.utils.backup.PERIODIC_BACKUP_FILE_PREFIX
-import com.philkes.notallyx.utils.backup.autoBackupOnSave
-import com.philkes.notallyx.utils.backup.autoBackupOnSaveFileExists
-import com.philkes.notallyx.utils.backup.createBackup
-import com.philkes.notallyx.utils.backup.deleteModifiedNoteBackup
-import com.philkes.notallyx.utils.backup.modifiedNoteBackupExists
-import com.philkes.notallyx.utils.getDocumentFolder
-import com.philkes.notallyx.utils.getExternalBackupsDirectory
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -46,10 +48,7 @@ class NotallyXPreferencesBackupsTest {
     fun setUp() {
         FakeAndroidKeyStore.setup
         application = ApplicationProvider.getApplicationContext()
-        androidx.preference.PreferenceManager.getDefaultSharedPreferences(application)
-            .edit()
-            .clear()
-            .commit()
+        application.getDefaultSharedPreferences().edit().clear().commit()
         NotallyXPreferences.clearInstance()
         preferences = NotallyXPreferences.getInstance(application)
         NotallyDatabase.clearInstance()
@@ -70,7 +69,7 @@ class NotallyXPreferencesBackupsTest {
                 NotallyDatabase::class.java,
                 NotallyDatabase.DATABASE_NAME,
             )
-            .allowMainThreadQueries()
+            .setDriver(BackupSQLiteDriver(application))
             .build()
             .also { NotallyDatabase.postInstance(it) }
 

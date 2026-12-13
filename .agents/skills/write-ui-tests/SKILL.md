@@ -1,12 +1,13 @@
 ---
 name: write-ui-tests
-description: Guide for creating and maintaining Android UI instrumented tests in NotallyX using Espresso, UiAutomator, and project-specific extensions in UiUtils.kt and UiTestBase. Standardizes test setup, database pre-filling via runBlocking, RecyclerView matching, navigation, and asynchronous assertions.
+description: Guide for creating and maintaining Android UI instrumented tests in NotallyX using Jetpack Compose UI testing APIs, Espresso, UiAutomator, and project extensions in UiUtils.kt and UiTestBase. Standardizes test setup, database pre-filling via runBlocking, navigation, localized string lookups, and asynchronous assertions.
 metadata:
    author: NotallyX
    last-updated: '2026-10-03'
    keywords:
       - Android
       - UI Testing
+      - Jetpack Compose
       - Espresso
       - UiAutomator
       - AndroidJUnit4
@@ -15,52 +16,215 @@ metadata:
       - runBlocking
       - Room
       - ActivityScenario
-      - RecyclerView
    scope: Android instrumented tests (app/src/androidTest/)
-   primary-goal: Ensure consistent, reliable, and readable Espresso/UiAutomator UI tests matching NotallyX patterns
+   primary-goal: Ensure consistent, flake-free Compose and hybrid UI tests using Jetpack Compose testing APIs, Espresso, UiAutomator, and project testing base utilities matching NotallyX patterns.
 ---
 
 # NotallyX UI Testing Skill
 
 ## Purpose
 
-Use this skill to create, update, or maintain instrumented UI tests in `app/src/androidTest/kotlin/com/philkes/notallyx/`. This guide standardizes how tests are structured for Activities (`MainActivity`, `EditActivity`) and main drawer fragments (`DeletedFragment`, `ArchivedFragment`, `LabelsFragment`, `RemindersFragment`).
+Use this skill to create, update, or maintain instrumented UI tests in `app/src/androidTest/kotlin/com/philkes/notallyx/`. This guide standardizes how tests are structured for Jetpack Compose screens/components, Android Views (`MainActivity`, `EditActivity`), and main drawer fragments (`DeletedFragment`, `ArchivedFragment`, `LabelsFragment`, `RemindersFragment`, `SettingsFragment`).
 
 ---
 
-## Core Principles & Setup
+## Core Principles & Framework Architecture
 
-### 1. Prefer Espresso Over UiAutomator
+### 1. Leverage `UiTestBase` and Official Android Testing APIs
 
-Always prefer using **Espresso** for view matchers, actions, and assertions. Only use **UiAutomator** (e.g. `UiDevice`, `dragAndDrop`, `swipeItem`) if an interaction or assertion is not possible with Espresso (such as system-level interactions, device locking/waking, or complex gesture drag-and-drop).
+In NotallyX, instrumented UI tests rely directly on Jetpack Compose UI Testing (`androidx.compose.ui.test`), Espresso (`androidx.test.espresso`), UiAutomator (`androidx.test.uiautomator`), and custom test helpers defined in `:test-lib` (`UiTestBase` and `UiUtils.kt`).
 
-### 2. Inherit from `UiTestBase`
-
-Every UI test class must extend `UiTestBase`.
+* **Inherit from `UiTestBase`**: All UI test classes extend `UiTestBase`, which automatically handles context wrapping, database access, preference initialization, back button access, and runtime permission granting (`POST_NOTIFICATIONS`, `SCHEDULE_EXACT_ALARM`).
+* **Compose Test Rules**:
+  * Use `createEmptyComposeRule()` when launching activities manually via `ActivityScenario.launch(...)` (e.g., `EditRouteTest`, `LabelsRouteTest`).
+  * Use `createAndroidComposeRule<MainActivity>()` when testing screens or fragments hosted directly by `MainActivity` (e.g., `SettingsRouteTest`).
+* **Asynchronous Wait Helpers**: Use `composeTestRule.waitUntil(timeoutMs) { condition }` or global `waitUntil(timeoutMs) { condition }` to poll until asynchronous Room, StateFlow, or UI state changes complete.
 
 ```kotlin
 @LargeTest
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder
 class FeatureFragmentTest : UiTestBase() {
-   // ...
+
+    @get:Rule val composeTestRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun featureWorkflow() {
+        // Seed database or preference state
+        runBlocking {
+            database.getBaseNoteDao().insert(createBaseNote(title = "Test Note"))
+        }
+
+        // Navigate and perform Compose interactions
+        composeTestRule.navigateTo(NotallyNavKey.Settings)
+        composeTestRule.onNodeWithText(context.getString(R.string.view)).performClick()
+    }
+}
+```
+
+### 2. Framework Selection Rules
+
+| Screen Component | Testing Framework & Rule | Interaction Mechanism |
+|---|---|---|
+| **Jetpack Compose UI** | `ComposeTestRule` (`createEmptyComposeRule` / `createAndroidComposeRule`) | `onNodeWithText(...)`, `onNodeWithContentDescription(...)`, `performClick()`, `performTextInput(...)` |
+| **Android Views (XML)** | Espresso (`onView(...)`) | `onView(withId(...)).perform(click())`, `typeText(...)`, `closeSoftKeyboard()` |
+| **Material Dialogs / Pickers** | Espresso / Compose Interop | `onView(withId(com.google.android.material.R.id.confirm_button)).perform(click())` |
+| **System / OS Interactions** | UiAutomator (`UiDevice`) | Permission dialogs, notifications, drag-and-drop, device lock/unlock (`lockAndUnlockDevice()`) |
+
+### 3. Strict UI Interaction Rule (NO Direct Activity / ViewModel State Mutation)
+
+> [!CAUTION]
+> **Never mutate Activity state or ViewModel properties directly in UI tests.**
+> UI tests (instrumented tests in `app/src/androidTest/` and screenshot tests in `app/src/test/`) must interact with the user interface purely through user inputs—such as typing text into text fields with `.performTextInput(...)` / `typeText(...)`, clicking buttons with `.performClick()` / `.perform(click())`, or scrolling—or through standard Compose/Espresso nodes.
+>
+> Direct state mutation (e.g., `activity.titleState.value = "..."`, `activity.notallyModel.title = "..."`) is strictly forbidden in UI tests because it bypasses IME/keyboard input events, recomposition pipelines, and UI event listeners, producing invalid UI test results.
+
+---
+
+## Jetpack Compose UI Testing Patterns
+
+### 1. Matching Nodes with Localized String Resources
+
+Always look up strings dynamically through `context.getString(R.string.*)` rather than hardcoding raw UI string values. This ensures tests stay resilient against localization updates and matches existing tests like `EditRouteTest` and `SettingsRouteTest`.
+
+```kotlin
+val takeNoteLabel = context.getString(R.string.take_note)
+val titleLabel = context.getString(R.string.title)
+val saveLabel = context.getString(R.string.save)
+
+// Find node by localized content description
+composeTestRule.onNodeWithContentDescription(takeNoteLabel).performClick()
+
+// Find node by localized text
+composeTestRule.onNodeWithText(saveLabel).performClick()
+```
+
+### 2. Semantics Matchers & Specialized Interactions
+
+* **Text Fields with Actions**: Match editable fields using `hasSetTextAction()` or `hasContentDescription(...)`:
+  ```kotlin
+  composeTestRule.onNode(hasSetTextAction()).performTextInput("Text value")
+  composeTestRule.onNodeWithContentDescription(titleLabel).performTextInput("Title")
+  ```
+* **Appending Text**: Use the `appendText(...)` extension on `SemanticsNodeInteraction` (defined in `UiUtils.kt`) to append text at the end of an editable text field:
+  ```kotlin
+  composeTestRule.onNodeWithContentDescription(titleLabel).appendText(" Appended")
+  ```
+* **Dialog Nodes**: Target nodes inside Compose dialogs using `hasAnyAncestor(isComposeDialog())`:
+  ```kotlin
+  composeTestRule
+      .onNode(hasText(context.getString(R.string.grid)) and hasAnyAncestor(isComposeDialog()))
+      .performClick()
+  ```
+* **Node Collections**: Use `onAllNodes(...)` with `.onLast()`, `.fetchSemanticsNodes()`, or `.size` to assert on multiple matching nodes:
+  ```kotlin
+  composeTestRule.waitUntil(5_000) {
+      composeTestRule.onAllNodes(hasText("label")).fetchSemanticsNodes().size >= 2
+  }
+  composeTestRule.onAllNodes(hasText("label")).onLast().assertIsDisplayed()
+  ```
+
+### 3. Compose Semantics Actions and Assertions Cheat-Sheet
+
+| Category | Method / Helper | Description |
+|---|---|---|
+| **Actions** | `.performClick()` | Clicks on the node |
+| | `.performTextInput("text")` | Inputs text into an editable node |
+| | `.performTextReplacement("text")` | Replaces existing text |
+| | `.appendText("text")` | Appends text to the end of editable node text |
+| | `.performScrollTo()` | Scrolls parent until node is visible |
+| | `.performTouchInput { swipeLeft() }` | Performs custom touch gestures |
+| **Assertions** | `.assertIsDisplayed()` | Asserts node is visible on screen |
+| | `fetchSemanticsNodes().isNotEmpty()` | Checks node presence in tree inside `waitUntil` |
+| | `hasAnyAncestor(isComposeDialog())` | Filters nodes contained within a Compose Dialog |
+
+---
+
+## Hybrid UI Testing (Compose + Espresso + UiAutomator)
+
+In NotallyX, screens often combine Compose UIs with Android Views or Material Components (e.g. Material Date/Time pickers or custom dialogs).
+
+### 1. Interacting with Android Views / Material Pickers via Espresso
+
+When interacting with native Android View components like Material DatePicker or TimePicker, use Espresso's `onView(...)`:
+
+```kotlin
+fun confirmDateAndTime() {
+    onView(withId(com.google.android.material.R.id.confirm_button)).perform(click())
+    onView(withId(com.google.android.material.R.id.material_timepicker_ok_button)).perform(click())
+}
+```
+
+### 2. View Locator Extensions (`UiUtils.kt`)
+
+`UiUtils.kt` provides concise extension properties on `Int` and `String` for Espresso view interactions:
+
+```kotlin
+// Locates view by ID and asserts displayed
+R.id.MainListView.byId()
+
+// Locates view by text string resource
+R.string.save.byText()
+
+// Locates view by content description resource
+R.string.pin.byContentDescription()
+
+// Locates view by raw literal text
+"Test".byText()
+```
+
+### 3. Intercepting Chooser / Intent Activity Results
+
+When testing features that trigger system file pickers or export/import intents (e.g. export settings in `SettingsRouteTest`), use Espresso `Intents`:
+
+```kotlin
+Intents.init()
+intending(
+    allOf(
+        hasAction(Intent.ACTION_CHOOSER),
+        hasExtra(`is`(Intent.EXTRA_INTENT), hasAction(Intent.ACTION_CREATE_DOCUMENT)),
+    )
+).respondWithFunction {
+    Instrumentation.ActivityResult(
+        Activity.RESULT_OK,
+        Intent().apply {
+            data = context.getUriForFile(exportFile)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        },
+    )
+}
+```
+
+---
+
+## Inheriting from `UiTestBase`
+
+For all instrumented UI tests, extend `UiTestBase`.
+
+```kotlin
+@LargeTest
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder
+class EditActivityTest : UiTestBase() {
+    @get:Rule val composeTestRule = createEmptyComposeRule()
+    // ...
 }
 ```
 
 `UiTestBase` provides:
 * **`context`**: Context wrapper around `InstrumentationRegistry.getInstrumentation().targetContext`.
-* **`database`**: Access to `NotallyDatabase`.
+* **`database`**: Direct access to `NotallyDatabase`.
 * **`preferences`**: Access to `NotallyXPreferences`.
-* **`toolbarBackButton`**: `ViewInteraction` for navigation back in top app bars.
-* **`@Before setup()`**: Handles runtime notification permissions (`POST_NOTIFICATIONS`), exact alarm permissions (`SCHEDULE_EXACT_ALARM`), and resets test preferences.
+* **`toolbarBackButton`**: `ViewInteraction` for navigation back in top app bars (`R.string.back.byContentDescription()`).
+* **`@Before setup()`**: Handles runtime notification permissions (`POST_NOTIFICATIONS`), exact alarm permissions (`SCHEDULE_EXACT_ALARM`), and resets test preferences before each test execution.
 
 ---
 
 ## Data Pre-filling & State Preparation
 
-### 1. Use `runBlocking` for Pre-filling Database / Mocking State
+### 1. Pre-filling Database / Preferences via `runBlocking`
 
-To seed the database with notes, labels, or preferences before launching an activity or fragment, execute DAO operations inside `runBlocking`.
+To seed the Room database with notes, labels, or preferences before launching an activity or rule, execute DAO operations inside `runBlocking`.
 
 ```kotlin
 runBlocking {
@@ -79,11 +243,11 @@ runBlocking {
 ```
 
 > [!IMPORTANT]
-> Always seed database or preference state **before** calling `ActivityScenario.launch(...)`, so the Activity reads the newly populated data on startup.
+> Always seed database or preference state **before** launching `ActivityScenario.launch(...)` or performing actions that trigger initial screen rendering.
 
-### 2. Factory Helper Functions
+### 2. Domain Factory Helpers (`UiUtils.kt`)
 
-Use the test domain factories defined in `UiUtils.kt`:
+Use domain factories defined in `UiUtils.kt`:
 * **`createBaseNote(...)`**: Construct test notes with custom titles, bodies, labels, reminders, items, or folders.
 * **`createListItem(...)`**: Construct list item entities for list notes.
 
@@ -96,249 +260,166 @@ val note = createBaseNote(
 )
 ```
 
-### 3. Launching and Closing `ActivityScenario`
+### 3. Navigation Helpers (`UiUtils.kt`)
 
-Always manage `ActivityScenario` lifecycle explicitly and close it at the end of the test.
+Use the `navigateTo` extension function on `ComposeTestRule` or globally to open the navigation drawer and switch screens:
 
 ```kotlin
-val scenario = ActivityScenario.launch(MainActivity::class.java)
-
-// Perform Espresso actions and assertions...
-
-scenario.close()
+// Compose navigation helper
+composeTestRule.navigateTo(NotallyNavKey.Settings)
+composeTestRule.navigateTo(NotallyNavKey.Notes)
+composeTestRule.navigateTo(NotallyNavKey.Labels)
 ```
-
-For main thread actions (e.g. status bar notification pinning), use `scenario.onActivity { activity -> ... }` or `withContext(Dispatchers.Main)` inside `runBlocking`.
 
 ---
 
-## Custom Extension Functions (`UiUtils.kt`)
+## Synchronization & Asynchronous Assertions
 
-Avoid raw `onView(withId(...))` or verbose matchers when standard `UiUtils.kt` extension functions are available.
+### 1. Compose `waitUntil` Polling
 
-> [!TIP]
-> When writing new custom, reusable `ViewAction`s, `Matcher`s, or UI assertion helpers, place them directly into `UiUtils.kt` so they can be shared across all test files.
-
-### 1. View Locators & Matching Extensions
-
-| Extension | Usage | Description |
-|---|---|---|
-| `Int.byId(...)` | `R.id.MainListView.byId()` | Locates a view by resource ID. Checks if displayed by default (`checkDisplayed = true`). |
-| `Int.byText(...)` | `R.string.save.byText()` | Locates a view matching string resource text. |
-| `Int.byContentDescription(...)` | `R.string.pin.byContentDescription()` | Locates a view matching string resource content description. |
-| `String.byText(...)` | `"Test".byText()` | Locates a view matching exact literal text. |
-| `String.byContentDescription(...)` | `"Unpin".byContentDescription()` | Locates a view matching exact literal content description. |
-| `onDisplayView(matcher)` | `onDisplayView(withText("label"))` | Equivalent to `onView(allOf(matcher, isDisplayed()))`. |
-
-Example:
-```kotlin
-// Locating and interacting with views
-R.id.TakeNote.byId().perform(click())
-R.id.EnterTitle.byId().perform(typeText("Title"), closeSoftKeyboard())
-R.string.save.byText(withId(android.R.id.button1)).perform(scrollTo(), click())
-```
-
-### 2. Navigation Helper (`navigateTo`)
-
-Use `navigateTo(fragmentId)` to open the navigation drawer and select a main drawer destination.
+When waiting for database updates, StateFlow emissions, or UI transitions in Compose:
 
 ```kotlin
-navigateTo(R.id.Archived)
-navigateTo(R.id.Deleted)
-navigateTo(R.id.Labels)
-navigateTo(R.id.Reminders)
-```
-
-### 3. RecyclerView & List Position Interactivity
-
-* **Performing actions at a position**:
-  ```kotlin
-  R.id.MainListView.byId().perform(actionOnItemAtPosition<ViewHolder>(0, click()))
-  R.id.MainListView.byId().perform(actionOnItemAtPosition<ViewHolder>(0, longClick()))
-  ```
-
-* **Asserting child views at a position (`onPositionView`)**:
-  ```kotlin
-  R.id.MainListView.byId()
-      .onPositionView(0, withId(R.id.Title))
-      .check(matches(withText("Expected Title")))
-  ```
-
-* **Label items locator**:
-  ```kotlin
-  onLabelItem("label1").check(matches(withText("label1")))
-  ```
-
----
-
-### 4. EditText Interactivity
-
-* **Editing text**:
-  Since `replaceText` does not properly trigger `TextWatcher` use `typeText` where applicable. There is also `UiUtils.typeTextAtEnd` to move focus and move the cursor to the end of the EditText text's and append text
-
-## Synchronization & Asynchronous Verification
-
-### 1. Waiting for View State (`waitUntilSucceeds`)
-
-When UI updates occur asynchronously (e.g. Room database flow emissions or navigation transitions), wrap assertions inside `waitUntilSucceeds`:
-
-```kotlin
-waitUntilSucceeds {
-    R.id.MainListView.byId()
-        .onPositionView(0, withId(R.id.Title))
-        .check(matches(withText("Test")))
+composeTestRule.waitUntil(10_000) {
+    composeTestRule.onAllNodes(hasText("label")).fetchSemanticsNodes().isNotEmpty()
 }
 ```
 
-### 2. Waiting for Condition (`waitUntil`)
+### 2. Specialized Settings Wait Helper (`waitUntilSettingsValue`)
 
-When waiting for background state or file operations:
+For settings changes in `SettingsRouteTest`:
 
 ```kotlin
-waitUntil(10_000L) {
-    NotallyDatabase.getCurrentDatabaseFile(context) == NotallyDatabase.getExternalDatabaseFile(context)
-}
+composeTestRule.waitUntilSettingsValue(R.string.always_show_search_bar, R.string.enabled)
+composeTestRule.waitUntilSettingsValue(R.string.biometric_lock, R.string.disabled)
 ```
 
-### 3. Asserting Toast / Work / Log Output
+### 3. Global Polling & Verification Extensions (`UiUtils.kt`)
 
-* **Toasts**: `assertToastDisplayed(R.string.note_deleted)` or `assertToastDisplayed("Text")`
-* **WorkManager**: `assertWorkExecuted(workUniqueName)`
-* **Logcat**: `assertLogAppeared(tag, expectedPrefix)`
+* **`waitUntil(timeoutMs) { condition }`**: Global condition polling function.
+* **`waitUntilSucceeds(timeoutMs) { interaction }`**: Polls an Espresso interaction until it succeeds without throwing an exception.
+* **`assertToastDisplayed(textResId)`**: Asserts a Toast message with localized text was displayed.
+* **`assertLogAppeared(tag, prefix)`**: Checks Logcat output for expected log entry.
 
 ---
 
-## Complete Test Templates
+## Baseline Test Templates
 
-### Template 1: Fragment UI Test (`DeletedFragmentTest` style)
+### Template 1: Activity UI Test (`ActivityScenario.launch` + `createEmptyComposeRule`)
+
+*Baseline from `EditRouteTest.kt`*
 
 ```kotlin
-package com.philkes.notallyx.presentation.activity.main.fragments
+package com.philkes.notallyx.activity.edit
 
-import androidx.recyclerview.widget.RecyclerView.ViewHolder
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.action.ViewActions.longClick
-import androidx.test.espresso.action.ViewActions.scrollTo
-import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.contrib.RecyclerViewActions.actionOnItemAtPosition
-import androidx.test.espresso.matcher.ViewMatchers.withId
-import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.philkes.notallyx.R
-import com.philkes.notallyx.presentation.activity.main.MainActivity
+import com.philkes.notallyx.feature.main.MainActivity
 import com.philkes.notallyx.test.UiTestBase
-import com.philkes.notallyx.test.byContentDescription
-import com.philkes.notallyx.test.byId
-import com.philkes.notallyx.test.byText
-import com.philkes.notallyx.test.createBaseNote
-import com.philkes.notallyx.test.navigateTo
-import com.philkes.notallyx.test.onDisplayView
-import com.philkes.notallyx.test.onPositionView
-import com.philkes.notallyx.test.waitUntilSucceeds
+import com.philkes.notallyx.test.waitUntil
 import kotlinx.coroutines.runBlocking
-import org.hamcrest.Matchers.allOf
 import org.junit.FixMethodOrder
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @LargeTest
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder
-class SampleFragmentTest : UiTestBase() {
+class CreateNoteTest : UiTestBase() {
+
+    @get:Rule val composeTestRule = createEmptyComposeRule()
 
     @Test
-    fun sampleFragmentWorkflow() {
-        // 1. Seed database via runBlocking
-        runBlocking {
-            database.getBaseNoteDao().insert(
-                listOf(createBaseNote(title = "Sample Note", body = "Body Content"))
-            )
-        }
-
-        // 2. Launch ActivityScenario
+    fun createAndEditTextNote() {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
 
-        // 3. Interact with main list
-        R.id.MainListView.byId().perform(actionOnItemAtPosition<ViewHolder>(0, longClick()))
-        R.string.delete.byContentDescription().perform(click())
+        val takeNoteLabel = context.getString(R.string.take_note)
+        val titleLabel = context.getString(R.string.title)
+        val bodyLabel = context.getString(R.string.note)
+        val saveLabel = context.getString(R.string.save)
 
-        // 4. Verify item removed from main list
-        "Sample Note".byText(checkDisplayed = false).check(doesNotExist())
+        composeTestRule.onNodeWithContentDescription(takeNoteLabel).performClick()
 
-        // 5. Navigate to target fragment
-        navigateTo(R.id.Deleted)
+        composeTestRule.onNodeWithContentDescription(bodyLabel).performTextInput("Body text")
+        composeTestRule.onNodeWithContentDescription(titleLabel).performTextInput("Note Title")
 
-        // 6. Assert item appears in fragment list
-        waitUntilSucceeds {
-            R.id.MainListView.byId()
-                .onPositionView(0, withId(R.id.Title))
-                .check(matches(withText("Sample Note")))
+        composeTestRule.onNodeWithContentDescription(context.getString(R.string.pin)).performClick()
+
+        composeTestRule.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+
+        composeTestRule.waitUntil(10_000) {
+            composeTestRule.onAllNodes(hasText("Note Title")).fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.onNodeWithText("Note Title").assertIsDisplayed()
 
-        // 7. Close scenario
         scenario.close()
     }
 }
 ```
 
-### Template 2: Activity UI Test (`EditActivityTest` style)
+### Template 2: Fragment / Hosted Screen Test (`createAndroidComposeRule<MainActivity>`)
+
+*Baseline from `SettingsRouteTest.kt`*
 
 ```kotlin
-package com.philkes.notallyx.presentation.activity.edit
+package com.philkes.notallyx.activity.main.fragments
 
-import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.action.ViewActions.click
-import androidx.test.espresso.action.ViewActions.closeSoftKeyboard
-import androidx.test.espresso.action.ViewActions.typeText
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.withId
-import androidx.test.espresso.matcher.ViewMatchers.withText
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog as isComposeDialog
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import com.philkes.notallyx.R
-import com.philkes.notallyx.presentation.activity.main.MainActivity
+import com.philkes.notallyx.feature.main.MainActivity
+import com.philkes.notallyx.navigation.NotallyNavKey
 import com.philkes.notallyx.test.UiTestBase
-import com.philkes.notallyx.test.byContentDescription
-import com.philkes.notallyx.test.byId
-import com.philkes.notallyx.test.onPositionView
-import com.philkes.notallyx.test.waitUntilSucceeds
+import com.philkes.notallyx.test.navigateTo
+import com.philkes.notallyx.test.waitUntilSettingsValue
 import org.junit.FixMethodOrder
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @LargeTest
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder
-class SampleEditActivityTest : UiTestBase() {
+class SettingsFragmentTest : UiTestBase() {
+
+    @get:Rule val composeTestRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun createAndSaveNote() {
-        val scenario = ActivityScenario.launch(MainActivity::class.java)
+    fun settingsToggleWorkflow() {
+        composeTestRule.navigateTo(NotallyNavKey.Settings)
 
-        // Create new note
-        R.id.TakeNote.byId().perform(click())
+        val saveLabel = context.getString(R.string.save)
 
-        // Enter title & body
-        R.id.EnterTitle.byId().perform(typeText("New Note"), closeSoftKeyboard())
-        R.id.EnterBody.byId().perform(typeText("New Body"), closeSoftKeyboard())
+        composeTestRule
+            .onNodeWithText(context.getString(R.string.always_show_search_bar))
+            .performScrollTo()
+            .performClick()
 
-        // Pin note
-        R.string.pin.byContentDescription().perform(click())
+        composeTestRule
+            .onNode(hasText(context.getString(R.string.enabled)) and hasAnyAncestor(isComposeDialog()))
+            .performClick()
 
-        // Navigate back to main screen
-        toolbarBackButton.perform(click())
+        composeTestRule.onNodeWithText(saveLabel).performClick()
 
-        // Verify note displays on main list
-        waitUntilSucceeds {
-            R.id.MainListView.byId()
-                .onPositionView(0, withId(R.id.Title))
-                .check(matches(withText("New Note")))
-        }
-
-        scenario.close()
+        composeTestRule.waitUntilSettingsValue(R.string.always_show_search_bar, R.string.enabled)
     }
 }
 ```
@@ -347,17 +428,16 @@ class SampleEditActivityTest : UiTestBase() {
 
 ## Best Practices Checklist
 
-- [ ] Preferred Espresso over UiAutomator, reserving UiAutomator strictly for operations not possible with Espresso.
-- [ ] Extended `UiTestBase` for common context, DB, preferences, and permissions handling.
-- [ ] Added `@LargeTest`, `@RunWith(AndroidJUnit4::class)`, and `@FixMethodOrder`.
-- [ ] Wrapped database/preference seeding in `runBlocking { ... }` prior to `ActivityScenario.launch(...)`.
-- [ ] Used `Int.byId()`, `Int.byText()`, `Int.byContentDescription()`, `String.byText()`, or `String.byContentDescription()` extensions instead of raw matchers.
-- [ ] Placed any new reusable custom ViewActions or Matchers in `UiUtils.kt`.
-- [ ] Used `navigateTo(R.id.FragmentId)` for navigation drawer interactions.
-- [ ] Used `waitUntilSucceeds { ... }` when asserting asynchronous flow updates or UI transitions.
-- [ ] Explicitly called `scenario.close()` at the end of each test method.
-- [ ] `assertToastDisplayed` is currently broken, so at places where you would want to use it, add it but commented and use other means of asserting
-- [ ] Validate the added/changed test by running them (only run tests which are affected by your changes) via gradlew, e.g.:
+- [ ] Class extends `UiTestBase` to inherit DB access, context, preferences, and automatic permission setup.
+- [ ] Annotated with `@LargeTest`, `@RunWith(AndroidJUnit4::class)`, and `@FixMethodOrder`.
+- [ ] Selected the appropriate Compose test rule (`createEmptyComposeRule()` for `ActivityScenario.launch`, or `createAndroidComposeRule<MainActivity>()` for hosted MainActivity fragments).
+- [ ] Referenced UI labels dynamically using `context.getString(R.string.*)` instead of hardcoded strings.
+- [ ] Interacted with the UI purely through UI actions (`performClick()`, `performTextInput()`, Espresso actions) without mutating Activity or ViewModel properties directly.
+- [ ] Wrapped database and preference pre-filling inside `runBlocking { ... }` prior to UI interactions.
+- [ ] Utilized helper functions in `UiUtils.kt` (`navigateTo`, `createBaseNote`, `waitUntil`, `waitUntilSettingsValue`, `appendText`).
+- [ ] Handled asynchronous updates with `composeTestRule.waitUntil(timeoutMs) { ... }` instead of fixed `Thread.sleep()`.
+- [ ] Placed any new reusable custom ViewActions, Matchers, or Compose test helpers directly into `UiUtils.kt`.
+- [ ] Validated tests by running the specific test class/method via Gradle:
   ```shell
-  ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.philkes.notallyx.presentation.activity.edit.EditActivityTest#createAndEditTextNote
+  ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.philkes.notallyx.activity.edit.EditActivityTest#createAndEditTextNote
   ```

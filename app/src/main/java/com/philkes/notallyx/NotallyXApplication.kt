@@ -17,36 +17,39 @@ import cat.ereza.customactivityoncrash.config.CaocConfig
 import com.google.android.material.color.DynamicColors
 import com.philkes.notallyx.NotallyXApplication.Companion.AUTO_REMOVE_DELETED_NOTES
 import com.philkes.notallyx.NotallyXApplication.Companion.TAG
-import com.philkes.notallyx.data.NotallyDatabase
+import com.philkes.notallyx.core.common.error.PidCrashDataCollector
+import com.philkes.notallyx.core.common.extensions.log
+import com.philkes.notallyx.core.database.NotallyDatabase
+import com.philkes.notallyx.core.preference.BiometricLock
+import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.preference.NotallyXPreferences.Companion.EMPTY_PATH
+import com.philkes.notallyx.core.preference.Theme
+import com.philkes.notallyx.core.preference.withPrevious
+import com.philkes.notallyx.core.security.UnlockReceiver
+import com.philkes.notallyx.core.ui.extensions.setEnabledSecureFlag
 import com.philkes.notallyx.di.appModules
-import com.philkes.notallyx.presentation.setEnabledSecureFlag
-import com.philkes.notallyx.presentation.viewmodel.preference.BiometricLock
-import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences
-import com.philkes.notallyx.presentation.viewmodel.preference.NotallyXPreferences.Companion.EMPTY_PATH
-import com.philkes.notallyx.presentation.viewmodel.preference.Theme
-import com.philkes.notallyx.presentation.viewmodel.preference.withPrevious
-import com.philkes.notallyx.presentation.widget.WidgetProvider
-import com.philkes.notallyx.utils.AutoRemoveDeletedNotesWorker
-import com.philkes.notallyx.utils.PidCrashDataCollector
-import com.philkes.notallyx.utils.PinnedNotificationManager
-import com.philkes.notallyx.utils.backup.AUTO_BACKUP_WORK_NAME
-import com.philkes.notallyx.utils.backup.autoBackupOnSave
-import com.philkes.notallyx.utils.backup.autoBackupOnSaveFileExists
-import com.philkes.notallyx.utils.backup.cancelAutoBackup
-import com.philkes.notallyx.utils.backup.containsNonCancelled
-import com.philkes.notallyx.utils.backup.createBackup
-import com.philkes.notallyx.utils.backup.isEqualTo
-import com.philkes.notallyx.utils.backup.modifiedNoteBackupExists
-import com.philkes.notallyx.utils.backup.scheduleAutoBackup
-import com.philkes.notallyx.utils.backup.updateAutoBackup
-import com.philkes.notallyx.utils.log
-import com.philkes.notallyx.utils.security.UnlockReceiver
+import com.philkes.notallyx.feature.main.routes.settings.AutoRemoveDeletedNotesWorker
+import com.philkes.notallyx.feature.migration.backup.AUTO_BACKUP_WORK_NAME
+import com.philkes.notallyx.feature.migration.backup.autoBackupOnSave
+import com.philkes.notallyx.feature.migration.backup.autoBackupOnSaveFileExists
+import com.philkes.notallyx.feature.migration.backup.cancelAutoBackup
+import com.philkes.notallyx.feature.migration.backup.containsNonCancelled
+import com.philkes.notallyx.feature.migration.backup.createBackup
+import com.philkes.notallyx.feature.migration.backup.isEqualTo
+import com.philkes.notallyx.feature.migration.backup.modifiedNoteBackupExists
+import com.philkes.notallyx.feature.migration.backup.performCheckBackupOnSave
+import com.philkes.notallyx.feature.migration.backup.scheduleAutoBackup
+import com.philkes.notallyx.feature.migration.backup.updateAutoBackup
+import com.philkes.notallyx.feature.reminder.PinnedNotificationManager
+import com.philkes.notallyx.feature.widget.NoteWidget
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,11 +65,23 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     private val applicationScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private lateinit var preferences: NotallyXPreferences
     private var unlockReceiver: UnlockReceiver? = null
+    private var startedActivityCount = 0
 
     val locked = MutableStateFlow(true)
 
     override fun onCreate() {
         super.onCreate()
+        com.philkes.notallyx.core.platform.AppInfoProvider.current =
+            com.philkes.notallyx.core.platform.AndroidAppInfo()
+        com.philkes.notallyx.core.security.AuthenticatorProvider.factory = {
+            com.philkes.notallyx.core.security.SystemBiometricAuthenticator()
+        }
+        com.philkes.notallyx.core.security.AuthenticatorProvider.reset()
+        com.philkes.notallyx.feature.migration.backup.AutoBackupHandler.onCheckBackupOnSave =
+            { context, prefs, note, forceFullBackup ->
+                val wrapper = context as? ContextWrapper ?: ContextWrapper(context)
+                wrapper.performCheckBackupOnSave(prefs, note, forceFullBackup)
+            }
         if (GlobalContext.getOrNull() == null) {
             startKoin {
                 androidLogger(Level.DEBUG)
@@ -86,28 +101,41 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
             setTheme(R.style.AppTheme)
         }
         if (isTestRunner()) return
+        applicationScope.launch {
+            NotallyDatabase.instance.filterNotNull().distinctUntilChanged().collect {
+                runCatching {
+                    GlobalContext.get()
+                        .getOrNull<com.philkes.notallyx.feature.sync.SyncCoordinator>()
+                        ?.startObservingDatabase()
+                }
+            }
+        }
+        runOnIODispatcher {
+            com.philkes.notallyx.feature.migration.backup.CacheCleanupManager.sweepOrphanedCache(
+                cacheDir
+            )
+        }
         restorePinnedNotifications()
 
         applicationScope.launch {
             preferences.theme.flow.withPrevious().collect { (oldTheme, theme) ->
-                when (theme) {
-                    Theme.DARK,
-                    Theme.SUPER_DARK ->
-                        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                if (!isInstrumentationTest()) {
+                    when (theme) {
+                        Theme.DARK,
+                        Theme.SUPER_DARK ->
+                            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
 
-                    Theme.LIGHT ->
-                        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                        Theme.LIGHT ->
+                            AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
 
-                    Theme.FOLLOW_SYSTEM ->
-                        AppCompatDelegate.setDefaultNightMode(
-                            AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                        )
+                        Theme.FOLLOW_SYSTEM ->
+                            AppCompatDelegate.setDefaultNightMode(
+                                AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                            )
+                    }
                 }
                 if (oldTheme != null) {
-                    WidgetProvider.updateWidgets(
-                        this@NotallyXApplication,
-                        locked = preferences.isLockEnabled && locked.value,
-                    )
+                    NoteWidget.updateWidgets(this@NotallyXApplication)
                 }
             }
         }
@@ -161,12 +189,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         }
 
         applicationScope.launch {
-            locked.collect { isLocked ->
-                WidgetProvider.updateWidgets(
-                    this@NotallyXApplication,
-                    locked = preferences.isLockEnabled && isLocked,
-                )
-            }
+            locked.collect { NoteWidget.updateWidgets(this@NotallyXApplication) }
         }
 
         applicationScope.launch {
@@ -174,7 +197,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
                 (previousBackupPassword, backupPassword) ->
                 if (preferences.backupOnSave.value) {
                     val backupPath = preferences.backupsFolder.value
-                    if (backupPath != EMPTY_PATH) {
+                    if (backupPath != EMPTY_PATH && hasBackupFolderWritePermission(backupPath)) {
                         if (
                             !modifiedNoteBackupExists(backupPath) ||
                                 (previousBackupPassword != null &&
@@ -196,10 +219,7 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     }
 
     private fun folderChanged(folderBefore: String?, folderAfter: String): Boolean {
-        if (folderBefore == null || folderAfter == EMPTY_PATH) {
-            return false
-        }
-        return folderBefore != folderAfter
+        return !(folderBefore == null || folderAfter == EMPTY_PATH) && folderBefore != folderAfter
     }
 
     internal fun restorePinnedNotifications() {
@@ -231,6 +251,15 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         }
     }
 
+    private fun hasBackupFolderWritePermission(backupFolder: String): Boolean {
+        if (backupFolder == EMPTY_PATH) return false
+        val uri = android.net.Uri.parse(backupFolder)
+        if (uri.scheme != android.content.ContentResolver.SCHEME_CONTENT) return true
+        return contentResolver.persistedUriPermissions.any { perm ->
+            perm.uri == uri && perm.isWritePermission
+        }
+    }
+
     private fun checkUpdatePeriodicBackup(
         backupFolderBefore: String?,
         backupFolder: String,
@@ -240,7 +269,11 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         val workManager = getWorkManagerSafe() ?: return
         applicationScope.launch {
             val workInfos = workManager.getWorkInfosForUniqueWorkFlow(AUTO_BACKUP_WORK_NAME).first()
-            if (backupFolder == EMPTY_PATH || periodInDays < 1) {
+            if (
+                backupFolder == EMPTY_PATH ||
+                    periodInDays < 1 ||
+                    !hasBackupFolderWritePermission(backupFolder)
+            ) {
                 if (workInfos?.containsNonCancelled() == true) {
                     workManager.cancelAutoBackup()
                 }
@@ -265,7 +298,11 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
     }
 
     private fun checkUpdateAutoBackupOnSave(backupFolderBefore: String?, backupFolder: String) {
-        if (!preferences.backupOnSave.value || backupFolder == EMPTY_PATH) {
+        if (
+            !preferences.backupOnSave.value ||
+                backupFolder == EMPTY_PATH ||
+                !hasBackupFolderWritePermission(backupFolder)
+        ) {
             return
         }
         val initialBackupMissing =
@@ -303,13 +340,24 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
         activity.setEnabledSecureFlag(preferences.secureFlag.value)
     }
 
-    override fun onActivityStarted(activity: Activity) {}
+    override fun onActivityStarted(activity: Activity) {
+        if (startedActivityCount == 0 && !isTestRunner()) {
+            runCatching {
+                GlobalContext.getOrNull()
+                    ?.getOrNull<com.philkes.notallyx.feature.sync.SyncCoordinator>()
+                    ?.onAppForegrounded()
+            }
+        }
+        startedActivityCount++
+    }
 
     override fun onActivityResumed(activity: Activity) {}
 
     override fun onActivityPaused(activity: Activity) {}
 
-    override fun onActivityStopped(activity: Activity) {}
+    override fun onActivityStopped(activity: Activity) {
+        startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+    }
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
@@ -321,6 +369,14 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
 
         fun isTestRunner(): Boolean {
             return Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+        }
+
+        fun isInstrumentationTest(): Boolean {
+            return try {
+                Class.forName("androidx.test.platform.app.InstrumentationRegistry") != null
+            } catch (_: Throwable) {
+                false
+            }
         }
     }
 }

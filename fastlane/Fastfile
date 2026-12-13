@@ -43,6 +43,27 @@ platform :android do
     )
   end
 
+  desc "Upload a pre-built AAB and mappings to the Google Play internal track"
+  lane :upload_internal do |options|
+    aab_path = options[:aab]
+    UI.user_error!("Missing required 'aab' option for upload_internal lane") if aab_path.nil? || aab_path.empty?
+
+    mapping_paths = []
+    [options[:mapping], options[:debug_symbols]].each do |path|
+      next if path.nil? || path.empty?
+      resolved = File.exist?(path) ? path : File.expand_path(path, '..')
+      mapping_paths << resolved if File.exist?(resolved)
+    end
+
+    upload_to_play_store(
+      track: 'internal',
+      aab: aab_path,
+      mapping_paths: mapping_paths,
+      metadata_path: 'fastlane/metadata/android',
+      skip_upload_apk: true
+    )
+  end
+
 
   desc "Deploy a new version to the Google Play"
   lane :deploy do

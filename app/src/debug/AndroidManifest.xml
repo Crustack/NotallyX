@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <activity
+            android:name="com.philkes.notallyx.core.common.error.ErrorActivity"
+            android:process="${applicationId}"
+            tools:replace="android:process" />
+        <activity android:name="androidx.activity.ComponentActivity" />
+    </application>
+</manifest>

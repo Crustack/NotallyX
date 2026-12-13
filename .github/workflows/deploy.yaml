@@ -6,51 +6,57 @@ on:
       - main
     paths:
       - documentation/**
+      - .github/workflows/deploy.yaml
   workflow_dispatch:
-    # Review gh actions docs if you want to further define triggers, paths, etc
-    # https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#on
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Docusaurus
+    name: Build VitePress Documentation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache-dependency-path: documentation/yarn.lock
-          cache: yarn
+          node-version: 22
+          cache: npm
+          cache-dependency-path: documentation/package-lock.json
 
       - name: Install dependencies
         working-directory: documentation
-        run: yarn install --frozen-lockfile
-      - name: Build website
-        working-directory: documentation
-        run: yarn build
+        run: npm ci
 
-      - name: Upload Build Artifact
+      - name: Build VitePress site
+        working-directory: documentation
+        run: npm run docs:build
+        env:
+          GITHUB_PAGES: "true"
+
+      - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: documentation/build
+          path: documentation/.vitepress/dist
 
   deploy:
     name: Deploy to GitHub Pages
     needs: build
-
-    # Grant GITHUB_TOKEN the permissions required to make a Pages deployment
-    permissions:
-      pages: write # to deploy to Pages
-      id-token: write # to verify the deployment originates from an appropriate source
-
-    # Deploy to the github-pages environment
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-
-    runs-on: ubuntu-latest
     steps:
       - name: Deploy to GitHub Pages
         id: deployment

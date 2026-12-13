@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         google {
             content {
@@ -23,4 +24,8 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NotallyX"
+include(":shared")
+include(":composeApp")
 include(":app")
+include(":test-lib")
+include(":desktopApp")

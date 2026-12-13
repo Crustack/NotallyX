@@ -1,0 +1,171 @@
+package com.philkes.notallyx.core.security
+
+import android.app.KeyguardManager
+import android.content.Intent
+import android.database.sqlite.SQLiteBlobTooBigException
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.View.INVISIBLE
+import android.view.View.VISIBLE
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.color.DynamicColors
+import com.philkes.notallyx.NotallyXApplication
+import com.philkes.notallyx.R
+import com.philkes.notallyx.core.common.extensions.log
+import com.philkes.notallyx.core.common.extensions.secondsBetween
+import com.philkes.notallyx.core.database.splitOversizedNotes
+import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.preference.Theme
+import com.philkes.notallyx.feature.migration.progress.MigrationProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.koin.android.ext.android.inject
+
+abstract class LockedActivity : AppCompatActivity() {
+
+    private lateinit var notallyXApplication: NotallyXApplication
+    private lateinit var biometricAuthenticationActivityResultLauncher:
+        ActivityResultLauncher<Intent>
+
+    val migrationProgress: StateFlow<MigrationProgress?>
+        field = MutableStateFlow<MigrationProgress?>(null)
+
+    protected fun setMigrationProgress(progress: MigrationProgress?) {
+        migrationProgress.value = progress
+    }
+
+    internal lateinit var rootView: View
+    internal val preferences: NotallyXPreferences by inject()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setupGlobalExceptionHandler()
+        initViewModel()
+        notallyXApplication = (application as NotallyXApplication)
+        if (preferences.useDynamicColors.value) {
+            if (DynamicColors.isDynamicColorAvailable()) {
+                DynamicColors.applyToActivitiesIfAvailable(notallyXApplication)
+            }
+        } else {
+            when (preferences.theme.value) {
+                Theme.SUPER_DARK -> theme.applyStyle(R.style.AppTheme_SuperDark, true)
+                else -> theme.applyStyle(R.style.AppTheme, true)
+            }
+        }
+        biometricAuthenticationActivityResultLauncher =
+            registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+                if (result.resultCode == RESULT_OK) {
+                    unlock()
+                } else {
+                    finish()
+                }
+            }
+    }
+
+    open fun initViewModel() {}
+
+    private fun setupGlobalExceptionHandler() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            if (
+                throwable is SQLiteBlobTooBigException ||
+                    throwable.cause is SQLiteBlobTooBigException
+            ) {
+                lifecycleScope.launch {
+                    EXCEPTION_HANDLER_MUTEX.withLock {
+                        val time = System.currentTimeMillis()
+                        if (!isExceptionAlreadyBeingHandled(time)) {
+                            EXCEPTION_HANDLER_MUTEX_LAST_TIMESTAMP = time
+                            setMigrationProgress(
+                                MigrationProgress(R.string.migration_splitting_notes)
+                            )
+                            log(
+                                TAG,
+                                msg =
+                                    "SQLiteBlobTooBigException occurred, trying to fix broken notes...",
+                            )
+                            withContext(Dispatchers.IO) { application.splitOversizedNotes() }
+                            setMigrationProgress(
+                                MigrationProgress(R.string.migrating_data, inProgress = false)
+                            )
+                        }
+                    }
+                }
+            } else {
+                previousHandler?.uncaughtException(thread, throwable)
+            }
+        }
+    }
+
+    private fun isExceptionAlreadyBeingHandled(time: Long): Boolean =
+        EXCEPTION_HANDLER_MUTEX_LAST_TIMESTAMP?.let { it.secondsBetween(time) < 20 } ?: false
+
+    override fun onResume() {
+        if (preferences.isLockEnabled) {
+            if (hasToAuthenticateWithBiometric()) {
+                hide()
+                showLockScreen()
+            } else {
+                show()
+            }
+        }
+        super.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (preferences.isLockEnabled && notallyXApplication.locked.value) {
+            hide()
+        }
+    }
+
+    open fun showLockScreen() {
+        AuthenticatorProvider.instance.authenticate(
+            this,
+            preferences.iv.value,
+            isForDecrypt = true,
+            onSuccess = { unlock() },
+            onError = { finish() },
+        )
+    }
+
+    private fun unlock() {
+        notallyXApplication.locked.value = false
+        show()
+    }
+
+    protected fun show() {
+        if (::rootView.isInitialized) {
+            rootView.visibility = VISIBLE
+        }
+    }
+
+    protected fun hide() {
+        if (::rootView.isInitialized) {
+            rootView.visibility = INVISIBLE
+        }
+    }
+
+    private fun hasToAuthenticateWithBiometric(): Boolean {
+        return ContextCompat.getSystemService(this, KeyguardManager::class.java)?.let {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 &&
+                (it.isDeviceLocked || notallyXApplication.locked.value)
+        } ?: false
+    }
+
+    companion object {
+        private const val TAG = "LockedActivity"
+        private val EXCEPTION_HANDLER_MUTEX = Mutex()
+        private var EXCEPTION_HANDLER_MUTEX_LAST_TIMESTAMP: Long? = null
+    }
+}
