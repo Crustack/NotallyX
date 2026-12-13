@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,28 +26,40 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.philkes.notallyx.Res
+import com.philkes.notallyx.cant_load_image_short
 import com.philkes.notallyx.core.preference.DateFormat
 import com.philkes.notallyx.core.preference.NotesSortBy
 import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.core.ui.extensions.toAnnotatedString
+import com.philkes.notallyx.core.ui.platform.ContextualActionItem
+import com.philkes.notallyx.core.ui.platform.PlatformContextMenu
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
+import com.philkes.notallyx.core.ui.platform.platformCardPointerSelect
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.theme.contentColorFor
+import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.created_prefix
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.FileAttachment
@@ -55,7 +70,10 @@ import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.extensions.formatDate
 import com.philkes.notallyx.data.model.toColorString
+import com.philkes.notallyx.empty_list
+import com.philkes.notallyx.empty_note
 import com.philkes.notallyx.feature.editor.listitem.init
+import com.philkes.notallyx.modified_prefix
 import java.io.File
 import java.util.Date
 import kotlin.time.Duration.Companion.days
@@ -63,6 +81,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import org.jetbrains.compose.resources.stringResource
 
 val Float.displayTitleSize: Float
     get() = this
@@ -95,204 +114,256 @@ fun BaseNoteCard(
     config: NoteCardDisplayConfig = NoteCardDisplayConfig(),
     imageRoot: File? = null,
     isSelected: Boolean = false,
+    isSelectionMode: Boolean = false,
     onClick: () -> Unit = {},
     onLongClick: (() -> Unit)? = null,
     onReminderClick: (() -> Unit)? = null,
+    onToggleSelect: (() -> Unit)? = null,
+    onCtrlClick: (() -> Unit)? = null,
+    onShiftClick: (() -> Unit)? = null,
+    contextMenuItems: List<ContextualActionItem> = emptyList(),
 ) {
+    val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
     val backgroundColor = parseNoteColor(baseNote.color)
     val contentColor = contentColorFor(backgroundColor)
     val isDefaultColor = baseNote.color == BaseNote.COLOR_DEFAULT
     val stroke =
-        if (isSelected) {
-            BorderStroke(3.dp, MaterialTheme.colorScheme.outline)
-        } else if (isDefaultColor) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        } else null
-    Card(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 4.dp)
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = backgroundColor,
-                contentColor = contentColor,
-            ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        border = stroke,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Image Preview
-            if (baseNote.images.isNotEmpty() && !config.hideImages) {
-                val imageFile =
-                    if (imageRoot != null) File(imageRoot, baseNote.images[0].localName) else null
-                ImagePreview(imageFile, baseNote)
-            }
+        when {
+            isSelected ->
+                BorderStroke(
+                    if (isDesktop) 2.5.dp else 3.dp,
+                    if (isDesktop) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outline,
+                )
+            isDesktop && isHovered -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+            isDefaultColor -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            else -> null
+        }
+    val elevation = if (isDesktop && isHovered && !isSelected) 2.dp else 0.dp
+    val showHoverCheckbox =
+        isDesktop && onToggleSelect != null && (isHovered || isSelected || isSelectionMode)
 
-            val contentPadding = if (isGrid) 10.dp else 12.dp
-            Column(modifier = Modifier.fillMaxWidth().padding(contentPadding)) {
-                // Title and Reminder
-                val titleText =
-                    if (baseNote.title.isNotEmpty()) {
-                        baseNote.title
-                    } else if (baseNote.hasNoContents() && baseNote.images.isEmpty()) {
-                        baseNote.getEmptyMessage()
-                    } else ""
-                val hasReminder = baseNote.reminders.isNotEmpty()
-
-                if (titleText.isNotEmpty() || hasReminder) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        if (titleText.isNotEmpty()) {
-                            Text(
-                                text = titleText,
-                                fontSize = config.textSize.displayTitleSize.sp,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LocalContentColor.current,
-                                maxLines = config.maxTitleLines,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
-
-                        if (hasReminder) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            if (isGrid) {
-                                ReminderIconBadge(
-                                    baseNote = baseNote,
-                                    onClick = onReminderClick,
-                                )
-                            } else {
-                                ReminderChip(
-                                    baseNote = baseNote,
-                                    dateFormat = config.dateFormat,
-                                    timeFormat = config.timeFormat,
-                                    textSize = config.textSize,
-                                    onClick = onReminderClick,
-                                )
-                            }
-                        }
+    PlatformContextMenu(items = contextMenuItems, enabled = contextMenuItems.isNotEmpty()) {
+        Card(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .then(if (isDesktop) Modifier.hoverable(interactionSource) else Modifier)
+                    .clickableHoverIcon()
+                    .platformCardPointerSelect(
+                        enabled = onCtrlClick != null || onShiftClick != null,
+                        onCtrlClick = { onCtrlClick?.invoke() },
+                        onShiftClick = { onShiftClick?.invoke() },
+                    )
+                    .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            colors =
+                CardDefaults.cardColors(
+                    containerColor = backgroundColor,
+                    contentColor = contentColor,
+                ),
+            elevation = CardDefaults.cardElevation(defaultElevation = elevation),
+            border = stroke,
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Image Preview
+                    if (baseNote.images.isNotEmpty() && !config.hideImages) {
+                        val imageFile =
+                            if (imageRoot != null) File(imageRoot, baseNote.images[0].localName)
+                            else null
+                        ImagePreview(imageFile, baseNote)
                     }
-                }
 
-                // Body text for Note
-                if (baseNote.type == Type.NOTE && baseNote.body.isNotEmpty()) {
-                    val showBody = config.maxLines >= 1 || baseNote.title.isEmpty()
-                    if (showBody) {
-                        if (titleText.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                        }
-                        val annotatedBody =
-                            remember(baseNote.body, baseNote.spans) {
-                                baseNote.body.toAnnotatedString(baseNote.spans)
-                            }
-                        Text(
-                            text = annotatedBody,
-                            fontSize = config.textSize.displayBodySize.sp,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LocalContentColor.current,
-                            maxLines = if (config.maxLines >= 1) config.maxLines else 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
+                    val contentPadding = if (isGrid) 10.dp else 12.dp
+                    Column(modifier = Modifier.fillMaxWidth().padding(contentPadding)) {
+                        // Title and Reminder
+                        val emptyNoteText = stringResource(Res.string.empty_note)
+                        val emptyListText = stringResource(Res.string.empty_list)
+                        val titleText =
+                            if (baseNote.title.isNotEmpty()) {
+                                baseNote.title
+                            } else if (baseNote.hasNoContents() && baseNote.images.isEmpty()) {
+                                if (baseNote.type == Type.LIST) emptyListText else emptyNoteText
+                            } else ""
+                        val hasReminder = baseNote.reminders.isNotEmpty()
 
-                // Checklist for List
-                if (baseNote.type == Type.LIST && baseNote.items.isNotEmpty()) {
-                    val initializedItems = remember(baseNote.items) { baseNote.items.init() }
-                    val forceShowFirstItem = config.maxItems < 1 && baseNote.title.isEmpty()
-                    val displayedItems =
-                        initializedItems.take(if (forceShowFirstItem) 1 else config.maxItems)
-
-                    if (displayedItems.isNotEmpty()) {
-                        if (titleText.isNotEmpty()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                        }
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            displayedItems.forEach { item ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                ) {
-                                    if (item.isChild) {
-                                        Spacer(modifier = Modifier.width(13.dp))
-                                    }
-                                    Icon(
-                                        imageVector =
-                                            if (item.checked) Icons.Default.CheckBox
-                                            else Icons.Default.CheckBoxOutlineBlank,
-                                        contentDescription = null,
-                                        tint = LocalContentColor.current,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                        if (titleText.isNotEmpty() || hasReminder) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                if (titleText.isNotEmpty()) {
                                     Text(
-                                        text = item.body,
-                                        fontSize = config.textSize.displayBodySize.sp,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = titleText,
+                                        fontSize = config.textSize.displayTitleSize.sp,
+                                        style = MaterialTheme.typography.titleMedium,
                                         color = LocalContentColor.current,
-                                        maxLines = 1,
+                                        maxLines = config.maxTitleLines,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+
+                                if (hasReminder) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    if (isGrid) {
+                                        ReminderIconBadge(
+                                            baseNote = baseNote,
+                                            onClick = onReminderClick,
+                                        )
+                                    } else {
+                                        ReminderChip(
+                                            baseNote = baseNote,
+                                            dateFormat = config.dateFormat,
+                                            timeFormat = config.timeFormat,
+                                            textSize = config.textSize,
+                                            onClick = onReminderClick,
+                                        )
+                                    }
                                 }
                             }
-                            if (initializedItems.size > displayedItems.size) {
+                        }
+
+                        // Body text for Note
+                        if (baseNote.type == Type.NOTE && baseNote.body.isNotEmpty()) {
+                            val showBody = config.maxLines >= 1 || baseNote.title.isEmpty()
+                            if (showBody) {
+                                if (titleText.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                                val annotatedBody =
+                                    remember(baseNote.body, baseNote.spans) {
+                                        baseNote.body.toAnnotatedString(baseNote.spans)
+                                    }
                                 Text(
-                                    text = "+${initializedItems.size - displayedItems.size}",
-                                    fontSize = config.textSize.displaySmallerSize.sp,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = annotatedBody,
+                                    fontSize = config.textSize.displayBodySize.sp,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = LocalContentColor.current,
-                                    modifier = Modifier.padding(top = 2.dp),
+                                    maxLines = if (config.maxLines >= 1) config.maxLines else 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
+
+                        // Checklist for List
+                        if (baseNote.type == Type.LIST && baseNote.items.isNotEmpty()) {
+                            val initializedItems =
+                                remember(baseNote.items) { baseNote.items.init() }
+                            val forceShowFirstItem = config.maxItems < 1 && baseNote.title.isEmpty()
+                            val displayedItems =
+                                initializedItems.take(
+                                    if (forceShowFirstItem) 1 else config.maxItems
+                                )
+
+                            if (displayedItems.isNotEmpty()) {
+                                if (titleText.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    displayedItems.forEach { item ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(vertical = 2.dp),
+                                        ) {
+                                            if (item.isChild) {
+                                                Spacer(modifier = Modifier.width(13.dp))
+                                            }
+                                            Icon(
+                                                imageVector =
+                                                    if (item.checked) Icons.Default.CheckBox
+                                                    else Icons.Default.CheckBoxOutlineBlank,
+                                                contentDescription = null,
+                                                tint = LocalContentColor.current,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = item.body,
+                                                fontSize = config.textSize.displayBodySize.sp,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = LocalContentColor.current,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (initializedItems.size > displayedItems.size) {
+                                        Text(
+                                            text =
+                                                "+${initializedItems.size - displayedItems.size}",
+                                            fontSize = config.textSize.displaySmallerSize.sp,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LocalContentColor.current,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Metadata Footnote
+                        val createdLabel = stringResource(Res.string.created_prefix)
+                        val modifiedLabel = stringResource(Res.string.modified_prefix)
+                        val (dateTimestamp, datePrefix) =
+                            when (config.sortBy) {
+                                NotesSortBy.CREATION_DATE -> Pair(baseNote.timestamp, createdLabel)
+                                NotesSortBy.MODIFIED_DATE ->
+                                    Pair(baseNote.modifiedTimestamp, modifiedLabel)
+                                else -> Pair(null, null)
+                            }
+
+                        val timestampText =
+                            if (
+                                dateTimestamp != null &&
+                                    (config.dateFormat != DateFormat.NONE ||
+                                        config.timeFormat != TimeFormat.NONE)
+                            ) {
+                                val formattedDate =
+                                    Date(dateTimestamp)
+                                        .formatDate(config.dateFormat, config.timeFormat)
+                                "$datePrefix $formattedDate".trim()
+                            } else null
+
+                        val labels = if (config.hideLabels) emptyList() else baseNote.labels
+                        val attachmentCount = baseNote.files.size + baseNote.audios.size
+
+                        val hasFootnote =
+                            attachmentCount > 0 || labels.isNotEmpty() || timestampText != null
+                        if (hasFootnote) {
+                            val hasContentAbove =
+                                titleText.isNotEmpty() ||
+                                    (baseNote.type == Type.NOTE &&
+                                        baseNote.body.isNotEmpty() &&
+                                        (config.maxLines >= 1 || baseNote.title.isEmpty())) ||
+                                    (baseNote.type == Type.LIST && baseNote.items.isNotEmpty())
+                            if (hasContentAbove) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                            }
+                            NoteFootnoteRow(
+                                attachmentCount = attachmentCount,
+                                labels = labels,
+                                timestampText = timestampText,
+                            )
+                        }
                     }
                 }
-
-                // Metadata Footnote
-                val (dateTimestamp, datePrefix) =
-                    when (config.sortBy) {
-                        NotesSortBy.CREATION_DATE -> Pair(baseNote.timestamp, "Created")
-                        NotesSortBy.MODIFIED_DATE -> Pair(baseNote.modifiedTimestamp, "Modified")
-                        else -> Pair(null, null)
-                    }
-
-                val timestampText =
-                    if (
-                        dateTimestamp != null &&
-                            (config.dateFormat != DateFormat.NONE ||
-                                config.timeFormat != TimeFormat.NONE)
-                    ) {
-                        val formattedDate =
-                            Date(dateTimestamp).formatDate(config.dateFormat, config.timeFormat)
-                        "$datePrefix $formattedDate".trim()
-                    } else null
-
-                val labels = if (config.hideLabels) emptyList() else baseNote.labels
-                val attachmentCount = baseNote.files.size + baseNote.audios.size
-
-                val hasFootnote =
-                    attachmentCount > 0 || labels.isNotEmpty() || timestampText != null
-                if (hasFootnote) {
-                    val hasContentAbove =
-                        titleText.isNotEmpty() ||
-                            (baseNote.type == Type.NOTE &&
-                                baseNote.body.isNotEmpty() &&
-                                (config.maxLines >= 1 || baseNote.title.isEmpty())) ||
-                            (baseNote.type == Type.LIST && baseNote.items.isNotEmpty())
-                    if (hasContentAbove) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                    NoteFootnoteRow(
-                        attachmentCount = attachmentCount,
-                        labels = labels,
-                        timestampText = timestampText,
+                if (showHoverCheckbox && onToggleSelect != null) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onToggleSelect() },
+                        modifier =
+                            Modifier.align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(24.dp)
+                                .testTag(TestTags.NOTE_CARD_SELECT_CHECKBOX)
+                                .clickableHoverIcon(),
                     )
                 }
             }
@@ -400,7 +471,7 @@ private fun ImagePreview(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "Can't load image",
+                            text = stringResource(Res.string.cant_load_image_short),
                             style = MaterialTheme.typography.bodyMedium,
                             color = LocalContentColor.current,
                         )
@@ -420,7 +491,7 @@ private fun ImagePreview(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Can't load image",
+                text = stringResource(Res.string.cant_load_image_short),
                 style = MaterialTheme.typography.bodyMedium,
                 color = LocalContentColor.current,
             )
@@ -429,12 +500,6 @@ private fun ImagePreview(
 }
 
 private fun BaseNote.hasNoContents() = body.isEmpty() && items.isEmpty()
-
-private fun BaseNote.getEmptyMessage() =
-    when (type) {
-        Type.NOTE -> "Empty note"
-        Type.LIST -> "Empty list"
-    }
 
 @Composable
 fun parseNoteColor(colorHex: String): Color {

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.dp
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
@@ -39,7 +40,8 @@ fun ActionIconButton(
         }
 
     Box(
-        modifier = modifier.size(48.dp).clip(CircleShape).then(clickModifier),
+        modifier =
+            modifier.size(48.dp).clip(CircleShape).clickableHoverIcon(enabled).then(clickModifier),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

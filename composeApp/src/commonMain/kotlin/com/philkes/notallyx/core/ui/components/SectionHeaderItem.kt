@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 
 /** Composable replacing recycler_header.xml layout. */
@@ -19,9 +20,12 @@ fun SectionHeaderItem(
     modifier: Modifier = Modifier,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
+    val startPadding = if (PlatformLayoutConfig.useCompactDesktopControls) 16.dp else 20.dp
     Row(
         modifier =
-            modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            modifier
+                .fillMaxWidth()
+                .padding(start = startPadding, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

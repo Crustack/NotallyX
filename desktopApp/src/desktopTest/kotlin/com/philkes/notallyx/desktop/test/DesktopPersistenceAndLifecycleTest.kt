@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -37,6 +38,8 @@ import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.desktop.DesktopAppLifecycle
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
 import com.philkes.notallyx.edit
+import com.philkes.notallyx.feature.settings.SettingsCategory
+import com.philkes.notallyx.grid
 import com.philkes.notallyx.labels
 import com.philkes.notallyx.make_list
 import com.philkes.notallyx.pin
@@ -69,7 +72,13 @@ class DesktopPersistenceAndLifecycleTest : DesktopComposeUiTestBase() {
             val bodyNode = onNodeWithTag(TestTags.NOTE_BODY_INPUT)
             bodyNode.performTextInput("BoldText Plain")
 
-            onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+            if (
+                onAllNodesWithTag(TestTags.EDITOR_TOP_FORMATTING_BAR)
+                    .fetchSemanticsNodes()
+                    .isEmpty()
+            ) {
+                onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+            }
             bodyNode.performTextInputSelection(TextRange(0, 8))
             onNodeWithContentDescriptionRes(Res.string.bold).performClick()
 
@@ -113,10 +122,15 @@ class DesktopPersistenceAndLifecycleTest : DesktopComposeUiTestBase() {
 
             // 4. Update Theme, Notes View, and Notes Sort via Settings route
             openDrawerAndNavigate(Res.string.settings)
-            onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performScrollTo().performClick()
+            val gridText = runBlocking {
+                org.jetbrains.compose.resources.getString(Res.string.grid)
+            }
+            onNode(hasAnyAncestor(hasTestTag(TestTags.SETTINGS_NOTES_VIEW)) and hasText(gridText))
+                .performScrollTo()
+                .performClick()
             onNodeWithTag(TestTags.SETTINGS_THEME).performScrollTo().performClick()
             onNodeWithTextRes(Res.string.super_dark).performClick()
-            onNodeWithTextRes(Res.string.save).performClick()
+            onNodeWithTag("SettingsCategory_${SettingsCategory.BEHAVIOR.name}").performClick()
             onNodeWithTag(TestTags.SETTINGS_SORTING).performScrollTo().performClick()
             onNodeWithTextRes(Res.string.title).performClick()
             onNodeWithTextRes(Res.string.ascending).performClick()

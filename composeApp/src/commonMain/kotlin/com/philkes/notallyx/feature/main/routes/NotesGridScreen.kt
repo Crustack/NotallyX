@@ -2,6 +2,7 @@ package com.philkes.notallyx.feature.main.routes
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,12 +10,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -27,9 +31,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.all
@@ -42,12 +54,17 @@ import com.philkes.notallyx.core.ui.components.BaseNoteCard
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
 import com.philkes.notallyx.core.ui.components.SampleNotes
 import com.philkes.notallyx.core.ui.components.SectionHeaderItem
+import com.philkes.notallyx.core.ui.platform.ContextualActionItem
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
+import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Header
 import com.philkes.notallyx.data.model.Item
+import com.philkes.notallyx.data.model.extensions.formatDate
 import com.philkes.notallyx.deleted
 import com.philkes.notallyx.elapsed
 import com.philkes.notallyx.empty_list
@@ -55,6 +72,8 @@ import com.philkes.notallyx.feature.main.routes.notes.NotesAction
 import com.philkes.notallyx.feature.main.routes.notes.NotesUiState
 import com.philkes.notallyx.feature.reminder.FilterOptions
 import com.philkes.notallyx.feature.reminder.ReminderRow
+import com.philkes.notallyx.no_matching_notes
+import com.philkes.notallyx.no_notes_yet
 import com.philkes.notallyx.note
 import com.philkes.notallyx.notebook
 import com.philkes.notallyx.notes
@@ -83,13 +102,31 @@ fun NotesGridScreen(
     backgroundDrawable: DrawableResource = Res.drawable.notebook,
     isLoading: Boolean = false,
     displayConfig: NoteCardDisplayConfig = NoteCardDisplayConfig(),
+    emptyStateText: String? = null,
+    searchFocusRequester: FocusRequester? = null,
+    onSearchEscape: (() -> Unit)? = null,
+    onSearchSubmit: (() -> Unit)? = null,
     onNoteClick: (BaseNote, Int) -> Unit = { _, _ -> },
     onNoteLongClick: (BaseNote, Int, List<Item>) -> Unit = { _, _, _ -> },
+    onNoteToggleSelect: ((BaseNote) -> Unit)? = null,
+    onNoteCtrlClick: ((BaseNote) -> Unit)? = null,
+    onNoteShiftClick: ((BaseNote) -> Unit)? = null,
+    noteContextMenuItems: ((BaseNote) -> List<ContextualActionItem>)? = null,
     onReminderClick: (BaseNote, Int) -> Unit = { _, _ -> },
 ) {
+    val gridState = rememberLazyStaggeredGridState()
+    val listState = rememberLazyListState()
+    val isSelectionMode = selectedNoteIds.isNotEmpty()
+
     Column(modifier = modifier.fillMaxSize()) {
         if (showSearchBar && onSearchKeywordChange != null) {
-            SearchBar(searchKeyword, onSearchKeywordChange)
+            SearchBar(
+                searchKeyword = searchKeyword,
+                onSearchKeywordChange = onSearchKeywordChange,
+                focusRequester = searchFocusRequester,
+                onEscape = onSearchEscape,
+                onSubmit = onSearchSubmit,
+            )
         }
 
         if (selectedFolder != null && onFolderSelected != null) {
@@ -153,107 +190,202 @@ fun NotesGridScreen(
                         modifier = Modifier.size(96.dp),
                     )
                     Text(
-                        text = if (searchKeyword.isBlank()) "No notes yet" else "No matching notes",
+                        text =
+                            if (searchKeyword.isBlank()) {
+                                emptyStateText ?: stringResource(Res.string.no_notes_yet)
+                            } else {
+                                stringResource(Res.string.no_matching_notes)
+                            },
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             } else if (isGrid) {
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Adaptive(minSize = 180.dp),
-                    modifier = Modifier.fillMaxSize().testTag(TestTags.NOTES_GRID),
-                    contentPadding = PaddingValues(4.dp),
-                ) {
-                    itemsIndexed(
-                        items = items,
-                        key = { index, item ->
-                            when (item) {
-                                is Header -> "header_${item.label}_$index"
-                                is BaseNote -> item.id
-                            }
-                        },
-                        span = { _, item ->
-                            if (item is Header) {
-                                StaggeredGridItemSpan.FullLine
-                            } else {
-                                StaggeredGridItemSpan.SingleLane
-                            }
-                        },
-                        contentType = { _, item ->
-                            when (item) {
-                                is Header -> "header"
-                                is BaseNote -> "note"
-                            }
-                        },
-                    ) { index, item ->
-                        when (item) {
-                            is Header -> {
-                                SectionHeaderItem(title = item.label)
-                            }
-                            is BaseNote -> {
-                                val isSelected = selectedNoteIds.contains(item.id)
-                                BaseNoteCard(
-                                    baseNote = item,
-                                    isGrid = true,
-                                    config = displayConfig,
-                                    imageRoot = imageRoot,
-                                    isSelected = isSelected,
-                                    onClick = { onNoteClick(item, index) },
-                                    onLongClick = { onNoteLongClick(item, index, items) },
-                                    onReminderClick = { onReminderClick(item, index) },
-                                    modifier = Modifier.testTag(TestTags.NOTE_CARD),
-                                )
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val columns =
+                        if (PlatformLayoutConfig.maxGridColumns < Int.MAX_VALUE) {
+                            val calculated =
+                                (maxWidth / PlatformLayoutConfig.minGridCardWidth)
+                                    .toInt()
+                                    .coerceIn(1, PlatformLayoutConfig.maxGridColumns)
+                            StaggeredGridCells.Fixed(calculated)
+                        } else {
+                            StaggeredGridCells.Adaptive(
+                                minSize = PlatformLayoutConfig.minGridCardWidth
+                            )
+                        }
+                    PlatformVerticalScrollContainer(
+                        staggeredGridState = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        LazyVerticalStaggeredGrid(
+                            state = gridState,
+                            columns = columns,
+                            modifier = Modifier.fillMaxSize().testTag(TestTags.NOTES_GRID),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 4.dp,
+                                    top = 4.dp,
+                                    end =
+                                        if (PlatformLayoutConfig.useCompactDesktopControls) 12.dp
+                                        else 4.dp,
+                                    bottom = 8.dp,
+                                ),
+                        ) {
+                            itemsIndexed(
+                                items = items,
+                                key = { index, item ->
+                                    when (item) {
+                                        is Header -> "header_${item.label}_$index"
+                                        is BaseNote -> item.id
+                                    }
+                                },
+                                span = { _, item ->
+                                    if (item is Header) {
+                                        StaggeredGridItemSpan.FullLine
+                                    } else {
+                                        StaggeredGridItemSpan.SingleLane
+                                    }
+                                },
+                                contentType = { _, item ->
+                                    when (item) {
+                                        is Header -> "header"
+                                        is BaseNote -> "note"
+                                    }
+                                },
+                            ) { index, item ->
+                                when (item) {
+                                    is Header -> {
+                                        SectionHeaderItem(title = item.label)
+                                    }
+                                    is BaseNote -> {
+                                        val isSelected = selectedNoteIds.contains(item.id)
+                                        BaseNoteCard(
+                                            baseNote = item,
+                                            isGrid = true,
+                                            config = displayConfig,
+                                            imageRoot = imageRoot,
+                                            isSelected = isSelected,
+                                            isSelectionMode = isSelectionMode,
+                                            onClick = { onNoteClick(item, index) },
+                                            onLongClick = { onNoteLongClick(item, index, items) },
+                                            onToggleSelect =
+                                                onNoteToggleSelect?.let { { it(item) } },
+                                            onCtrlClick = onNoteCtrlClick?.let { { it(item) } },
+                                            onShiftClick = onNoteShiftClick?.let { { it(item) } },
+                                            contextMenuItems =
+                                                noteContextMenuItems?.invoke(item) ?: emptyList(),
+                                            onReminderClick = { onReminderClick(item, index) },
+                                            modifier = Modifier.testTag(TestTags.NOTE_CARD),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().testTag(TestTags.NOTES_GRID),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                val maxListWidth = PlatformLayoutConfig.maxOverviewListWidth
+                PlatformVerticalScrollContainer(
+                    listState = listState,
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(
-                        items = items,
-                        key = { index, item ->
-                            when (item) {
-                                is Header -> "header_${item.label}_$index"
-                                is BaseNote -> item.id
-                            }
-                        },
-                        contentType = { _, item ->
-                            when (item) {
-                                is Header -> "header"
-                                is BaseNote -> "note"
-                            }
-                        },
-                    ) { index, item ->
-                        when (item) {
-                            is Header -> {
-                                SectionHeaderItem(title = item.label)
-                            }
-                            is BaseNote -> {
-                                val isSelected = selectedNoteIds.contains(item.id)
-                                if (selectedFilterOption != null) {
-                                    ReminderRow(
-                                        title =
-                                            item.title.ifEmpty { stringResource(Res.string.note) },
-                                        nextNotificationText = "",
-                                        remindersCountText = item.reminders.size.toString(),
-                                        onClick = { onReminderClick(item, index) },
-                                        onOpenNote = { onNoteClick(item, index) },
-                                    )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().testTag(TestTags.NOTES_GRID),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        contentPadding =
+                            PaddingValues(
+                                start = 4.dp,
+                                top = 8.dp,
+                                end =
+                                    if (PlatformLayoutConfig.useCompactDesktopControls) 12.dp
+                                    else 4.dp,
+                                bottom = 8.dp,
+                            ),
+                    ) {
+                        itemsIndexed(
+                            items = items,
+                            key = { index, item ->
+                                when (item) {
+                                    is Header -> "header_${item.label}_$index"
+                                    is BaseNote -> item.id
+                                }
+                            },
+                            contentType = { _, item ->
+                                when (item) {
+                                    is Header -> "header"
+                                    is BaseNote -> "note"
+                                }
+                            },
+                        ) { index, item ->
+                            val itemContainerModifier =
+                                if (maxListWidth != Dp.Unspecified) {
+                                    Modifier.widthIn(max = maxListWidth).fillMaxWidth()
                                 } else {
-                                    BaseNoteCard(
-                                        baseNote = item,
-                                        isGrid = false,
-                                        config = displayConfig,
-                                        imageRoot = imageRoot,
-                                        isSelected = isSelected,
-                                        onClick = { onNoteClick(item, index) },
-                                        onLongClick = { onNoteLongClick(item, index, items) },
-                                        onReminderClick = { onReminderClick(item, index) },
-                                        modifier = Modifier.testTag(TestTags.NOTE_CARD),
-                                    )
+                                    Modifier.fillMaxWidth()
+                                }
+                            Box(modifier = itemContainerModifier) {
+                                when (item) {
+                                    is Header -> {
+                                        SectionHeaderItem(title = item.label)
+                                    }
+                                    is BaseNote -> {
+                                        val isSelected = selectedNoteIds.contains(item.id)
+                                        if (selectedFilterOption != null) {
+                                            val now = System.currentTimeMillis()
+                                            val nextDate =
+                                                item.reminders
+                                                    .map { it.dateTime }
+                                                    .filter { it.time >= now }
+                                                    .minOrNull()
+                                                    ?: item.reminders
+                                                        .map { it.dateTime }
+                                                        .maxOrNull()
+                                            val nextText =
+                                                nextDate?.formatDate(
+                                                    displayConfig.dateFormat.takeUnless {
+                                                        it == DateFormat.NONE
+                                                    } ?: DateFormat.DD_MM_YY_GER,
+                                                    displayConfig.timeFormat.takeUnless {
+                                                        it == TimeFormat.NONE
+                                                    } ?: TimeFormat.TWENTY_FOUR_H,
+                                                ) ?: ""
+                                            ReminderRow(
+                                                title =
+                                                    item.title.ifEmpty {
+                                                        stringResource(Res.string.note)
+                                                    },
+                                                nextNotificationText = nextText,
+                                                remindersCountText = item.reminders.size.toString(),
+                                                onClick = { onReminderClick(item, index) },
+                                                onOpenNote = { onNoteClick(item, index) },
+                                            )
+                                        } else {
+                                            BaseNoteCard(
+                                                baseNote = item,
+                                                isGrid = false,
+                                                config = displayConfig,
+                                                imageRoot = imageRoot,
+                                                isSelected = isSelected,
+                                                isSelectionMode = isSelectionMode,
+                                                onClick = { onNoteClick(item, index) },
+                                                onLongClick = {
+                                                    onNoteLongClick(item, index, items)
+                                                },
+                                                onToggleSelect =
+                                                    onNoteToggleSelect?.let { { it(item) } },
+                                                onCtrlClick = onNoteCtrlClick?.let { { it(item) } },
+                                                onShiftClick =
+                                                    onNoteShiftClick?.let { { it(item) } },
+                                                contextMenuItems =
+                                                    noteContextMenuItems?.invoke(item)
+                                                        ?: emptyList(),
+                                                onReminderClick = { onReminderClick(item, index) },
+                                                modifier = Modifier.testTag(TestTags.NOTE_CARD),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -292,6 +424,9 @@ fun NotesGridScreen(
 private fun SearchBar(
     searchKeyword: String,
     onSearchKeywordChange: (String) -> Unit,
+    focusRequester: FocusRequester? = null,
+    onEscape: (() -> Unit)? = null,
+    onSubmit: (() -> Unit)? = null,
 ) {
     OutlinedTextField(
         value = searchKeyword,
@@ -299,6 +434,31 @@ private fun SearchBar(
         modifier =
             Modifier.fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp)
+                .then(
+                    if (focusRequester != null) Modifier.focusRequester(focusRequester)
+                    else Modifier
+                )
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.Escape -> {
+                            if (searchKeyword.isNotEmpty()) {
+                                onSearchKeywordChange("")
+                                true
+                            } else if (onEscape != null) {
+                                onEscape()
+                                true
+                            } else false
+                        }
+                        Key.Enter -> {
+                            if (onSubmit != null) {
+                                onSubmit()
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                }
                 .testTag(TestTags.SEARCH_INPUT),
         placeholder = { Text(text = stringResource(Res.string.search)) },
         leadingIcon = {
@@ -313,7 +473,7 @@ private fun SearchBar(
             if (searchKeyword.isNotEmpty()) {
                 IconButton(
                     onClick = { onSearchKeywordChange("") },
-                    modifier = Modifier.testTag(TestTags.SEARCH_CLEAR_BUTTON),
+                    modifier = Modifier.testTag(TestTags.SEARCH_CLEAR_BUTTON).clickableHoverIcon(),
                 ) {
                     Icon(
                         painter = painterResource(Res.drawable.close),

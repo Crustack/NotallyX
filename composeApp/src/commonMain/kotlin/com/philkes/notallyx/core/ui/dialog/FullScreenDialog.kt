@@ -17,24 +17,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
+import com.philkes.notallyx.core.ui.platform.PlatformModalSheetDialog
+import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
 
 @Composable
 internal fun FullScreenDialog(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER")
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     title: @Composable (RowScope.() -> Unit)? = null,
     buttons: @Composable (RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Dialog(
+    PlatformModalSheetDialog(
         onDismissRequest = onDismissRequest,
-        properties = properties,
+        modifier = modifier,
     ) {
         FullScreenDialogContent(
-            modifier = modifier,
             title = title,
             buttons = buttons,
             content = content,
@@ -49,37 +51,72 @@ internal fun FullScreenDialogContent(
     buttons: @Composable (RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier =
-                Modifier.fillMaxSize()
-                    .safeDrawingPadding()
-                    .padding(horizontal = 12.dp, vertical = 16.dp)
-        ) {
+    val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
+    val scrollState = rememberScrollState()
+
+    if (isDesktop) {
+        Column(modifier = modifier.fillMaxWidth().padding(20.dp)) {
             if (title != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                     content = title,
                 )
             }
 
-            Column(
-                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                content = content,
-            )
+            PlatformVerticalScrollContainer(
+                scrollState = scrollState,
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().verticalScroll(scrollState),
+                    content = content,
+                )
+            }
 
             if (buttons != null) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                     content = buttons,
                 )
+            }
+        }
+    } else {
+        Surface(
+            modifier = modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier =
+                    Modifier.fillMaxSize()
+                        .safeDrawingPadding()
+                        .padding(horizontal = 12.dp, vertical = 16.dp)
+            ) {
+                if (title != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = title,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f).verticalScroll(scrollState),
+                    content = content,
+                )
+
+                if (buttons != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = buttons,
+                    )
+                }
             }
         }
     }

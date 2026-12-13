@@ -2,6 +2,7 @@ package com.philkes.notallyx.core.ui.components
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -14,6 +15,7 @@ import com.philkes.notallyx.feature.editor.bottomsheet.ActionItem
 import com.philkes.notallyx.feature.reminder.NoteRemindersScreen
 import com.philkes.notallyx.feature.reminder.NoteRemindersUiState
 import com.philkes.notallyx.feature.settings.SettingsAction
+import com.philkes.notallyx.feature.settings.SettingsCategory
 import com.philkes.notallyx.feature.settings.SettingsScreen
 import com.philkes.notallyx.feature.settings.SettingsUiState
 import com.philkes.notallyx.feature.sync.SyncSettingsAction
@@ -52,8 +54,21 @@ class DocsHelpButtonTest : CommonComposeUiTestBase() {
             }
         }
 
+        fun selectCategoryIfTwoPane(category: SettingsCategory) {
+            if (
+                onAllNodesWithTag(TestTags.SETTINGS_CATEGORY_LIST)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            ) {
+                onNodeWithTag("SettingsCategory_${category.name}").performClick()
+            }
+        }
+
+        selectCategoryIfTwoPane(SettingsCategory.SYNCHRONIZATION)
         onNodeWithTag(TestTags.SETTINGS_SYNC_HELP_BUTTON).performScrollTo().performClick()
+        selectCategoryIfTwoPane(SettingsCategory.BACKUP)
         onNodeWithTag(TestTags.SETTINGS_BACKUP_HELP_BUTTON).performScrollTo().performClick()
+        selectCategoryIfTwoPane(SettingsCategory.SECURITY)
         onNodeWithTag(TestTags.SETTINGS_SECURITY_HELP_BUTTON).performScrollTo().performClick()
 
         assertEquals(

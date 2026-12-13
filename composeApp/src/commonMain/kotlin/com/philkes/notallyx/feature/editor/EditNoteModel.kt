@@ -119,6 +119,8 @@ sealed interface EditNoteAction {
 
     data object BackClicked : EditNoteAction
 
+    data object SaveRequested : EditNoteAction
+
     data object DismissDialog : EditNoteAction
 
     data class DismissBottomSheet(val sheet: EditorBottomSheetState? = null) : EditNoteAction

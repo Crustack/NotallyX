@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -30,14 +32,22 @@ import com.philkes.notallyx.Res
 import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
 import com.philkes.notallyx.core.ui.platform.DocsLinks
+import com.philkes.notallyx.core.ui.platform.PlatformTooltip
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
-import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.extensions.hasAnyUpcomingNotifications
+import com.philkes.notallyx.feature.main.routes.NotesGridScreen
 import com.philkes.notallyx.feature.main.sorting.compareLastNotification
 import com.philkes.notallyx.feature.main.sorting.compareNextNotification
+import com.philkes.notallyx.grid
+import com.philkes.notallyx.list
+import com.philkes.notallyx.menu
+import com.philkes.notallyx.no_reminders_yet
+import com.philkes.notallyx.notifications
 import com.philkes.notallyx.reminders
+import java.io.File
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,13 +58,17 @@ fun RemindersRoute(
     onOpenList: (Long) -> Unit,
     modifier: Modifier = Modifier,
     displayConfig: NoteCardDisplayConfig = NoteCardDisplayConfig(),
+    isGrid: Boolean = false,
+    onToggleGrid: ((Boolean) -> Unit)? = null,
+    imageRoot: File? = null,
+    showNavigationIcon: Boolean = true,
     onOpenDrawer: () -> Unit = {},
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
-    val notes by noteDao.getByFolder(Folder.NOTES).collectAsState(initial = emptyList())
+    val reminderNotes by
+        remember(noteDao) { noteDao.getAllWithReminders() }.collectAsState(initial = emptyList())
     var filterMode by remember { mutableStateOf(FilterOptions.UPCOMING) }
-
-    val reminderNotes = remember(notes) { notes.filter { it.reminders.isNotEmpty() } }
+    var localIsGrid by remember(isGrid) { mutableStateOf(isGrid) }
 
     val filteredItems =
         remember(reminderNotes, filterMode) {
@@ -77,16 +91,6 @@ fun RemindersRoute(
             }
         }
 
-    val state =
-        RemindersUiState(
-            items = filteredItems,
-            filterMode = filterMode,
-            isGrid = true,
-            displayConfig = displayConfig,
-            canScheduleExactAlarms = true,
-            isNotificationPermissionGranted = true,
-        )
-
     Scaffold(
         modifier = modifier.fillMaxSize().testTag(TestTags.NAV_REMINDERS),
         topBar = {
@@ -96,13 +100,21 @@ fun RemindersRoute(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(end = 16.dp),
                     ) {
-                        IconButton(
-                            onClick = onOpenDrawer,
-                            modifier = Modifier.testTag(TestTags.NAVIGATION),
-                        ) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menu")
+                        if (showNavigationIcon) {
+                            PlatformTooltip(text = stringResource(Res.string.menu)) {
+                                IconButton(
+                                    onClick = onOpenDrawer,
+                                    modifier =
+                                        Modifier.testTag(TestTags.NAVIGATION).clickableHoverIcon(),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Menu,
+                                        contentDescription = stringResource(Res.string.menu),
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(Res.string.reminders),
                             style = MaterialTheme.typography.titleLarge,
@@ -110,6 +122,25 @@ fun RemindersRoute(
                     }
                 },
                 actions = {
+                    val viewDesc =
+                        stringResource(if (localIsGrid) Res.string.list else Res.string.grid)
+                    PlatformTooltip(text = viewDesc) {
+                        IconButton(
+                            onClick = {
+                                val next = !localIsGrid
+                                localIsGrid = next
+                                onToggleGrid?.invoke(next)
+                            },
+                            modifier = Modifier.clickableHoverIcon(),
+                        ) {
+                            Icon(
+                                imageVector =
+                                    if (localIsGrid) Icons.AutoMirrored.Filled.ViewList
+                                    else Icons.Default.GridView,
+                                contentDescription = viewDesc,
+                            )
+                        }
+                    }
                     onOpenUrl?.let { open ->
                         DocsHelpButton(onClick = { open(DocsLinks.reminders) })
                     }
@@ -122,19 +153,27 @@ fun RemindersRoute(
         },
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            RemindersScreen(
-                state = state,
-                onAction = { action ->
-                    when (action) {
-                        is RemindersAction.FilterOptionSelected -> filterMode = action.filterOption
-                        is RemindersAction.NoteClicked -> {
-                            if (action.note.type == Type.LIST) {
-                                onOpenList(action.note.id)
-                            } else {
-                                onOpenNote(action.note.id)
-                            }
-                        }
-                        else -> {}
+            NotesGridScreen(
+                items = filteredItems,
+                isGrid = localIsGrid,
+                imageRoot = imageRoot,
+                displayConfig = displayConfig,
+                backgroundDrawable = Res.drawable.notifications,
+                emptyStateText = stringResource(Res.string.no_reminders_yet),
+                selectedFilterOption = filterMode,
+                onFilterOptionSelected = { filterMode = it },
+                onNoteClick = { note, _ ->
+                    if (note.type == Type.LIST) {
+                        onOpenList(note.id)
+                    } else {
+                        onOpenNote(note.id)
+                    }
+                },
+                onReminderClick = { note, _ ->
+                    if (note.type == Type.LIST) {
+                        onOpenList(note.id)
+                    } else {
+                        onOpenNote(note.id)
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

@@ -33,7 +33,7 @@ class DesktopOsIntegrationTest : DesktopComposeUiTestBase() {
             onNodeWithTag(TestTags.NOTE_TITLE_INPUT).performTextInput("Shortcut Note")
             onNodeWithTag(TestTags.NOTE_BODY_INPUT).performTextInput("Saved with shortcut")
 
-            // 2. Ctrl+S: Saves active note and closes editor
+            // 2. Ctrl+S: Flushes save in place (keeps editor open on desktop)
             onNodeWithTag(TestTags.NOTE_BODY_INPUT).performKeyInput {
                 withKeyDown(Key.CtrlLeft) { pressKey(Key.S) }
             }
@@ -41,11 +41,7 @@ class DesktopOsIntegrationTest : DesktopComposeUiTestBase() {
             waitUntil(timeoutMillis = 5_000) {
                 runBlocking { noteDao.getByFolder(Folder.NOTES).first().isNotEmpty() }
             }
-            waitUntil(timeoutMillis = 5_000) {
-                runCatching { onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertDoesNotExist() }
-                    .isSuccess
-            }
-            onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertDoesNotExist()
+            onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertIsDisplayed()
 
             runBlocking {
                 val notes = noteDao.getByFolder(Folder.NOTES).first()
@@ -54,13 +50,8 @@ class DesktopOsIntegrationTest : DesktopComposeUiTestBase() {
                 assertEquals("Saved with shortcut", note?.body)
             }
 
-            onNodeWithText("Shortcut Note", useUnmergedTree = true).assertIsDisplayed()
-
-            // 3. Open saved note and press Escape -> editor MUST actually close
-            onNodeWithText("Shortcut Note", useUnmergedTree = true).performClick()
-            onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertIsDisplayed()
-
-            onRoot().performKeyInput { pressKey(Key.Escape) }
+            // 3. Escape closes editor back to overview
+            onNodeWithTag(TestTags.NOTE_BODY_INPUT).performKeyInput { pressKey(Key.Escape) }
 
             waitUntil(timeoutMillis = 5_000) {
                 runCatching { onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertDoesNotExist() }
@@ -68,6 +59,7 @@ class DesktopOsIntegrationTest : DesktopComposeUiTestBase() {
             }
             onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertDoesNotExist()
             onNodeWithTag(TestTags.NAV_NOTES).assertIsDisplayed()
+            onNodeWithText("Shortcut Note", useUnmergedTree = true).assertIsDisplayed()
         }
 
     @Test
@@ -76,7 +68,7 @@ class DesktopOsIntegrationTest : DesktopComposeUiTestBase() {
 
         onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertIsDisplayed()
 
-        onRoot().performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(TestTags.NOTE_TITLE_INPUT).performKeyInput { pressKey(Key.Escape) }
 
         waitUntil(timeoutMillis = 5_000) {
             runCatching { onNodeWithTag(TestTags.NOTE_TITLE_INPUT).assertDoesNotExist() }.isSuccess
@@ -86,16 +78,17 @@ class DesktopOsIntegrationTest : DesktopComposeUiTestBase() {
     }
 
     @Test
-    fun keyboardShortcut_escapeClosesOpenNavigationDrawer() = runDesktopAppTest {
-        onNodeWithTag(TestTags.NAVIGATION).performClick()
-        onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
+    fun keyboardShortcut_escapeClosesOpenNavigationDrawer() =
+        runDesktopAppTest(width = 680, height = 640) {
+            onNodeWithTag(TestTags.NAVIGATION).performClick()
+            onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
 
-        onRoot().performKeyInput { pressKey(Key.Escape) }
+            onRoot().performKeyInput { pressKey(Key.Escape) }
 
-        waitUntil(timeoutMillis = 5_000) {
-            runCatching { onNodeWithTag(TestTags.NAV_DRAWER).assertIsNotDisplayed() }.isSuccess
+            waitUntil(timeoutMillis = 5_000) {
+                runCatching { onNodeWithTag(TestTags.NAV_DRAWER).assertIsNotDisplayed() }.isSuccess
+            }
+            onNodeWithTag(TestTags.NAV_DRAWER).assertIsNotDisplayed()
+            onNodeWithTag(TestTags.NAV_NOTES).assertIsDisplayed()
         }
-        onNodeWithTag(TestTags.NAV_DRAWER).assertIsNotDisplayed()
-        onNodeWithTag(TestTags.NAV_NOTES).assertIsDisplayed()
-    }
 }

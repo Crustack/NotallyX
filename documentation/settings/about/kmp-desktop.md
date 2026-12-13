@@ -47,6 +47,25 @@ Android hardware/OS capabilities remain cleanly confined to Android targets:
 - **Home Screen Widgets**: Jetpack Glance widgets reside strictly in `:app`.
 - **Static Import Invariant**: Desktop and common source sets (`desktopApp/`, `shared/src/desktopMain/`, `composeApp/src/desktopMain/`, `composeApp/src/commonMain/`) maintain zero `android.*` imports.
 
+## Desktop UX & Keyboard Shortcuts
+
+NotallyX Desktop adapts shared Compose Multiplatform screens to desktop ergonomics via platform `expect`/`actual` layout primitives while keeping Android views untouched:
+
+- **Adaptive 2/3-Pane Layout**: Persistent collapsible left sidebar (`>= 900.dp`) with live user labels and quick note/list creation, resizable list/detail split divider (`28%–62%`), and persisted window geometry across restarts.
+- **Desktop Editors**: Unified compact top toolbar with docked formatting and in-note find bars, bounded `760.dp` reading column with native scrollbars, coalescing Undo/Redo history (`maxSize = 500`), checklist `Tab`/`Shift+Tab` indenting, and `Ctrl/Cmd+Click` direct link opening.
+- **Multi-Select & Context Menus**: Hover-reveal card checkboxes, `Ctrl/Cmd+Click`, `Shift+Click` range selection, `Ctrl/Cmd+A`, and right-click context menus across all folders and labels.
+- **Two-Pane Categorized Settings**: Left category navigation with inline switches, segmented buttons, dropdowns, always-visible slider values, and platform-filtered options.
+
+| Shortcut (Linux / Windows) | Shortcut (macOS) | Action |
+|---|---|---|
+| `Ctrl+N` / `Ctrl+Shift+N` | `⌘N` / `⇧⌘N` | New text note / New checklist |
+| `Ctrl+S` | `⌘S` | Save current note in place |
+| `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | `⌘Z` / `⇧⌘Z` | Undo / Redo |
+| `Ctrl+F` / `Ctrl+K` | `⌘F` / `⌘K` | Find in note / Focus overview search |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+Shift+X` / `Ctrl+E` / `Ctrl+K` | `⌘B` / `⌘I` / `⇧⌘X` / `⌘E` / `⌘K` | Bold / Italic / Strikethrough / Monospace / Link |
+| `Ctrl+\` / `Ctrl+,` | `⌘\` / `⌘,` | Toggle sidebar / Open Settings |
+| `Ctrl+A` / `Delete` / `Esc` | `⌘A` / `Delete` / `Esc` | Select all / Delete selected / Close overlay or pane |
+
 ## Developer Commands
 
 ```bash

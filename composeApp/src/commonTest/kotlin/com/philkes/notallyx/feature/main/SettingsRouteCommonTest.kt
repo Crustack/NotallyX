@@ -3,6 +3,10 @@ package com.philkes.notallyx.feature.main
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -16,6 +20,7 @@ import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.preference.SortDirection
 import com.philkes.notallyx.core.preference.Theme
 import com.philkes.notallyx.core.preference.TimeFormat
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.dark
@@ -23,6 +28,7 @@ import com.philkes.notallyx.date
 import com.philkes.notallyx.date_format
 import com.philkes.notallyx.date_format_overview
 import com.philkes.notallyx.feature.settings.PreferencesUiModel
+import com.philkes.notallyx.feature.settings.SettingsCategory
 import com.philkes.notallyx.feature.settings.SettingsRoute
 import com.philkes.notallyx.grid
 import com.philkes.notallyx.images_hidden_in_overview_title
@@ -36,6 +42,8 @@ import com.philkes.notallyx.theme
 import com.philkes.notallyx.theme_use_dynamic_colors
 import com.philkes.notallyx.time
 import com.philkes.notallyx.title
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -63,15 +71,27 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
         onNodeWithTag(TestTags.SETTINGS_THEME).assertIsDisplayed()
         onNodeWithTextRes(Res.string.list).assertIsDisplayed()
 
-        // Toggle notes view from LIST to GRID
-        onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performClick()
-        assertEquals(NotesView.GRID, updatedPrefs?.notesView)
-        onNodeWithTextRes(Res.string.grid).assertIsDisplayed()
+        if (PlatformLayoutConfig.useCompactDesktopControls) {
+            val gridText = runBlocking { getString(Res.string.grid) }
+            val listText = runBlocking { getString(Res.string.list) }
+            onNode(hasAnyAncestor(hasTestTag(TestTags.SETTINGS_NOTES_VIEW)) and hasText(gridText))
+                .performClick()
+            assertEquals(NotesView.GRID, updatedPrefs?.notesView)
 
-        // Toggle notes view back from GRID to LIST
-        onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performClick()
-        assertEquals(NotesView.LIST, updatedPrefs?.notesView)
-        onNodeWithTextRes(Res.string.list).assertIsDisplayed()
+            onNode(hasAnyAncestor(hasTestTag(TestTags.SETTINGS_NOTES_VIEW)) and hasText(listText))
+                .performClick()
+            assertEquals(NotesView.LIST, updatedPrefs?.notesView)
+        } else {
+            // Toggle notes view from LIST to GRID
+            onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performClick()
+            assertEquals(NotesView.GRID, updatedPrefs?.notesView)
+            onNodeWithTextRes(Res.string.grid).assertIsDisplayed()
+
+            // Toggle notes view back from GRID to LIST
+            onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performClick()
+            assertEquals(NotesView.LIST, updatedPrefs?.notesView)
+            onNodeWithTextRes(Res.string.list).assertIsDisplayed()
+        }
     }
 
     @Test
@@ -90,18 +110,25 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
-        onNodeWithTag(TestTags.SETTINGS_THEME).performClick()
-        onAllNodesWithTextRes(Res.string.theme).assertCountEquals(2)
-        onNodeWithTextRes(Res.string.theme_use_dynamic_colors).assertIsDisplayed()
+        if (PlatformLayoutConfig.useCompactDesktopControls) {
+            onNodeWithTag(TestTags.SETTINGS_THEME).performClick()
+            onNodeWithTextRes(Res.string.dark).performClick()
+            assertEquals(Theme.DARK, updatedPrefs?.theme)
+            onNodeWithTextRes(Res.string.dark).assertIsDisplayed()
+        } else {
+            onNodeWithTag(TestTags.SETTINGS_THEME).performClick()
+            onAllNodesWithTextRes(Res.string.theme).assertCountEquals(2)
+            onNodeWithTextRes(Res.string.theme_use_dynamic_colors).assertIsDisplayed()
 
-        onNodeWithTextRes(Res.string.dark).performClick()
-        onNodeWithTag(TestTags.SETTINGS_THEME_DYNAMIC_COLORS).performClick()
-        onNodeWithTextRes(Res.string.save).performClick()
+            onNodeWithTextRes(Res.string.dark).performClick()
+            onNodeWithTag(TestTags.SETTINGS_THEME_DYNAMIC_COLORS).performClick()
+            onNodeWithTextRes(Res.string.save).performClick()
 
-        onNodeWithTextRes(Res.string.theme_use_dynamic_colors).assertDoesNotExist()
-        assertEquals(Theme.DARK, updatedPrefs?.theme)
-        assertEquals(true, updatedPrefs?.useDynamicColors)
-        onNodeWithTextRes(Res.string.dark).assertIsDisplayed()
+            onNodeWithTextRes(Res.string.theme_use_dynamic_colors).assertDoesNotExist()
+            assertEquals(Theme.DARK, updatedPrefs?.theme)
+            assertEquals(true, updatedPrefs?.useDynamicColors)
+            onNodeWithTextRes(Res.string.dark).assertIsDisplayed()
+        }
     }
 
     @Test
@@ -122,6 +149,9 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        if (onAllNodesWithTag(TestTags.SETTINGS_CATEGORY_LIST).fetchSemanticsNodes().isNotEmpty()) {
+            onNodeWithTag("SettingsCategory_${SettingsCategory.BEHAVIOR.name}").performClick()
+        }
         onNodeWithTag(TestTags.SETTINGS_SORTING).performScrollTo().performClick()
         onAllNodesWithTextRes(Res.string.notes_sorted_by).assertCountEquals(2)
         onNodeWithTextRes(Res.string.modified_date).assertIsDisplayed()
@@ -154,6 +184,10 @@ class SettingsRouteCommonTest : CommonComposeUiTestBase() {
             }
         }
 
+        if (onAllNodesWithTag(TestTags.SETTINGS_CATEGORY_LIST).fetchSemanticsNodes().isNotEmpty()) {
+            onNodeWithTag("SettingsCategory_${SettingsCategory.CONTENT_DENSITY.name}")
+                .performClick()
+        }
         onNodeWithTextRes(Res.string.labels_hidden_in_overview_title)
             .performScrollTo()
             .assertIsDisplayed()

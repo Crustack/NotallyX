@@ -36,6 +36,7 @@ object TestTags {
     const val NAV_SETTINGS = "NavSettings"
     const val NAV_REMINDERS = "NavReminders"
     const val NAV_UNLABELED = "NavUnlabeled"
+    const val NAV_DISPLAY_LABEL = "NavDisplayLabel"
 
     // Search
     const val SEARCH_INPUT = "SearchInput"
@@ -112,4 +113,16 @@ object TestTags {
     const val SETTINGS_SYNC_HELP_BUTTON = "SettingsSyncHelpButton"
     const val SETTINGS_BACKUP_HELP_BUTTON = "SettingsBackupHelpButton"
     const val SETTINGS_SECURITY_HELP_BUTTON = "SettingsSecurityHelpButton"
+
+    // Desktop-Native Shell, Editor, Overview & Settings
+    const val DESKTOP_SIDEBAR_TOGGLE = "DesktopSidebarToggle"
+    const val SPLIT_PANE_DIVIDER = "SplitPaneDivider"
+    const val DESKTOP_CREATE_NOTE_BUTTON = "DesktopCreateNoteButton"
+    const val DESKTOP_CREATE_LIST_BUTTON = "DesktopCreateListButton"
+    const val NOTE_CARD_SELECT_CHECKBOX = "NoteCardSelectCheckbox"
+    const val EDITOR_TOP_FORMATTING_BAR = "EditorTopFormattingBar"
+    const val SETTINGS_CATEGORY_LIST = "SettingsCategoryList"
+    const val SETTINGS_DETAIL_PANE = "SettingsDetailPane"
+    const val IN_NOTE_SEARCH_INPUT = "InNoteSearchInput"
+    const val IN_NOTE_SEARCH_CLEAR = "InNoteSearchClear"
 }

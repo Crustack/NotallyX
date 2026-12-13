@@ -1,5 +1,6 @@
 package com.philkes.notallyx.feature.editor.screens
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -15,6 +16,8 @@ internal class SearchHighlightVisualTransformation(
     private val selectedIndex: Int,
     private val highlightColor: Color = Color(0xFFFFF59D),
     private val selectedHighlightColor: Color = Color(0xFFFFC107),
+    private val highlightTextColor: Color = Color.Unspecified,
+    private val selectedTextColor: Color = Color.Unspecified,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         if (query.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
@@ -25,9 +28,11 @@ internal class SearchHighlightVisualTransformation(
 
         val builder = AnnotatedString.Builder(text)
         occurrences.forEachIndexed { index, (start, end) ->
-            val color = if (index == selectedIndex) selectedHighlightColor else highlightColor
+            val isSelected = index == selectedIndex
+            val bgColor = if (isSelected) selectedHighlightColor else highlightColor
+            val fgColor = if (isSelected) selectedTextColor else highlightTextColor
             builder.addStyle(
-                style = SpanStyle(background = color),
+                style = SpanStyle(background = bgColor, color = fgColor),
                 start = start,
                 end = end,
             )
@@ -37,6 +42,24 @@ internal class SearchHighlightVisualTransformation(
 }
 
 @Composable
+internal fun rememberSearchHighlightColors(): SearchHighlightColors {
+    val scheme = MaterialTheme.colorScheme
+    return SearchHighlightColors(
+        highlightBg = scheme.tertiaryContainer,
+        highlightFg = scheme.onTertiaryContainer,
+        selectedBg = scheme.primary,
+        selectedFg = scheme.onPrimary,
+    )
+}
+
+internal data class SearchHighlightColors(
+    val highlightBg: Color,
+    val highlightFg: Color,
+    val selectedBg: Color,
+    val selectedFg: Color,
+)
+
+@Composable
 internal fun createSearchHighlightListItemTransformation(
     noteState: EditNoteState,
     index: Int,
@@ -44,15 +67,19 @@ internal fun createSearchHighlightListItemTransformation(
     item: ListItem,
     isCheckedSection: Boolean = false,
 ): SearchHighlightVisualTransformation {
+    val titleCount = noteState.title.findAllOccurrences(searchState.query).size
     val priorCount =
-        if (!isCheckedSection) {
-            noteState.items.take(index).sumOf { it.body.findAllOccurrences(searchState.query).size }
-        } else {
-            noteState.items.sumOf { it.body.findAllOccurrences(searchState.query).size } +
-                noteState.checkedItems.take(index).sumOf {
+        titleCount +
+            if (!isCheckedSection) {
+                noteState.items.take(index).sumOf {
                     it.body.findAllOccurrences(searchState.query).size
                 }
-        }
+            } else {
+                noteState.items.sumOf { it.body.findAllOccurrences(searchState.query).size } +
+                    noteState.checkedItems.take(index).sumOf {
+                        it.body.findAllOccurrences(searchState.query).size
+                    }
+            }
     val countInThisItem = item.body.findAllOccurrences(searchState.query).size
     val selectedInThisItem =
         if (
@@ -63,8 +90,13 @@ internal fun createSearchHighlightListItemTransformation(
         } else {
             -1
         }
+    val colors = rememberSearchHighlightColors()
     return SearchHighlightVisualTransformation(
         query = searchState.query,
         selectedIndex = selectedInThisItem,
+        highlightColor = colors.highlightBg,
+        selectedHighlightColor = colors.selectedBg,
+        highlightTextColor = colors.highlightFg,
+        selectedTextColor = colors.selectedFg,
     )
 }

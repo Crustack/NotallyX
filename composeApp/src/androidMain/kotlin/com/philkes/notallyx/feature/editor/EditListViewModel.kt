@@ -271,6 +271,7 @@ class EditListViewModel(
             is EditListAction.ItemMove ->
                 onItemMove(action.fromIndex, action.toIndex, action.originalItem)
             is EditListAction.AddItemClicked -> onAddItem()
+            is EditListAction.AddItemAfter -> onAddItem()
             is EditListAction.OpenAddSheetClicked -> {
                 activeBottomSheet.value = EditorBottomSheetState.Add
             }
@@ -449,6 +450,9 @@ class EditListViewModel(
             is EditListAction.ExportConfirmed -> {
                 selectedExportMimeType = action.mimeType
                 emitSideEffect(EditListSideEffect.ExportNote(getBaseNote(), action.mimeType))
+            }
+            is EditListAction.SaveRequested -> {
+                viewModelScope.launch { saveNote() }
             }
             is EditListAction.DeleteForeverConfirmed -> {
                 viewModelScope.launch {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,10 +30,13 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +52,7 @@ import com.philkes.notallyx.core.common.extensions.findAllOccurrences
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.preference.EditListAction
 import com.philkes.notallyx.core.ui.components.parseNoteColor
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
@@ -88,6 +93,8 @@ fun EditNoteScreen(
 ) {
     val scrollState = rememberScrollState()
     var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
+    val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
 
     LaunchedEffect(
         searchState.isActive,
@@ -98,39 +105,71 @@ fun EditNoteScreen(
         if (
             searchState.isActive && searchState.query.isNotEmpty() && searchState.resultsCount > 0
         ) {
-            val occurrences = noteState.bodyValue.text.findAllOccurrences(searchState.query)
-            val selectedRange = occurrences.getOrNull(searchState.resultPos)
-            if (selectedRange != null && textLayoutResult != null) {
-                val line = textLayoutResult!!.getLineForOffset(selectedRange.first)
-                val lineTop = textLayoutResult!!.getLineTop(line).toInt()
-                scrollState.animateScrollTo(lineTop)
+            val titleCount = noteState.title.findAllOccurrences(searchState.query).size
+            val bodyResultIndex = searchState.resultPos - titleCount
+            if (bodyResultIndex >= 0) {
+                val occurrences = noteState.bodyValue.text.findAllOccurrences(searchState.query)
+                val selectedRange = occurrences.getOrNull(bodyResultIndex)
+                if (selectedRange != null && textLayoutResult != null) {
+                    val line = textLayoutResult!!.getLineForOffset(selectedRange.first)
+                    val lineTop = textLayoutResult!!.getLineTop(line).toInt()
+                    scrollState.animateScrollTo(lineTop)
+                }
+            } else {
+                scrollState.animateScrollTo(0)
             }
         }
     }
 
     val keyboardShortcutModifier = Modifier.onPreviewKeyEvent { event ->
-        if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
-            when (event.key) {
-                Key.B -> {
-                    clickHandlers.onBoldClick()
-                    true
-                }
-                Key.I -> {
-                    clickHandlers.onItalicClick()
-                    true
-                }
-                Key.U -> {
-                    clickHandlers.onStrikethroughClick()
-                    true
-                }
-                Key.S -> {
-                    clickHandlers.onBackClick()
-                    true
-                }
-                else -> false
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val primary = event.isCtrlPressed || event.isMetaPressed
+        when {
+            event.key == Key.Escape && searchState.isActive -> {
+                clickHandlers.onCloseSearch()
+                true
             }
-        } else {
-            false
+            primary && event.key == Key.F -> {
+                clickHandlers.onStartSearchClick()
+                true
+            }
+            primary && event.key == Key.S -> {
+                clickHandlers.onSaveClick()
+                true
+            }
+            primary && event.key == Key.Z && event.isShiftPressed && !isReadOnly -> {
+                clickHandlers.onRedoClick()
+                true
+            }
+            primary && event.key == Key.Y && !isReadOnly -> {
+                clickHandlers.onRedoClick()
+                true
+            }
+            primary && event.key == Key.Z && !event.isShiftPressed && !isReadOnly -> {
+                clickHandlers.onUndoClick()
+                true
+            }
+            primary && event.key == Key.B && !isReadOnly -> {
+                clickHandlers.onBoldClick()
+                true
+            }
+            primary && event.key == Key.I && !isReadOnly -> {
+                clickHandlers.onItalicClick()
+                true
+            }
+            primary && event.isShiftPressed && event.key == Key.X && !isReadOnly -> {
+                clickHandlers.onStrikethroughClick()
+                true
+            }
+            primary && event.key == Key.E && !isReadOnly -> {
+                clickHandlers.onMonospaceClick()
+                true
+            }
+            primary && event.key == Key.K && !isReadOnly -> {
+                clickHandlers.onLinkClick()
+                true
+            }
+            else -> false
         }
     }
 
@@ -150,12 +189,29 @@ fun EditNoteScreen(
         bottomLeftActions = bottomLeftActions,
         content = {
             val bodyDesc = stringResource(Res.string.note)
+            val highlightColors = rememberSearchHighlightColors()
+            val titleMatchCount =
+                remember(searchState.isActive, searchState.query, noteState.title) {
+                    if (searchState.isActive && searchState.query.isNotEmpty()) {
+                        noteState.title.findAllOccurrences(searchState.query).size
+                    } else 0
+                }
             val visualTransformation =
-                remember(searchState.isActive, searchState.query, searchState.resultPos) {
+                remember(
+                    searchState.isActive,
+                    searchState.query,
+                    searchState.resultPos,
+                    titleMatchCount,
+                    highlightColors,
+                ) {
                     if (searchState.isActive && searchState.query.isNotEmpty()) {
                         SearchHighlightVisualTransformation(
                             query = searchState.query,
-                            selectedIndex = searchState.resultPos,
+                            selectedIndex = searchState.resultPos - titleMatchCount,
+                            highlightColor = highlightColors.highlightBg,
+                            selectedHighlightColor = highlightColors.selectedBg,
+                            highlightTextColor = highlightColors.highlightFg,
+                            selectedTextColor = highlightColors.selectedFg,
                         )
                     } else {
                         VisualTransformation.None
@@ -163,8 +219,8 @@ fun EditNoteScreen(
                 }
 
             val bodyValue = noteState.bodyValue
-            val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
             val bodyFontSize = preferences.textSizeSp.coerceIn(10f, 36f).sp
+            val bodyHorizontalPadding = if (isDesktop) 16.dp else 24.dp
             val currentBodyValue by rememberUpdatedState(bodyValue)
             val currentClickHandlers by rememberUpdatedState(clickHandlers)
             BasicTextField(
@@ -175,9 +231,12 @@ fun EditNoteScreen(
                 visualTransformation = visualTransformation,
                 modifier =
                     Modifier.fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 8.dp)
+                        .then(
+                            if (isDesktop) Modifier.defaultMinSize(minHeight = 360.dp) else Modifier
+                        )
+                        .padding(horizontal = bodyHorizontalPadding, vertical = 8.dp)
                         .testTag(TestTags.NOTE_BODY_INPUT)
-                        .pointerInput(Unit) {
+                        .pointerInput(isDesktop, isReadOnly) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(pass = PointerEventPass.Initial)
                                 val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
@@ -186,6 +245,8 @@ fun EditNoteScreen(
                                         (up.position - down.position).getDistance() <
                                             viewConfiguration.touchSlop
                                 ) {
+                                    val mods = currentEvent.keyboardModifiers
+                                    val ctrlOrMeta = mods.isCtrlPressed || mods.isMetaPressed
                                     textLayoutResult?.let { layout ->
                                         val offset = layout.getOffsetForPosition(up.position)
                                         val annotated = currentBodyValue.annotatedString
@@ -206,11 +267,17 @@ fun EditNoteScreen(
                                         if (link != null) {
                                             val displayText =
                                                 annotated.text.substring(link.start, link.end)
-                                            currentClickHandlers.onLinkClicked(
-                                                link.item,
-                                                displayText,
-                                                TextRange(link.start, link.end),
-                                            )
+                                            if (isDesktop && !isReadOnly) {
+                                                if (ctrlOrMeta) {
+                                                    currentClickHandlers.onOpenLinkDirect(link.item)
+                                                }
+                                            } else {
+                                                currentClickHandlers.onLinkClicked(
+                                                    link.item,
+                                                    displayText,
+                                                    TextRange(link.start, link.end),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -295,6 +362,14 @@ fun EditNoteScreen(
                     onAction(EditNoteAction.BackClicked)
                 }
 
+                override fun onSaveClick() {
+                    onAction(EditNoteAction.SaveRequested)
+                }
+
+                override fun onStartSearchClick() {
+                    onAction(EditNoteAction.StartSearch)
+                }
+
                 override fun onAddItemClick() {
                     onAction(EditNoteAction.AddItemClicked)
                 }
@@ -349,6 +424,10 @@ fun EditNoteScreen(
 
                 override fun onLinkClicked(url: String, displayText: String, range: TextRange) {
                     onAction(EditNoteAction.LinkClicked(url, displayText, range))
+                }
+
+                override fun onOpenLinkDirect(url: String) {
+                    onAction(EditNoteAction.OpenLink(url))
                 }
 
                 override fun onClearFormattingClick() {
@@ -446,33 +525,7 @@ fun EditNoteScreen(
 
     val backgroundColor = parseNoteColor(state.color)
 
-    val keyboardShortcutModifier = Modifier.onPreviewKeyEvent { event ->
-        if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
-            when (event.key) {
-                Key.B -> {
-                    clickHandlers.onBoldClick()
-                    true
-                }
-                Key.I -> {
-                    clickHandlers.onItalicClick()
-                    true
-                }
-                Key.U -> {
-                    clickHandlers.onStrikethroughClick()
-                    true
-                }
-                Key.S -> {
-                    clickHandlers.onBackClick()
-                    true
-                }
-                else -> false
-            }
-        } else {
-            false
-        }
-    }
-
-    Box(modifier = modifier.fillMaxSize().then(keyboardShortcutModifier)) {
+    Box(modifier = modifier.fillMaxSize()) {
         EditNoteScreen(
             noteState = noteState,
             modifier = Modifier.fillMaxSize(),

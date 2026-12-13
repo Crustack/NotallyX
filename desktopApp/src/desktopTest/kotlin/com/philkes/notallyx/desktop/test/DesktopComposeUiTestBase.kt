@@ -133,8 +133,14 @@ abstract class DesktopComposeUiTestBase {
     }
 
     protected fun ComposeUiTest.openDrawerAndNavigate(res: StringResource) {
-        onNodeWithTag(TestTags.NAVIGATION).performClick()
-        onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
+        val drawerVisible = runCatching {
+            onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
+        }
+            .isSuccess
+        if (!drawerVisible) {
+            onNodeWithTag(TestTags.NAVIGATION).performClick()
+            onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
+        }
         onDrawerItem(res).performClick()
     }
 

@@ -447,6 +447,9 @@ class EditNoteViewModel(
                 selectedExportMimeType = action.mimeType
                 emitSideEffect(EditNoteSideEffect.ExportNote(getBaseNote(), action.mimeType))
             }
+            is EditNoteAction.SaveRequested -> {
+                viewModelScope.launch { saveNote() }
+            }
             is EditNoteAction.DeleteForeverConfirmed -> {
                 viewModelScope.launch {
                     deleteBaseNote()

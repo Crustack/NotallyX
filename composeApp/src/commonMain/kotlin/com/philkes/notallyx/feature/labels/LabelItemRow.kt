@@ -18,12 +18,17 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.core.ui.platform.ContextualActionItem
+import com.philkes.notallyx.core.ui.platform.PlatformContextMenu
+import com.philkes.notallyx.core.ui.platform.PlatformTooltip
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.drag_handle
 import com.philkes.notallyx.edit
 import com.philkes.notallyx.labels_hidden_in_overview_title
+import com.philkes.notallyx.rename
 import com.philkes.notallyx.visibility
 import com.philkes.notallyx.visibility_off
 import org.jetbrains.compose.resources.painterResource
@@ -34,60 +39,96 @@ import org.jetbrains.compose.resources.stringResource
 fun LabelItemRow(
     label: String,
     modifier: Modifier = Modifier,
+    dragHandleModifier: Modifier = Modifier,
     isVisibleInNavigation: Boolean = true,
     onClick: () -> Unit = {},
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
     onToggleVisibility: () -> Unit = {},
 ) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-                .testTag(TestTags.LABEL_ITEM),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = painterResource(Res.drawable.drag_handle),
-            contentDescription = stringResource(Res.string.drag_handle),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(8.dp),
+    val contextItems =
+        listOf(
+            ContextualActionItem(
+                id = "rename_label",
+                label = Res.string.rename,
+                icon = Res.drawable.edit,
+                onClick = onEdit,
+            ),
+            ContextualActionItem(
+                id = "toggle_label_visibility",
+                label = Res.string.labels_hidden_in_overview_title,
+                icon =
+                    if (isVisibleInNavigation) Res.drawable.visibility_off
+                    else Res.drawable.visibility,
+                showDividerAfter = true,
+                onClick = onToggleVisibility,
+            ),
+            ContextualActionItem(
+                id = "delete_label",
+                label = Res.string.delete,
+                icon = Res.drawable.delete,
+                isDestructive = true,
+                onClick = onDelete,
+            ),
         )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f).padding(start = 8.dp).testTag(TestTags.LABEL_ITEM),
-        )
-        IconButton(onClick = onToggleVisibility) {
-            Icon(
-                painter =
-                    painterResource(
-                        if (isVisibleInNavigation) Res.drawable.visibility
-                        else Res.drawable.visibility_off
-                    ),
-                contentDescription = stringResource(Res.string.labels_hidden_in_overview_title),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onEdit) {
-            Icon(
-                painter = painterResource(Res.drawable.edit),
-                contentDescription = stringResource(Res.string.edit),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(
-            onClick = onDelete,
-            modifier = Modifier.testTag(TestTags.LABEL_DELETE),
+    PlatformContextMenu(items = contextItems) {
+        Row(
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .clickableHoverIcon()
+                    .clickable(onClick = onClick)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag(TestTags.LABEL_ITEM),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = painterResource(Res.drawable.delete),
-                contentDescription = stringResource(Res.string.delete),
+                painter = painterResource(Res.drawable.drag_handle),
+                contentDescription = stringResource(Res.string.drag_handle),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(8.dp).then(dragHandleModifier),
             )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f).padding(start = 8.dp).testTag(TestTags.LABEL_ITEM),
+            )
+            PlatformTooltip(text = stringResource(Res.string.labels_hidden_in_overview_title)) {
+                IconButton(onClick = onToggleVisibility, modifier = Modifier.clickableHoverIcon()) {
+                    Icon(
+                        painter =
+                            painterResource(
+                                if (isVisibleInNavigation) Res.drawable.visibility
+                                else Res.drawable.visibility_off
+                            ),
+                        contentDescription =
+                            stringResource(Res.string.labels_hidden_in_overview_title),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            PlatformTooltip(text = stringResource(Res.string.edit)) {
+                IconButton(onClick = onEdit, modifier = Modifier.clickableHoverIcon()) {
+                    Icon(
+                        painter = painterResource(Res.drawable.edit),
+                        contentDescription = stringResource(Res.string.edit),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            PlatformTooltip(text = stringResource(Res.string.delete)) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag(TestTags.LABEL_DELETE).clickableHoverIcon(),
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.delete),
+                        contentDescription = stringResource(Res.string.delete),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

@@ -25,11 +25,13 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -42,6 +44,9 @@ import com.philkes.notallyx.add
 import com.philkes.notallyx.add_item
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.ui.components.parseNoteColor
+import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
+import com.philkes.notallyx.core.ui.platform.platformDragHandle
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
@@ -85,6 +90,11 @@ fun EditListScreen(
             object : EditClickHandlers by clickHandlers {
                 override fun onAddItemClick() {
                     clickHandlers.onAddItemClick()
+                    shouldFocusNewItem = true
+                }
+
+                override fun onAddItemAfter(item: ListItem) {
+                    clickHandlers.onAddItemAfter(item)
                     shouldFocusNewItem = true
                 }
             }
@@ -147,17 +157,36 @@ fun EditListScreen(
             changeHandlers.onItemMove(fromIndex, toIndex, originalItem)
         }
 
+    val isReadOnlyScreen = noteState.viewMode == NoteViewMode.READ_ONLY
     val keyboardShortcutModifier = Modifier.onPreviewKeyEvent { event ->
-        if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) {
-            when (event.key) {
-                Key.S -> {
-                    wrappedClickHandlers.onBackClick()
-                    true
-                }
-                else -> false
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val primary = event.isCtrlPressed || event.isMetaPressed
+        when {
+            event.key == Key.Escape && searchState.isActive -> {
+                wrappedClickHandlers.onCloseSearch()
+                true
             }
-        } else {
-            false
+            primary && event.key == Key.F -> {
+                wrappedClickHandlers.onStartSearchClick()
+                true
+            }
+            primary && event.key == Key.S -> {
+                wrappedClickHandlers.onSaveClick()
+                true
+            }
+            primary && event.key == Key.Z && event.isShiftPressed && !isReadOnlyScreen -> {
+                wrappedClickHandlers.onRedoClick()
+                true
+            }
+            primary && event.key == Key.Y && !isReadOnlyScreen -> {
+                wrappedClickHandlers.onRedoClick()
+                true
+            }
+            primary && event.key == Key.Z && !event.isShiftPressed && !isReadOnlyScreen -> {
+                wrappedClickHandlers.onUndoClick()
+                true
+            }
+            else -> false
         }
     }
 
@@ -174,169 +203,203 @@ fun EditListScreen(
         bottomLeftActions = {},
         content = {
             val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
-            LazyColumn(
-                modifier =
-                    Modifier.weight(1f)
-                        .fillMaxWidth()
-                        .then(if (!isReadOnly) Modifier.dragContainer(dragDropState) else Modifier),
-                state = listState,
+            PlatformVerticalScrollContainer(
+                listState = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
-                // Checklist Unchecked Items
-                itemsIndexed(
-                    items = noteState.items,
-                    key = { index, item -> if (item.id >= 0) item.id else "item_$index" },
-                ) { index, item ->
-                    val onSwipeRight = { changeHandlers.onItemSwipeRight(item) }
-                    val onSwipeLeft = { changeHandlers.onItemSwipeLeft(item) }
-                    val swipeModifier =
-                        if (!isReadOnly && dragDropState.draggingItemIndex == null) {
-                            createSwipeModifier(onSwipeRight, onSwipeLeft)
-                        } else Modifier
-                    val draggingIndex = dragDropState.draggingItemIndex
-                    val isItemInDragGroup = dragDropState.isItemOrChildDragging(index)
-                    val isNextInGroup =
-                        index + 1 < noteState.items.size &&
-                            dragDropState.isItemOrChildDragging(index + 1)
-                    val dragState =
-                        when {
-                            !isItemInDragGroup -> DragState.NONE
-                            index == draggingIndex -> DragState.PARENT
-                            isItemInDragGroup && !isNextInGroup -> DragState.LAST_CHILD
-                            else -> DragState.CHILD
-                        }
-
-                    val itemVisualTransformation =
-                        if (searchState.isActive && searchState.query.isNotEmpty()) {
-                            createSearchHighlightListItemTransformation(
-                                noteState,
-                                index,
-                                searchState,
-                                item,
-                                isCheckedSection = false,
-                            )
-                        } else {
-                            VisualTransformation.None
-                        }
-
-                    ChecklistItemRow(
-                        modifier =
-                            Modifier.then(swipeModifier)
-                                .then(
-                                    if (!isReadOnly) draggableModifier(dragDropState, index)
-                                    else Modifier
-                                ),
-                        value = item.body,
-                        onValueChange = { newText ->
-                            changeHandlers.onItemTextChange(
-                                item,
-                                newText,
-                            )
-                        },
-                        isChecked = item.checked,
-                        isChild = item.isChild,
-                        readOnly = isReadOnly,
-                        textSizeSp = preferences.textSizeSp,
-                        visualTransformation = itemVisualTransformation,
-                        onCheckedChange = { checked ->
-                            changeHandlers.onItemCheckedChange(item, checked)
-                        },
-                        onEnterKey =
-                            if (!isReadOnly) ({ wrappedClickHandlers.onAddItemClick() }) else null,
-                        onBackspaceOnEmpty =
-                            if (!isReadOnly) {
-                                {
-                                    val prevItem =
-                                        if (index > 0) noteState.items[index - 1] else null
-                                    if (prevItem != null) {
-                                        itemToFocusId = prevItem.id
-                                    }
-                                    changeHandlers.onItemDelete(item)
-                                }
-                            } else null,
-                        onDelete = { changeHandlers.onItemDelete(item) },
-                        focusRequester = if (item.id == itemToFocusId) focusRequester else null,
-                        dragState = dragState,
-                        backgroundColor = backgroundColor,
-                        dragHandleContentDescription = stringResource(Res.string.drag_handle),
-                        placeholderText = stringResource(Res.string.item),
-                        deleteContentDescription = stringResource(Res.string.delete),
-                    )
-                }
-
-                // Add Item Button
-                if (!isReadOnly) {
-                    item(key = "add_item_row") {
-                        Row(
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .testTag(TestTags.CHECKLIST_ADD_BUTTON)
-                                    .clickable { wrappedClickHandlers.onAddItemClick() }
-                                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(
-                                painter = painterResource(Res.drawable.add),
-                                contentDescription = null,
-                                tint = LocalContentColor.current.copy(alpha = 0.7f),
-                                modifier = Modifier.padding(end = 12.dp),
-                            )
-                            Text(
-                                text = stringResource(Res.string.add_item),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LocalContentColor.current.copy(alpha = 0.7f),
-                            )
-                        }
-                    }
-                }
-
-                // Checklist Checked Items
-                if (noteState.checkedItems.isNotEmpty()) {
-                    item(key = "checked_divider") {
-                        HorizontalDivider(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.outline,
-                        )
-                    }
+                LazyColumn(
+                    modifier =
+                        Modifier.fillMaxSize()
+                            .then(
+                                if (!isReadOnly) Modifier.dragContainer(dragDropState) else Modifier
+                            ),
+                    state = listState,
+                ) {
+                    // Checklist Unchecked Items
                     itemsIndexed(
-                        items = noteState.checkedItems,
-                        key = { index, item ->
-                            if (item.id >= 0) "checked_${item.id}" else "checked_item_$index"
-                        },
-                    ) { checkedIndex, item ->
-                        val checkedVisualTransformation =
+                        items = noteState.items,
+                        key = { index, item -> if (item.id >= 0) item.id else "item_$index" },
+                    ) { index, item ->
+                        val onSwipeRight = { changeHandlers.onItemSwipeRight(item) }
+                        val onSwipeLeft = { changeHandlers.onItemSwipeLeft(item) }
+                        val swipeModifier =
+                            if (!isReadOnly && dragDropState.draggingItemIndex == null) {
+                                createSwipeModifier(onSwipeRight, onSwipeLeft)
+                            } else Modifier
+                        val draggingIndex = dragDropState.draggingItemIndex
+                        val isItemInDragGroup = dragDropState.isItemOrChildDragging(index)
+                        val isNextInGroup =
+                            index + 1 < noteState.items.size &&
+                                dragDropState.isItemOrChildDragging(index + 1)
+                        val dragState =
+                            when {
+                                !isItemInDragGroup -> DragState.NONE
+                                index == draggingIndex -> DragState.PARENT
+                                isItemInDragGroup && !isNextInGroup -> DragState.LAST_CHILD
+                                else -> DragState.CHILD
+                            }
+
+                        val itemVisualTransformation =
                             if (searchState.isActive && searchState.query.isNotEmpty()) {
                                 createSearchHighlightListItemTransformation(
                                     noteState,
-                                    checkedIndex,
+                                    index,
                                     searchState,
                                     item,
-                                    isCheckedSection = true,
+                                    isCheckedSection = false,
                                 )
                             } else {
                                 VisualTransformation.None
                             }
+
                         ChecklistItemRow(
+                            modifier =
+                                Modifier.then(swipeModifier)
+                                    .then(
+                                        if (!isReadOnly) draggableModifier(dragDropState, index)
+                                        else Modifier
+                                    ),
                             value = item.body,
                             onValueChange = { newText ->
-                                changeHandlers.onItemTextChange(item, newText)
+                                changeHandlers.onItemTextChange(
+                                    item,
+                                    newText,
+                                )
                             },
                             isChecked = item.checked,
-                            onCheckedChange = { checked ->
-                                changeHandlers.onItemCheckedChange(item, checked)
-                            },
                             isChild = item.isChild,
                             readOnly = isReadOnly,
                             textSizeSp = preferences.textSizeSp,
-                            visualTransformation = checkedVisualTransformation,
-                            focusRequester = if (item.id == itemToFocusId) focusRequester else null,
-                            onEnterKey = { wrappedClickHandlers.onAddItemClick() },
-                            onBackspaceOnEmpty = { changeHandlers.onItemDelete(item) },
+                            visualTransformation = itemVisualTransformation,
+                            onCheckedChange = { checked ->
+                                changeHandlers.onItemCheckedChange(item, checked)
+                            },
+                            onEnterKey =
+                                if (!isReadOnly) ({ wrappedClickHandlers.onAddItemAfter(item) })
+                                else null,
+                            onBackspaceOnEmpty =
+                                if (!isReadOnly) {
+                                    {
+                                        val prevItem =
+                                            if (index > 0) noteState.items[index - 1] else null
+                                        if (prevItem != null) {
+                                            itemToFocusId = prevItem.id
+                                        }
+                                        changeHandlers.onItemDelete(item)
+                                    }
+                                } else null,
+                            onIndent = if (!isReadOnly) onSwipeRight else null,
+                            onOutdent = if (!isReadOnly) onSwipeLeft else null,
+                            onArrowUp =
+                                if (index > 0) ({ itemToFocusId = noteState.items[index - 1].id })
+                                else null,
+                            onArrowDown =
+                                if (index + 1 < noteState.items.size)
+                                    ({ itemToFocusId = noteState.items[index + 1].id })
+                                else null,
+                            dragHandleModifier =
+                                if (!isReadOnly) {
+                                    Modifier.platformDragHandle(
+                                        key = item.id,
+                                        onDragStart = { dragDropState.onDragStartAtIndex(index) },
+                                        onDrag = { deltaY ->
+                                            dragDropState.onDrag(Offset(0f, deltaY))
+                                        },
+                                        onDragEnd = { dragDropState.onDragInterrupted() },
+                                    )
+                                } else Modifier,
                             onDelete = { changeHandlers.onItemDelete(item) },
+                            focusRequester = if (item.id == itemToFocusId) focusRequester else null,
+                            dragState = dragState,
                             backgroundColor = backgroundColor,
                             dragHandleContentDescription = stringResource(Res.string.drag_handle),
                             placeholderText = stringResource(Res.string.item),
                             deleteContentDescription = stringResource(Res.string.delete),
                         )
+                    }
+
+                    // Add Item Button
+                    if (!isReadOnly) {
+                        item(key = "add_item_row") {
+                            Row(
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .testTag(TestTags.CHECKLIST_ADD_BUTTON)
+                                        .clickableHoverIcon()
+                                        .clickable { wrappedClickHandlers.onAddItemClick() }
+                                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.add),
+                                    contentDescription = null,
+                                    tint = LocalContentColor.current.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(end = 12.dp),
+                                )
+                                Text(
+                                    text = stringResource(Res.string.add_item),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LocalContentColor.current.copy(alpha = 0.7f),
+                                )
+                            }
+                        }
+                    }
+
+                    // Checklist Checked Items
+                    if (noteState.checkedItems.isNotEmpty()) {
+                        item(key = "checked_divider") {
+                            HorizontalDivider(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                color = MaterialTheme.colorScheme.outline,
+                            )
+                        }
+                        itemsIndexed(
+                            items = noteState.checkedItems,
+                            key = { index, item ->
+                                if (item.id >= 0) "checked_${item.id}" else "checked_item_$index"
+                            },
+                        ) { checkedIndex, item ->
+                            val checkedVisualTransformation =
+                                if (searchState.isActive && searchState.query.isNotEmpty()) {
+                                    createSearchHighlightListItemTransformation(
+                                        noteState,
+                                        checkedIndex,
+                                        searchState,
+                                        item,
+                                        isCheckedSection = true,
+                                    )
+                                } else {
+                                    VisualTransformation.None
+                                }
+                            ChecklistItemRow(
+                                value = item.body,
+                                onValueChange = { newText ->
+                                    changeHandlers.onItemTextChange(item, newText)
+                                },
+                                isChecked = item.checked,
+                                onCheckedChange = { checked ->
+                                    changeHandlers.onItemCheckedChange(item, checked)
+                                },
+                                isChild = item.isChild,
+                                readOnly = isReadOnly,
+                                textSizeSp = preferences.textSizeSp,
+                                visualTransformation = checkedVisualTransformation,
+                                focusRequester =
+                                    if (item.id == itemToFocusId) focusRequester else null,
+                                onEnterKey =
+                                    if (!isReadOnly) ({ wrappedClickHandlers.onAddItemClick() })
+                                    else null,
+                                onBackspaceOnEmpty =
+                                    if (!isReadOnly) ({ changeHandlers.onItemDelete(item) })
+                                    else null,
+                                onDelete = { changeHandlers.onItemDelete(item) },
+                                backgroundColor = backgroundColor,
+                                dragHandleContentDescription =
+                                    stringResource(Res.string.drag_handle),
+                                placeholderText = stringResource(Res.string.item),
+                                deleteContentDescription = stringResource(Res.string.delete),
+                            )
+                        }
                     }
                 }
             }
@@ -417,8 +480,20 @@ fun EditListScreen(
                     onAction(EditListAction.BackClicked)
                 }
 
+                override fun onSaveClick() {
+                    onAction(EditListAction.SaveRequested)
+                }
+
+                override fun onStartSearchClick() {
+                    onAction(EditListAction.StartSearch)
+                }
+
                 override fun onAddItemClick() {
                     onAction(EditListAction.AddItemClicked)
+                }
+
+                override fun onAddItemAfter(item: ListItem) {
+                    onAction(EditListAction.AddItemAfter(item))
                 }
 
                 override fun onOpenAddSheetClick() {

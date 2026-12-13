@@ -8,8 +8,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
+import com.philkes.notallyx.Res
+import com.philkes.notallyx.cancel
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.delete
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun ConfirmDialog(
@@ -18,8 +22,8 @@ fun ConfirmDialog(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
     title: String? = null,
-    positiveButtonText: String = "Delete",
-    negativeButtonText: String = "Cancel",
+    positiveButtonText: String = stringResource(Res.string.delete),
+    negativeButtonText: String = stringResource(Res.string.cancel),
     neutralButtonText: String? = null,
     onNeutralButtonClick: (() -> Unit)? = null,
 ) {

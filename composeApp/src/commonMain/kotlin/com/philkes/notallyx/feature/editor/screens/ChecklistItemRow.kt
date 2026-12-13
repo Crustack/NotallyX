@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -54,6 +55,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.philkes.notallyx.core.ui.platform.PlatformTooltip
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.contentColorFor
 import com.philkes.notallyx.core.ui.views.TestTags
 
@@ -105,6 +108,11 @@ fun ChecklistItemRow(
     focusRequester: FocusRequester? = null,
     onEnterKey: (() -> Unit)? = null,
     onBackspaceOnEmpty: (() -> Unit)? = null,
+    onIndent: (() -> Unit)? = null,
+    onOutdent: (() -> Unit)? = null,
+    onArrowUp: (() -> Unit)? = null,
+    onArrowDown: (() -> Unit)? = null,
+    dragHandleModifier: Modifier = Modifier,
     onDelete: () -> Unit = {},
     onSwipeRight: (() -> Unit)? = null,
     onSwipeLeft: (() -> Unit)? = null,
@@ -154,7 +162,10 @@ fun ChecklistItemRow(
 
                 if (showDragHandle && !readOnly) {
                     Box(
-                        modifier = Modifier.height(48.dp).padding(start = 12.dp, end = 4.dp),
+                        modifier =
+                            Modifier.height(48.dp)
+                                .padding(start = 12.dp, end = 4.dp)
+                                .then(dragHandleModifier),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -196,18 +207,48 @@ fun ChecklistItemRow(
                                 else Modifier
                             )
                             .onPreviewKeyEvent { keyEvent ->
-                                keyEvent.type == KeyEventType.KeyDown &&
-                                    if (keyEvent.key == Key.Enter && onEnterKey != null) {
+                                if (keyEvent.type != KeyEventType.KeyDown) {
+                                    return@onPreviewKeyEvent false
+                                }
+                                when {
+                                    !readOnly &&
+                                        keyEvent.key == Key.Enter &&
+                                        !keyEvent.isShiftPressed &&
+                                        onEnterKey != null -> {
                                         onEnterKey()
                                         true
-                                    } else if (
+                                    }
+                                    !readOnly &&
                                         keyEvent.key == Key.Backspace &&
-                                            value.isEmpty() &&
-                                            onBackspaceOnEmpty != null
-                                    ) {
+                                        value.isEmpty() &&
+                                        onBackspaceOnEmpty != null -> {
                                         onBackspaceOnEmpty()
                                         true
-                                    } else false
+                                    }
+                                    !readOnly &&
+                                        keyEvent.key == Key.Tab &&
+                                        keyEvent.isShiftPressed &&
+                                        onOutdent != null -> {
+                                        onOutdent()
+                                        true
+                                    }
+                                    !readOnly &&
+                                        keyEvent.key == Key.Tab &&
+                                        !keyEvent.isShiftPressed &&
+                                        onIndent != null -> {
+                                        onIndent()
+                                        true
+                                    }
+                                    keyEvent.key == Key.DirectionUp && onArrowUp != null -> {
+                                        onArrowUp()
+                                        true
+                                    }
+                                    keyEvent.key == Key.DirectionDown && onArrowDown != null -> {
+                                        onArrowDown()
+                                        true
+                                    }
+                                    else -> false
+                                }
                             }
 
                     BasicTextField(
@@ -238,14 +279,18 @@ fun ChecklistItemRow(
                 }
 
                 if (showDelete && !readOnly) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.testTag(TestTags.CHECKLIST_ITEM_DELETE),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = deleteContentDescription,
-                        )
+                    PlatformTooltip(text = deleteContentDescription) {
+                        IconButton(
+                            onClick = onDelete,
+                            modifier =
+                                Modifier.testTag(TestTags.CHECKLIST_ITEM_DELETE)
+                                    .clickableHoverIcon(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = deleteContentDescription,
+                            )
+                        }
                     }
                 }
             }

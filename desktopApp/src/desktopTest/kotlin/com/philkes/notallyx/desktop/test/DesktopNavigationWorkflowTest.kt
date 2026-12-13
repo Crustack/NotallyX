@@ -60,17 +60,16 @@ class DesktopNavigationWorkflowTest : DesktopComposeUiTestBase() {
         onNodeWithContentDescriptionRes(Res.string.back).performClick()
         onNodeWithTag(TestTags.NAV_NOTES).assertIsDisplayed()
 
-        // 3. Labels + clicking a label navigates to filtered Search
+        // 3. Labels + clicking a label navigates to exact DisplayLabel view
         openDrawerAndNavigate(Res.string.labels)
         onNodeWithTag(TestTags.NAV_LABELS).assertIsDisplayed()
         onNode(hasTestTag(TestTags.LABEL_ITEM) and hasText("Work")).assertIsDisplayed()
         onNode(hasTestTag(TestTags.LABEL_ITEM) and hasText("Work")).performClick()
 
-        onNodeWithTag(TestTags.NAV_SEARCH).assertIsDisplayed()
-        onNodeWithTag(TestTags.SEARCH_INPUT).assertTextContains("Work")
+        onNodeWithTag(TestTags.NAV_DISPLAY_LABEL).assertIsDisplayed()
         waitForText("Work Project")
 
-        // Back from Search -> Labels -> Notes
+        // Back from DisplayLabel -> Labels -> Notes
         onNodeWithContentDescriptionRes(Res.string.back).performClick()
         onNodeWithTag(TestTags.NAV_LABELS).assertIsDisplayed()
         onNodeWithContentDescriptionRes(Res.string.back).performClick()

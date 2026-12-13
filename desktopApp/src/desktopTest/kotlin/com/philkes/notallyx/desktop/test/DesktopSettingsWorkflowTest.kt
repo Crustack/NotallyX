@@ -5,8 +5,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -30,6 +32,7 @@ import com.philkes.notallyx.data.model.extensions.formatDate
 import com.philkes.notallyx.date
 import com.philkes.notallyx.date_format_overview
 import com.philkes.notallyx.descending
+import com.philkes.notallyx.feature.settings.SettingsCategory
 import com.philkes.notallyx.grid
 import com.philkes.notallyx.max_items_to_display
 import com.philkes.notallyx.max_lines_to_display
@@ -82,20 +85,21 @@ class DesktopSettingsWorkflowTest : DesktopComposeUiTestBase() {
             onNodeWithTag(TestTags.NAV_SETTINGS).assertIsDisplayed()
             onNodeWithTag(TestTags.SETTINGS_LIST).assertIsDisplayed()
 
-            // Toggle Notes View from LIST -> GRID
-            onNodeWithTag(TestTags.SETTINGS_NOTES_VIEW).performScrollTo().performClick()
+            // Toggle Notes View from LIST -> GRID via inline desktop SegmentedButton
+            val gridText = runBlocking { getString(Res.string.grid) }
+            onNode(hasAnyAncestor(hasTestTag(TestTags.SETTINGS_NOTES_VIEW)) and hasText(gridText))
+                .performScrollTo()
+                .performClick()
             assertEquals(NotesView.GRID, preferencesStore.preferences.value.notesView)
             onNodeWithTextRes(Res.string.grid).assertIsDisplayed()
 
-            // Change Theme to Dark, then Super Dark
+            // Change Theme to Dark, then Super Dark via inline desktop Dropdown
             onNodeWithTag(TestTags.SETTINGS_THEME).performScrollTo().performClick()
             onNodeWithTextRes(Res.string.dark).performClick()
-            onNodeWithTextRes(Res.string.save).performClick()
             assertEquals(Theme.DARK, preferencesStore.preferences.value.theme)
 
             onNodeWithTag(TestTags.SETTINGS_THEME).performScrollTo().performClick()
             onNodeWithTextRes(Res.string.super_dark).performClick()
-            onNodeWithTextRes(Res.string.save).performClick()
             assertEquals(Theme.SUPER_DARK, preferencesStore.preferences.value.theme)
 
             // Return to Notes and verify GRID layout places cards side-by-side
@@ -139,8 +143,9 @@ class DesktopSettingsWorkflowTest : DesktopComposeUiTestBase() {
         runDesktopAppTest {
             waitForText("Zebra")
 
-            // Set Title Ascending in Settings UI
+            // Set Title Ascending in Settings UI (Behaviour category)
             openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTag("SettingsCategory_${SettingsCategory.BEHAVIOR.name}").performClick()
             onNodeWithTag(TestTags.SETTINGS_SORTING).performScrollTo().performClick()
             onNodeWithTextRes(Res.string.title).performClick()
             onNodeWithTextRes(Res.string.ascending).performClick()
@@ -154,8 +159,9 @@ class DesktopSettingsWorkflowTest : DesktopComposeUiTestBase() {
             onNodeWithContentDescriptionRes(Res.string.back).performClick()
             assertNoteCardsOrdered("Apple", "Mango", "Zebra")
 
-            // Set Title Descending in Settings UI
+            // Set Title Descending in Settings UI (Behaviour category)
             openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTag("SettingsCategory_${SettingsCategory.BEHAVIOR.name}").performClick()
             onNodeWithTag(TestTags.SETTINGS_SORTING).performScrollTo().performClick()
             onNodeWithTextRes(Res.string.title).performClick()
             onNodeWithTextRes(Res.string.descending).performClick()
@@ -195,8 +201,10 @@ class DesktopSettingsWorkflowTest : DesktopComposeUiTestBase() {
             onNodeWithText("Task 5", useUnmergedTree = true).assertDoesNotExist()
             onNodeWithText(multilineBody, useUnmergedTree = true).assertIsDisplayed()
 
-            // Set maxItems = 2 and maxLines = 0 strictly via Settings UI sliders
+            // Set maxItems = 2 and maxLines = 0 strictly via Settings UI sliders (Content Density)
             openDrawerAndNavigate(Res.string.settings)
+            onNodeWithTag("SettingsCategory_${SettingsCategory.CONTENT_DENSITY.name}")
+                .performClick()
             setSettingsSlider(Res.string.max_items_to_display, 2f)
             setSettingsSlider(Res.string.max_lines_to_display, 0f)
 

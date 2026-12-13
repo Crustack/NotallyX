@@ -47,6 +47,7 @@ data class PreferencesUiModel(
     val maxLines: Int = 8,
     val maxLabels: Int = 5,
     val labelTagsHiddenInOverview: Boolean = false,
+    val labelsHiddenInNavigation: Set<String> = emptySet(),
     val imagesHiddenInOverview: Boolean = false,
     val backupsFolder: String = EMPTY_PATH,
     val backupOnSave: Boolean = false,
@@ -153,6 +154,68 @@ sealed interface SettingsDialogState {
     data class EncryptDatabase(val onContinue: (Boolean) -> Unit) : SettingsDialogState
 }
 
+enum class SettingsCategory {
+    APPEARANCE,
+    BEHAVIOR,
+    CONTENT_DENSITY,
+    SYNCHRONIZATION,
+    BACKUP,
+    SECURITY,
+    GENERAL,
+    ABOUT,
+}
+
+data class SettingsCapabilities(
+    val supportsDynamicColors: Boolean = true,
+    val supportsAlwaysShowSearchBar: Boolean = true,
+    val supportsBackup: Boolean = true,
+    val supportsBiometrics: Boolean = true,
+    val supportsBackupPassword: Boolean = true,
+    val supportsSecureFlag: Boolean = true,
+    val supportsDataInPublicFolder: Boolean = true,
+    val supportsPlayStoreRating: Boolean = true,
+    val supportsCrashLogs: Boolean = true,
+    val supportsViewLogs: Boolean = true,
+    val supportsSendFeedback: Boolean = true,
+) {
+    fun visibleCategories(isBiometricsAvailable: Boolean): List<SettingsCategory> = buildList {
+        add(SettingsCategory.APPEARANCE)
+        add(SettingsCategory.BEHAVIOR)
+        add(SettingsCategory.CONTENT_DENSITY)
+        add(SettingsCategory.SYNCHRONIZATION)
+        if (supportsBackup) {
+            add(SettingsCategory.BACKUP)
+        }
+        val hasSecurityItems =
+            (supportsBiometrics && isBiometricsAvailable) ||
+                supportsBackupPassword ||
+                supportsSecureFlag
+        if (hasSecurityItems) {
+            add(SettingsCategory.SECURITY)
+        }
+        add(SettingsCategory.GENERAL)
+        add(SettingsCategory.ABOUT)
+    }
+
+    companion object {
+        val AndroidDefault = SettingsCapabilities()
+        val DesktopDefault =
+            SettingsCapabilities(
+                supportsDynamicColors = false,
+                supportsAlwaysShowSearchBar = false,
+                supportsBackup = false,
+                supportsBiometrics = false,
+                supportsBackupPassword = false,
+                supportsSecureFlag = false,
+                supportsDataInPublicFolder = false,
+                supportsPlayStoreRating = false,
+                supportsCrashLogs = false,
+                supportsViewLogs = true,
+                supportsSendFeedback = true,
+            )
+    }
+}
+
 data class SettingsUiState(
     val preferences: PreferencesUiModel = PreferencesUiModel(),
     val labels: List<Label> = emptyList(),
@@ -164,6 +227,7 @@ data class SettingsUiState(
     val isNotificationPermissionRequired: Boolean = false,
     val isBatteryOptimizationAvailable: Boolean = false,
     val syncStatusSubtitle: String? = null,
+    val capabilities: SettingsCapabilities = SettingsCapabilities.AndroidDefault,
 ) {
     // Convenience constructor for backwards compatibility in previews and tests
     constructor(
@@ -177,6 +241,7 @@ data class SettingsUiState(
         isBiometricsAvailable: Boolean = false,
         isNotificationPermissionRequired: Boolean = false,
         isBatteryOptimizationAvailable: Boolean = false,
+        capabilities: SettingsCapabilities = SettingsCapabilities.AndroidDefault,
     ) : this(
         preferences =
             preferences.copy(
@@ -190,6 +255,7 @@ data class SettingsUiState(
         isBiometricsAvailable = isBiometricsAvailable,
         isNotificationPermissionRequired = isNotificationPermissionRequired,
         isBatteryOptimizationAvailable = isBatteryOptimizationAvailable,
+        capabilities = capabilities,
     )
 }
 

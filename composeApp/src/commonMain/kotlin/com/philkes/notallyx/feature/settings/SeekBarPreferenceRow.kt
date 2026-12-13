@@ -3,10 +3,13 @@ package com.philkes.notallyx.feature.settings
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +28,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.text_size_preview
@@ -49,20 +53,42 @@ internal fun SeekBarPreferenceRow(
     val isDragged by interactionSource.collectIsDraggedAsState()
     val isInteracting = isPressed || isDragged || showValueBadge
 
+    val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
     val steps = ((valueRange.endInclusive - valueRange.start).toInt() - 1).coerceAtLeast(0)
 
     Column(
         modifier =
             modifier.fillMaxWidth().padding(start = 4.dp, top = 16.dp, end = 4.dp, bottom = 4.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color =
-                if (enabled) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
+        if (isDesktop) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color =
+                        if (enabled) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                )
+                Text(
+                    text = value.toInt().toString(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color =
+                    if (enabled) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
         Slider(
             value = value,
             onValueChange = { rawValue ->
@@ -81,7 +107,7 @@ internal fun SeekBarPreferenceRow(
                         enabled = enabled,
                         modifier = Modifier.testTag("${TestTags.THUMB}_$title"),
                     )
-                    if (isInteracting) {
+                    if (isInteracting && !isDesktop) {
                         Surface(
                             shape = RoundedCornerShape(4.dp),
                             color = MaterialTheme.colorScheme.inverseSurface,
@@ -106,7 +132,10 @@ internal fun SeekBarPreferenceRow(
                     }
                 }
             },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            modifier =
+                (if (isDesktop) Modifier.widthIn(max = 280.dp) else Modifier)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
         )
         if (showPreviewText) {
             Text(

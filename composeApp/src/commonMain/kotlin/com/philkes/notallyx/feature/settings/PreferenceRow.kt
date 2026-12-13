@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 
 /** Composable replacing preference.xml layout. */
@@ -23,7 +24,7 @@ internal fun PreferenceRow(
 ) {
     val clickableModifier =
         if (enabled && onClick != null) {
-            Modifier.clickable(onClick = onClick)
+            Modifier.clickableHoverIcon().clickable(onClick = onClick)
         } else {
             Modifier
         }

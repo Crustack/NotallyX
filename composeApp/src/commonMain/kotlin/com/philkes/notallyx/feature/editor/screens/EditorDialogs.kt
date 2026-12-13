@@ -4,7 +4,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +35,8 @@ import com.philkes.notallyx.core.ui.dialog.ListDialog
 import com.philkes.notallyx.core.ui.dialog.ProgressDialog
 import com.philkes.notallyx.core.ui.dialog.TextInputDialog
 import com.philkes.notallyx.core.ui.dialog.color.ColorPickerDialog
+import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.count
 import com.philkes.notallyx.data.model.Folder
@@ -232,21 +237,33 @@ fun EditorDialogs(
                 onDismissRequest = onDismissRequest,
                 title = { Text(stringResource(Res.string.select_labels)) },
                 text = {
-                    Column {
-                        dialogState.allLabels.forEach { label ->
-                            val checked = selected.contains(label)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier =
-                                    Modifier.fillMaxWidth()
-                                        .clickable {
-                                            if (checked) selected.remove(label)
-                                            else selected.add(label)
-                                        }
-                                        .padding(vertical = 4.dp),
-                            ) {
-                                Checkbox(checked = checked, onCheckedChange = null)
-                                Text(text = label, modifier = Modifier.padding(start = 12.dp))
+                    val labelsScrollState = rememberScrollState()
+                    PlatformVerticalScrollContainer(
+                        scrollState = labelsScrollState,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    ) {
+                        Column(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .verticalScroll(labelsScrollState)
+                                    .padding(end = 10.dp)
+                        ) {
+                            dialogState.allLabels.forEach { label ->
+                                val checked = selected.contains(label)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .clickableHoverIcon()
+                                            .clickable {
+                                                if (checked) selected.remove(label)
+                                                else selected.add(label)
+                                            }
+                                            .padding(vertical = 4.dp),
+                                ) {
+                                    Checkbox(checked = checked, onCheckedChange = null)
+                                    Text(text = label, modifier = Modifier.padding(start = 12.dp))
+                                }
                             }
                         }
                     }

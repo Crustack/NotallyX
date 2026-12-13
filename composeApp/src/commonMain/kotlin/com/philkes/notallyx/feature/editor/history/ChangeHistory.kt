@@ -1,12 +1,13 @@
 package com.philkes.notallyx.feature.editor.history
 
-import android.util.Log
+import com.philkes.notallyx.core.platform.Logger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 class ChangeHistory(
     /** Maximum number of changes to keep in memory. Oldest entries are evicted when full. */
-    private val maxSize: Int = 500
+    private val maxSize: Int = 500,
+    private val logger: Logger? = null,
 ) {
     private val changeStack = ArrayList<Change>()
     val stackPointer: StateFlow<Int>
@@ -45,7 +46,7 @@ class ChangeHistory(
         }
         updateStackPointer(newPointer)
         val makeListAction = changeStack[stackPointer.value]
-        Log.d(TAG, "redo: $makeListAction")
+        logger?.d(TAG, "redo: $makeListAction")
         makeListAction.redo()
     }
 
@@ -60,7 +61,7 @@ class ChangeHistory(
             throw ChangeHistoryException("There is no Change to undo!}")
         }
         val makeListAction = changeStack[stackPointer.value]
-        Log.d(TAG, "undo: $makeListAction")
+        logger?.d(TAG, "undo: $makeListAction")
         makeListAction.undo()
         updateStackPointer(stackPointer.value - 1)
     }

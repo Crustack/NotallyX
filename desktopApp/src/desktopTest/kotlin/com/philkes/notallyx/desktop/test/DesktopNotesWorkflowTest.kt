@@ -56,9 +56,7 @@ class DesktopNotesWorkflowTest : DesktopComposeUiTestBase() {
         onNodeWithTag(TestTags.EMPTY_NOTES).assertIsDisplayed()
         onNodeWithContentDescriptionRes(Res.string.empty_list).assertIsDisplayed()
 
-        // Open navigation drawer
-        onNodeWithTag(TestTags.NAVIGATION).performClick()
-
+        // Persistent desktop sidebar is visible at default 1024x768 width
         onNodeWithTag(TestTags.NAV_DRAWER).assertIsDisplayed()
         onDrawerItem(Res.string.notes).assertIsDisplayed()
         onDrawerItem(Res.string.search).assertIsDisplayed()

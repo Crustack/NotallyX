@@ -108,16 +108,24 @@ internal constructor(
     internal fun onDragStart(offset: Offset) {
         state.layoutInfo.visibleItemsInfo
             .firstOrNull { item -> offset.y.toInt() in item.offset..(item.offset + item.size) }
-            ?.also {
-                draggingItemIndex = it.index
-                draggingItemInitialOffset = it.offset
-                val item = getItems().getOrNull(it.index)
-                draggedOriginalItem =
-                    if (item is ListItem) {
-                        @Suppress("UNCHECKED_CAST") (item.clone() as T)
-                    } else {
-                        item
-                    }
+            ?.also { startDragForInfo(it) }
+    }
+
+    internal fun onDragStartAtIndex(index: Int) {
+        state.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == index }
+            ?.also { startDragForInfo(it) }
+    }
+
+    private fun startDragForInfo(itemInfo: LazyListItemInfo) {
+        draggingItemIndex = itemInfo.index
+        draggingItemInitialOffset = itemInfo.offset
+        val item = getItems().getOrNull(itemInfo.index)
+        draggedOriginalItem =
+            if (item is ListItem) {
+                @Suppress("UNCHECKED_CAST") (item.clone() as T)
+            } else {
+                item
             }
     }
 

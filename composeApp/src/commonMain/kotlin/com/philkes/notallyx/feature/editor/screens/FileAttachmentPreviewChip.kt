@@ -26,6 +26,11 @@ import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.cant_load_file
 import com.philkes.notallyx.cant_load_image
+import com.philkes.notallyx.core.ui.platform.ContextualActionItem
+import com.philkes.notallyx.core.ui.platform.PlatformContextMenu
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
+import com.philkes.notallyx.delete
+import com.philkes.notallyx.open
 import com.philkes.notallyx.text_file
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -40,39 +45,65 @@ internal fun FileAttachmentPreviewChip(
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        Surface(
-            shape = RoundedCornerShape(20),
-            color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.05f),
-            modifier =
-                if (onClick != null || onLongClick != null) {
-                    modifier.combinedClickable(
-                        onClick = onClick ?: {},
-                        onLongClick = onLongClick,
-                    )
-                } else modifier,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                if (showIcon) {
-                    Icon(
-                        painter = painterResource(Res.drawable.text_file),
-                        contentDescription = null,
-                        tint = LocalContentColor.current,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                }
-                Text(
-                    text = fileName.ifEmpty { stringResource(Res.string.cant_load_file) },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LocalContentColor.current,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    val contextItems = buildList {
+        if (onClick != null) {
+            add(
+                ContextualActionItem(
+                    id = "open_file",
+                    label = Res.string.open,
+                    onClick = onClick,
                 )
+            )
+        }
+        if (onLongClick != null) {
+            add(
+                ContextualActionItem(
+                    id = "delete_file",
+                    label = Res.string.delete,
+                    icon = Res.drawable.delete,
+                    isDestructive = true,
+                    onClick = onLongClick,
+                )
+            )
+        }
+    }
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+        PlatformContextMenu(items = contextItems, enabled = contextItems.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20),
+                color = MaterialTheme.colorScheme.scrim.copy(alpha = 0.05f),
+                modifier =
+                    if (onClick != null || onLongClick != null) {
+                        modifier
+                            .clickableHoverIcon()
+                            .combinedClickable(
+                                onClick = onClick ?: {},
+                                onLongClick = onLongClick,
+                            )
+                    } else modifier,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    if (showIcon) {
+                        Icon(
+                            painter = painterResource(Res.drawable.text_file),
+                            contentDescription = null,
+                            tint = LocalContentColor.current,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = fileName.ifEmpty { stringResource(Res.string.cant_load_file) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LocalContentColor.current,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

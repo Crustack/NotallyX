@@ -58,6 +58,12 @@ class DesktopPreferencesStore(
         savePreferencesDirectly(sanitized)
     }
 
+    fun resetToDefaults(): PreferencesUiModel {
+        val defaults = PreferencesUiModel()
+        setPreferences(defaults)
+        return defaults
+    }
+
     fun exportToJson(): String {
         return json.encodeToString(PreferencesUiModel.serializer(), _preferences.value)
     }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 
 @Composable
@@ -23,9 +24,15 @@ fun ProgressDialog(
     progress: Float? = null,
     onDismissRequest: (() -> Unit)? = null,
 ) {
+    val dismissible = onDismissRequest != null
     AlertDialog(
         modifier = modifier,
         onDismissRequest = { onDismissRequest?.invoke() },
+        properties =
+            DialogProperties(
+                dismissOnBackPress = dismissible,
+                dismissOnClickOutside = dismissible,
+            ),
         title = { Text(text = title) },
         text = {
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {

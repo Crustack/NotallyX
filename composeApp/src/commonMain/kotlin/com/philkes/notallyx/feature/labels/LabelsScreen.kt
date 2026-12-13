@@ -18,12 +18,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.add_label
 import com.philkes.notallyx.core.ui.dialog.ConfirmDialog
 import com.philkes.notallyx.core.ui.dialog.TextInputDialog
+import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
+import com.philkes.notallyx.core.ui.platform.platformDragHandle
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.delete_label
@@ -32,6 +36,7 @@ import com.philkes.notallyx.feature.editor.listitem.dragContainer
 import com.philkes.notallyx.feature.editor.listitem.draggableModifier
 import com.philkes.notallyx.feature.editor.listitem.rememberDragDropState
 import com.philkes.notallyx.label
+import com.philkes.notallyx.no_labels_yet
 import com.philkes.notallyx.your_notes_associated
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -80,10 +85,11 @@ fun LabelsScreen(
                 Image(
                     painter = painterResource(Res.drawable.label),
                     contentDescription = null,
+                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
                     modifier = Modifier.size(120.dp),
                 )
                 Text(
-                    text = "No labels yet",
+                    text = stringResource(Res.string.no_labels_yet),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -95,20 +101,32 @@ fun LabelsScreen(
                 } else {
                     Modifier
                 }
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().then(dragModifier),
-                state = listState,
+            PlatformVerticalScrollContainer(
+                listState = listState,
+                modifier = Modifier.fillMaxSize(),
             ) {
-                itemsIndexed(currentLabels, key = { _, label -> label.value }) { index, label ->
-                    LabelItemRow(
-                        modifier = draggableModifier(dragDropState, index),
-                        label = label.value,
-                        isVisibleInNavigation = label.visibleInNavigation,
-                        onClick = { onAction(LabelsAction.LabelClicked(label)) },
-                        onEdit = { onAction(LabelsAction.RequestEditLabel(label)) },
-                        onDelete = { onAction(LabelsAction.RequestDeleteLabel(label)) },
-                        onToggleVisibility = { onAction(LabelsAction.ToggleVisibility(label)) },
-                    )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().then(dragModifier),
+                    state = listState,
+                ) {
+                    itemsIndexed(currentLabels, key = { _, label -> label.value }) { index, label ->
+                        LabelItemRow(
+                            modifier = draggableModifier(dragDropState, index),
+                            dragHandleModifier =
+                                Modifier.platformDragHandle(
+                                    key = label.value,
+                                    onDragStart = { dragDropState.onDragStartAtIndex(index) },
+                                    onDrag = { deltaY -> dragDropState.onDrag(Offset(0f, deltaY)) },
+                                    onDragEnd = { dragDropState.onDragInterrupted() },
+                                ),
+                            label = label.value,
+                            isVisibleInNavigation = label.visibleInNavigation,
+                            onClick = { onAction(LabelsAction.LabelClicked(label)) },
+                            onEdit = { onAction(LabelsAction.RequestEditLabel(label)) },
+                            onDelete = { onAction(LabelsAction.RequestDeleteLabel(label)) },
+                            onToggleVisibility = { onAction(LabelsAction.ToggleVisibility(label)) },
+                        )
+                    }
                 }
             }
         }

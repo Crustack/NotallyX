@@ -16,9 +16,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,7 +44,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,20 +64,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.back
 import com.philkes.notallyx.cancel
 import com.philkes.notallyx.core.ui.components.DocsHelpButton
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
+import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.save
@@ -165,6 +187,9 @@ fun SyncSettingsScreen(
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
     var passphraseVisible by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
+    val maxSettingsWidth = PlatformLayoutConfig.maxSettingsContentWidth
 
     Scaffold(
         modifier = modifier.fillMaxSize().testTag(TestTags.SYNC_SETTINGS_SCREEN),
@@ -172,10 +197,13 @@ fun SyncSettingsScreen(
             TopAppBar(
                 title = { Text(stringResource(Res.string.sync)) },
                 navigationIcon = {
-                    IconButton(onClick = { onAction(SyncSettingsAction.BackClicked) }) {
+                    IconButton(
+                        onClick = { onAction(SyncSettingsAction.BackClicked) },
+                        modifier = Modifier.clickableHoverIcon(),
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
+                            contentDescription = stringResource(Res.string.back),
                         )
                     }
                 },
@@ -183,435 +211,681 @@ fun SyncSettingsScreen(
             )
         },
     ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier.fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        PlatformVerticalScrollContainer(
+            scrollState = scrollState,
+            modifier = Modifier.fillMaxSize().padding(innerPadding),
         ) {
-            SyncStatusCard(
-                status = state.syncStatus,
-                enabled = state.enabled,
-                onSyncNow = { onAction(SyncSettingsAction.SyncNowClicked) },
-                onDismissConflict = { onAction(SyncSettingsAction.DismissConflictNotice) },
-            )
-
-            if (state.isConfigured) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(Res.string.sync_enabled),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Switch(
-                        checked = state.enabled,
-                        onCheckedChange = { onAction(SyncSettingsAction.ToggleEnabled(it)) },
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Box(
+                modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                FilterChip(
-                    selected = state.backendType == SyncBackendType.WEBDAV,
-                    onClick = {
-                        onAction(SyncSettingsAction.BackendTypeSelected(SyncBackendType.WEBDAV))
-                    },
-                    label = { Text(stringResource(Res.string.sync_backend_webdav)) },
-                    modifier = Modifier.testTag(TestTags.SYNC_BACKEND_WEBDAV),
-                )
-                FilterChip(
-                    selected = state.backendType == SyncBackendType.SMB,
-                    onClick = {
-                        onAction(SyncSettingsAction.BackendTypeSelected(SyncBackendType.SMB))
-                    },
-                    label = { Text(stringResource(Res.string.sync_backend_smb)) },
-                    modifier = Modifier.testTag(TestTags.SYNC_BACKEND_SMB),
-                )
-                FilterChip(
-                    selected = state.backendType == SyncBackendType.LOCAL_FOLDER,
-                    onClick = {
-                        onAction(
-                            SyncSettingsAction.BackendTypeSelected(SyncBackendType.LOCAL_FOLDER)
-                        )
-                    },
-                    label = { Text(stringResource(Res.string.sync_backend_local_folder)) },
-                    modifier = Modifier.testTag(TestTags.SYNC_BACKEND_LOCAL_FOLDER),
-                )
-            }
-
-            when (state.backendType) {
-                SyncBackendType.WEBDAV -> {
-                    Text(
-                        text = stringResource(Res.string.sync_webdav_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedTextField(
-                        value = state.serverUrl,
-                        onValueChange = { onAction(SyncSettingsAction.ServerUrlChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_server_url)) },
-                        placeholder = { Text(stringResource(Res.string.sync_server_url_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SERVER_URL_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.remoteBasePath,
-                        onValueChange = { onAction(SyncSettingsAction.RemoteBasePathChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_remote_path)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.username,
-                        onValueChange = { onAction(SyncSettingsAction.UsernameChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_username)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.password,
-                        onValueChange = { onAction(SyncSettingsAction.PasswordChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_password)) },
-                        placeholder =
-                            if (state.hasStoredPassword) {
-                                { Text(stringResource(Res.string.sync_password_saved_hint)) }
-                            } else null,
-                        singleLine = true,
-                        visualTransformation =
-                            if (passwordVisible) VisualTransformation.None
-                            else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector =
-                                        if (passwordVisible) Icons.Default.VisibilityOff
-                                        else Icons.Default.Visibility,
-                                    contentDescription = null,
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
-                    )
-                }
-                SyncBackendType.SMB -> {
-                    Text(
-                        text = stringResource(Res.string.sync_smb_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedTextField(
-                        value = state.serverUrl,
-                        onValueChange = { onAction(SyncSettingsAction.ServerUrlChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_smb_host)) },
-                        placeholder = { Text(stringResource(Res.string.sync_smb_host_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_HOST_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.smbShareName,
-                        onValueChange = { onAction(SyncSettingsAction.SmbShareNameChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_smb_share)) },
-                        placeholder = { Text(stringResource(Res.string.sync_smb_share_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_SHARE_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.username,
-                        onValueChange = { onAction(SyncSettingsAction.UsernameChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_username)) },
-                        placeholder = { Text(stringResource(Res.string.sync_smb_username_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.password,
-                        onValueChange = { onAction(SyncSettingsAction.PasswordChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_password)) },
-                        placeholder =
-                            if (state.hasStoredPassword) {
-                                { Text(stringResource(Res.string.sync_password_saved_hint)) }
-                            } else null,
-                        singleLine = true,
-                        visualTransformation =
-                            if (passwordVisible) VisualTransformation.None
-                            else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector =
-                                        if (passwordVisible) Icons.Default.VisibilityOff
-                                        else Icons.Default.Visibility,
-                                    contentDescription = null,
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.smbDomain,
-                        onValueChange = { onAction(SyncSettingsAction.SmbDomainChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_smb_domain)) },
-                        placeholder = { Text(stringResource(Res.string.sync_smb_domain_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_DOMAIN_INPUT),
-                    )
-
-                    OutlinedTextField(
-                        value = state.remoteBasePath,
-                        onValueChange = { onAction(SyncSettingsAction.RemoteBasePathChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_remote_path)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
-                    )
-
-                    OutlinedButton(
-                        onClick = { onAction(SyncSettingsAction.BrowseRemoteFoldersClicked) },
-                        enabled = state.canBrowseRemoteFolders && !state.isSaving,
-                        modifier =
-                            Modifier.fillMaxWidth().testTag(TestTags.SYNC_BROWSE_FOLDERS_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.sync_browse_folders))
-                    }
-                }
-                SyncBackendType.LOCAL_FOLDER -> {
-                    Text(
-                        text = stringResource(Res.string.sync_local_folder_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = state.localFolderDisplayName.ifEmpty { state.localFolderUri },
-                        onValueChange = { onAction(SyncSettingsAction.LocalFolderPathChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_local_folder)) },
-                        singleLine = true,
-                        modifier =
-                            Modifier.fillMaxWidth().testTag(TestTags.SYNC_LOCAL_FOLDER_INPUT),
-                    )
-                    OutlinedButton(
-                        onClick = { onAction(SyncSettingsAction.ChooseLocalFolderClicked) },
-                        modifier =
-                            Modifier.fillMaxWidth().testTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.sync_choose_folder))
-                    }
-                }
-            }
-
-            if (state.isEncryptionFeatureEnabled) {
-                HorizontalDivider()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    modifier =
+                        (if (maxSettingsWidth != Dp.Unspecified) {
+                                Modifier.widthIn(max = maxSettingsWidth)
+                            } else {
+                                Modifier
+                            })
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
+                    SyncStatusCard(
+                        status = state.syncStatus,
+                        enabled = state.enabled,
+                        onSyncNow = { onAction(SyncSettingsAction.SyncNowClicked) },
+                        onDismissConflict = { onAction(SyncSettingsAction.DismissConflictNotice) },
+                    )
+
+                    if (state.isConfigured) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Text(
-                                text = stringResource(Res.string.sync_encryption),
+                                text = stringResource(Res.string.sync_enabled),
                                 style = MaterialTheme.typography.bodyLarge,
                             )
+                            Switch(
+                                checked = state.enabled,
+                                onCheckedChange = {
+                                    onAction(SyncSettingsAction.ToggleEnabled(it))
+                                },
+                            )
                         }
-                        Text(
-                            text = stringResource(Res.string.sync_encryption_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    }
+
+                    HorizontalDivider()
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        FilterChip(
+                            selected = state.backendType == SyncBackendType.WEBDAV,
+                            onClick = {
+                                onAction(
+                                    SyncSettingsAction.BackendTypeSelected(SyncBackendType.WEBDAV)
+                                )
+                            },
+                            label = { Text(stringResource(Res.string.sync_backend_webdav)) },
+                            modifier = Modifier.testTag(TestTags.SYNC_BACKEND_WEBDAV),
+                        )
+                        FilterChip(
+                            selected = state.backendType == SyncBackendType.SMB,
+                            onClick = {
+                                onAction(
+                                    SyncSettingsAction.BackendTypeSelected(SyncBackendType.SMB)
+                                )
+                            },
+                            label = { Text(stringResource(Res.string.sync_backend_smb)) },
+                            modifier = Modifier.testTag(TestTags.SYNC_BACKEND_SMB),
+                        )
+                        FilterChip(
+                            selected = state.backendType == SyncBackendType.LOCAL_FOLDER,
+                            onClick = {
+                                onAction(
+                                    SyncSettingsAction.BackendTypeSelected(
+                                        SyncBackendType.LOCAL_FOLDER
+                                    )
+                                )
+                            },
+                            label = { Text(stringResource(Res.string.sync_backend_local_folder)) },
+                            modifier = Modifier.testTag(TestTags.SYNC_BACKEND_LOCAL_FOLDER),
                         )
                     }
-                    Switch(
-                        checked = state.encryptionEnabled,
-                        onCheckedChange = { onAction(SyncSettingsAction.ToggleEncryption(it)) },
-                        modifier = Modifier.testTag(TestTags.SYNC_ENCRYPTION_SWITCH),
-                    )
-                }
 
-                if (state.encryptionEnabled) {
-                    OutlinedTextField(
-                        value = state.encryptionPassphrase,
-                        onValueChange = { onAction(SyncSettingsAction.PassphraseChanged(it)) },
-                        label = { Text(stringResource(Res.string.sync_encryption_passphrase)) },
-                        placeholder = {
+                    when (state.backendType) {
+                        SyncBackendType.WEBDAV -> {
                             Text(
-                                if (state.hasStoredPassphrase)
-                                    stringResource(Res.string.sync_password_saved_hint)
-                                else stringResource(Res.string.sync_encryption_passphrase_hint)
+                                text = stringResource(Res.string.sync_webdav_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        },
-                        singleLine = true,
-                        visualTransformation =
-                            if (passphraseVisible) VisualTransformation.None
-                            else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { passphraseVisible = !passphraseVisible }) {
-                                Icon(
-                                    imageVector =
-                                        if (passphraseVisible) Icons.Default.VisibilityOff
-                                        else Icons.Default.Visibility,
-                                    contentDescription = null,
+
+                            OutlinedTextField(
+                                value = state.serverUrl,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.ServerUrlChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_server_url)) },
+                                placeholder = {
+                                    Text(stringResource(Res.string.sync_server_url_hint))
+                                },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_SERVER_URL_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.remoteBasePath,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.RemoteBasePathChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_remote_path)) },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.username,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.UsernameChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_username)) },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.password,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.PasswordChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_password)) },
+                                placeholder =
+                                    if (state.hasStoredPassword) {
+                                        {
+                                            Text(
+                                                stringResource(Res.string.sync_password_saved_hint)
+                                            )
+                                        }
+                                    } else null,
+                                singleLine = true,
+                                visualTransformation =
+                                    if (passwordVisible) VisualTransformation.None
+                                    else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            imageVector =
+                                                if (passwordVisible) Icons.Default.VisibilityOff
+                                                else Icons.Default.Visibility,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                },
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
+                            )
+                        }
+                        SyncBackendType.SMB -> {
+                            Text(
+                                text = stringResource(Res.string.sync_smb_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+
+                            OutlinedTextField(
+                                value = state.serverUrl,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.ServerUrlChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_smb_host)) },
+                                placeholder = {
+                                    Text(stringResource(Res.string.sync_smb_host_hint))
+                                },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_HOST_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.smbShareName,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.SmbShareNameChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_smb_share)) },
+                                placeholder = {
+                                    Text(stringResource(Res.string.sync_smb_share_hint))
+                                },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_SHARE_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.username,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.UsernameChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_username)) },
+                                placeholder = {
+                                    Text(stringResource(Res.string.sync_smb_username_hint))
+                                },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_USERNAME_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.password,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.PasswordChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_password)) },
+                                placeholder =
+                                    if (state.hasStoredPassword) {
+                                        {
+                                            Text(
+                                                stringResource(Res.string.sync_password_saved_hint)
+                                            )
+                                        }
+                                    } else null,
+                                singleLine = true,
+                                visualTransformation =
+                                    if (passwordVisible) VisualTransformation.None
+                                    else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            imageVector =
+                                                if (passwordVisible) Icons.Default.VisibilityOff
+                                                else Icons.Default.Visibility,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                },
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSWORD_INPUT),
+                            )
+
+                            OutlinedTextField(
+                                value = state.smbDomain,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.SmbDomainChanged(it))
+                                },
+                                label = { Text(stringResource(Res.string.sync_smb_domain)) },
+                                placeholder = {
+                                    Text(stringResource(Res.string.sync_smb_domain_hint))
+                                },
+                                singleLine = true,
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_SMB_DOMAIN_INPUT),
+                            )
+
+                            if (isDesktop) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedTextField(
+                                        value = state.remoteBasePath,
+                                        onValueChange = {
+                                            onAction(SyncSettingsAction.RemoteBasePathChanged(it))
+                                        },
+                                        label = {
+                                            Text(stringResource(Res.string.sync_remote_path))
+                                        },
+                                        singleLine = true,
+                                        modifier =
+                                            Modifier.weight(1f)
+                                                .testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            onAction(SyncSettingsAction.BrowseRemoteFoldersClicked)
+                                        },
+                                        enabled = state.canBrowseRemoteFolders && !state.isSaving,
+                                        modifier =
+                                            Modifier.testTag(TestTags.SYNC_BROWSE_FOLDERS_BUTTON)
+                                                .clickableHoverIcon(
+                                                    state.canBrowseRemoteFolders && !state.isSaving
+                                                ),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FolderOpen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(Res.string.sync_browse_folders))
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = state.remoteBasePath,
+                                    onValueChange = {
+                                        onAction(SyncSettingsAction.RemoteBasePathChanged(it))
+                                    },
+                                    label = { Text(stringResource(Res.string.sync_remote_path)) },
+                                    singleLine = true,
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .testTag(TestTags.SYNC_REMOTE_PATH_INPUT),
+                                )
+
+                                OutlinedButton(
+                                    onClick = {
+                                        onAction(SyncSettingsAction.BrowseRemoteFoldersClicked)
+                                    },
+                                    enabled = state.canBrowseRemoteFolders && !state.isSaving,
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .testTag(TestTags.SYNC_BROWSE_FOLDERS_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(Res.string.sync_browse_folders))
+                                }
+                            }
+                        }
+                        SyncBackendType.LOCAL_FOLDER -> {
+                            Text(
+                                text = stringResource(Res.string.sync_local_folder_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (isDesktop) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedTextField(
+                                        value =
+                                            state.localFolderDisplayName.ifEmpty {
+                                                state.localFolderUri
+                                            },
+                                        onValueChange = {
+                                            onAction(SyncSettingsAction.LocalFolderPathChanged(it))
+                                        },
+                                        label = {
+                                            Text(stringResource(Res.string.sync_local_folder))
+                                        },
+                                        singleLine = true,
+                                        modifier =
+                                            Modifier.weight(1f)
+                                                .testTag(TestTags.SYNC_LOCAL_FOLDER_INPUT),
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            onAction(SyncSettingsAction.ChooseLocalFolderClicked)
+                                        },
+                                        modifier =
+                                            Modifier.testTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON)
+                                                .clickableHoverIcon(),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FolderOpen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(stringResource(Res.string.sync_choose_folder))
+                                    }
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value =
+                                        state.localFolderDisplayName.ifEmpty {
+                                            state.localFolderUri
+                                        },
+                                    onValueChange = {
+                                        onAction(SyncSettingsAction.LocalFolderPathChanged(it))
+                                    },
+                                    label = { Text(stringResource(Res.string.sync_local_folder)) },
+                                    singleLine = true,
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .testTag(TestTags.SYNC_LOCAL_FOLDER_INPUT),
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onAction(SyncSettingsAction.ChooseLocalFolderClicked)
+                                    },
+                                    modifier =
+                                        Modifier.fillMaxWidth()
+                                            .testTag(TestTags.SYNC_CHOOSE_FOLDER_BUTTON),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(stringResource(Res.string.sync_choose_folder))
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.isEncryptionFeatureEnabled) {
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(Res.string.sync_encryption),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(Res.string.sync_encryption_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSPHRASE_INPUT),
-                    )
-                }
-            }
-
-            when (val test = state.connectionTest) {
-                is ConnectionTestState.Success -> {
-                    Text(
-                        text = stringResource(Res.string.sync_test_success),
-                        color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                is ConnectionTestState.Failure -> {
-                    Text(
-                        text = syncErrorMessage(test.error),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                is ConnectionTestState.Idle -> {
-                    if (state.canTestOrSave && !state.enabled) {
-                        Text(
-                            text = stringResource(Res.string.sync_test_before_save_hint),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-                is ConnectionTestState.Testing -> Unit
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { onAction(SyncSettingsAction.TestConnectionClicked) },
-                    enabled =
-                        state.canTestOrSave &&
-                            state.connectionTest !is ConnectionTestState.Testing &&
-                            !state.isSaving,
-                    modifier = Modifier.weight(1f).testTag(TestTags.SYNC_TEST_CONNECTION_BUTTON),
-                ) {
-                    if (state.connectionTest is ConnectionTestState.Testing && !state.isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(stringResource(Res.string.sync_test_connection))
-                }
-
-                Button(
-                    onClick = { onAction(SyncSettingsAction.SaveAndEnableClicked) },
-                    enabled = state.canSave,
-                    modifier = Modifier.weight(1f).testTag(TestTags.SYNC_SAVE_BUTTON),
-                ) {
-                    if (state.isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(stringResource(Res.string.sync_save_and_enable))
-                }
-            }
-
-            HorizontalDivider()
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(Res.string.sync_auto_sync),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Switch(
-                    checked = state.autoSyncEnabled,
-                    onCheckedChange = { onAction(SyncSettingsAction.ToggleAutoSync(it)) },
-                )
-            }
-
-            Row(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .clickable(enabled = state.autoSyncEnabled) {
-                            onAction(SyncSettingsAction.SelectIntervalClicked)
+                            Switch(
+                                checked = state.encryptionEnabled,
+                                onCheckedChange = {
+                                    onAction(SyncSettingsAction.ToggleEncryption(it))
+                                },
+                                modifier = Modifier.testTag(TestTags.SYNC_ENCRYPTION_SWITCH),
+                            )
                         }
-                        .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = stringResource(Res.string.sync_interval),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color =
-                        if (state.autoSyncEnabled) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = syncIntervalLabel(state.syncIntervalMinutes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
 
-            if (
-                state.enabled || state.hasStoredPassword || state.syncStatus !is SyncStatus.Disabled
-            ) {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { onAction(SyncSettingsAction.DisconnectClicked) },
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SYNC_DISCONNECT_BUTTON),
-                ) {
-                    Text(
-                        text = stringResource(Res.string.sync_disconnect),
-                        color = MaterialTheme.colorScheme.error,
-                    )
+                        if (state.encryptionEnabled) {
+                            OutlinedTextField(
+                                value = state.encryptionPassphrase,
+                                onValueChange = {
+                                    onAction(SyncSettingsAction.PassphraseChanged(it))
+                                },
+                                label = {
+                                    Text(stringResource(Res.string.sync_encryption_passphrase))
+                                },
+                                placeholder = {
+                                    Text(
+                                        if (state.hasStoredPassphrase)
+                                            stringResource(Res.string.sync_password_saved_hint)
+                                        else
+                                            stringResource(
+                                                Res.string.sync_encryption_passphrase_hint
+                                            )
+                                    )
+                                },
+                                singleLine = true,
+                                visualTransformation =
+                                    if (passphraseVisible) VisualTransformation.None
+                                    else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { passphraseVisible = !passphraseVisible }
+                                    ) {
+                                        Icon(
+                                            imageVector =
+                                                if (passphraseVisible) Icons.Default.VisibilityOff
+                                                else Icons.Default.Visibility,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                },
+                                modifier =
+                                    Modifier.fillMaxWidth().testTag(TestTags.SYNC_PASSPHRASE_INPUT),
+                            )
+                        }
+                    }
+
+                    when (val test = state.connectionTest) {
+                        is ConnectionTestState.Success -> {
+                            Text(
+                                text = stringResource(Res.string.sync_test_success),
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        is ConnectionTestState.Failure -> {
+                            Text(
+                                text = syncErrorMessage(test.error),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        is ConnectionTestState.Idle -> {
+                            if (state.canTestOrSave && !state.enabled) {
+                                Text(
+                                    text = stringResource(Res.string.sync_test_before_save_hint),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        is ConnectionTestState.Testing -> Unit
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { onAction(SyncSettingsAction.TestConnectionClicked) },
+                            enabled =
+                                state.canTestOrSave &&
+                                    state.connectionTest !is ConnectionTestState.Testing &&
+                                    !state.isSaving,
+                            modifier =
+                                Modifier.weight(1f).testTag(TestTags.SYNC_TEST_CONNECTION_BUTTON),
+                        ) {
+                            if (
+                                state.connectionTest is ConnectionTestState.Testing &&
+                                    !state.isSaving
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(Res.string.sync_test_connection))
+                        }
+
+                        Button(
+                            onClick = { onAction(SyncSettingsAction.SaveAndEnableClicked) },
+                            enabled = state.canSave,
+                            modifier = Modifier.weight(1f).testTag(TestTags.SYNC_SAVE_BUTTON),
+                        ) {
+                            if (state.isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(Res.string.sync_save_and_enable))
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.sync_auto_sync),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Switch(
+                            checked = state.autoSyncEnabled,
+                            onCheckedChange = { onAction(SyncSettingsAction.ToggleAutoSync(it)) },
+                        )
+                    }
+
+                    if (isDesktop) {
+                        val intervalOptions = listOf(0, 15, 30, 60, 360)
+                        var intervalExpanded by remember { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.sync_interval),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color =
+                                    if (state.autoSyncEnabled) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            ExposedDropdownMenuBox(
+                                expanded = intervalExpanded,
+                                onExpandedChange = {
+                                    if (state.autoSyncEnabled) intervalExpanded = it
+                                },
+                                modifier = Modifier.width(200.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = syncIntervalLabel(state.syncIntervalMinutes),
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    enabled = state.autoSyncEnabled,
+                                    singleLine = true,
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(
+                                            expanded = intervalExpanded
+                                        )
+                                    },
+                                    textStyle = MaterialTheme.typography.bodyMedium,
+                                    modifier =
+                                        Modifier.menuAnchor(
+                                                ExposedDropdownMenuAnchorType.PrimaryNotEditable
+                                            )
+                                            .fillMaxWidth()
+                                            .clickableHoverIcon(state.autoSyncEnabled),
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = intervalExpanded,
+                                    onDismissRequest = { intervalExpanded = false },
+                                ) {
+                                    intervalOptions.forEach { minutes ->
+                                        DropdownMenuItem(
+                                            text = { Text(syncIntervalLabel(minutes)) },
+                                            onClick = {
+                                                intervalExpanded = false
+                                                onAction(
+                                                    SyncSettingsAction.IntervalSelected(minutes)
+                                                )
+                                            },
+                                            modifier = Modifier.clickableHoverIcon(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .clickable(enabled = state.autoSyncEnabled) {
+                                        onAction(SyncSettingsAction.SelectIntervalClicked)
+                                    }
+                                    .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.sync_interval),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color =
+                                    if (state.autoSyncEnabled) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = syncIntervalLabel(state.syncIntervalMinutes),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (
+                        state.enabled ||
+                            state.hasStoredPassword ||
+                            state.syncStatus !is SyncStatus.Disabled
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { onAction(SyncSettingsAction.DisconnectClicked) },
+                            modifier =
+                                Modifier.fillMaxWidth().testTag(TestTags.SYNC_DISCONNECT_BUTTON),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.sync_disconnect),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -670,6 +944,8 @@ fun SyncSettingsScreen(
         is SyncSettingsDialogState.EnterPassphrase -> {
             if (!state.isEncryptionFeatureEnabled) return
             var input by remember(dialog) { mutableStateOf("") }
+            val focusRequester = remember { FocusRequester() }
+            LaunchedEffect(dialog) { runCatching { focusRequester.requestFocus() } }
             AlertDialog(
                 onDismissRequest = { onAction(SyncSettingsAction.DismissDialog) },
                 title = { Text(stringResource(Res.string.sync_encryption_passphrase)) },
@@ -687,6 +963,28 @@ fun SyncSettingsScreen(
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             label = { Text(stringResource(Res.string.sync_encryption_passphrase)) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions =
+                                KeyboardActions(
+                                    onDone = {
+                                        if (input.isNotBlank()) {
+                                            onAction(SyncSettingsAction.SubmitPassphrase(input))
+                                        }
+                                    }
+                                ),
+                            modifier =
+                                Modifier.fillMaxWidth()
+                                    .focusRequester(focusRequester)
+                                    .onPreviewKeyEvent { event ->
+                                        if (
+                                            event.type == KeyEventType.KeyDown &&
+                                                event.key == Key.Enter &&
+                                                input.isNotBlank()
+                                        ) {
+                                            onAction(SyncSettingsAction.SubmitPassphrase(input))
+                                            true
+                                        } else false
+                                    },
                         )
                     }
                 },
@@ -905,34 +1203,44 @@ private fun BrowseRemoteFoldersDialog(
                         )
                     }
                     else -> {
-                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
-                            items(dialog.folders) { folderName ->
-                                val childPath =
-                                    if (dialog.currentPath.isEmpty()) "/$folderName"
-                                    else "${dialog.currentPath}/$folderName"
-                                Row(
-                                    modifier =
-                                        Modifier.fillMaxWidth()
-                                            .clickable {
-                                                onAction(
-                                                    SyncSettingsAction.NavigateRemoteFolder(
-                                                        childPath
+                        val foldersListState = rememberLazyListState()
+                        PlatformVerticalScrollContainer(
+                            listState = foldersListState,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                        ) {
+                            LazyColumn(
+                                state = foldersListState,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(dialog.folders) { folderName ->
+                                    val childPath =
+                                        if (dialog.currentPath.isEmpty()) "/$folderName"
+                                        else "${dialog.currentPath}/$folderName"
+                                    Row(
+                                        modifier =
+                                            Modifier.fillMaxWidth()
+                                                .clickableHoverIcon()
+                                                .clickable {
+                                                    onAction(
+                                                        SyncSettingsAction.NavigateRemoteFolder(
+                                                            childPath
+                                                        )
                                                     )
-                                                )
-                                            }
-                                            .padding(vertical = 10.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = folderName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                    )
+                                                }
+                                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = folderName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                        )
+                                    }
                                 }
                             }
                         }

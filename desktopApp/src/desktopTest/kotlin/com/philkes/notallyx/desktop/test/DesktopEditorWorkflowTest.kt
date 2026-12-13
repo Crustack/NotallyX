@@ -215,8 +215,14 @@ class DesktopEditorWorkflowTest : DesktopComposeUiTestBase() {
             val bodyNode = onNodeWithTag(TestTags.NOTE_BODY_INPUT)
             bodyNode.assertIsDisplayed()
 
-            // Open formatting bar
-            onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+            // Ensure formatting bar is open (on desktop it is docked and visible by default)
+            val formattingVisible = runCatching {
+                onNodeWithTag(TestTags.EDITOR_TOP_FORMATTING_BAR).assertIsDisplayed()
+            }
+                .isSuccess
+            if (!formattingVisible) {
+                onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+            }
 
             // Apply Bold, Italic, Strikethrough, Monospace
             bodyNode.performTextInputSelection(TextRange(0, 4))

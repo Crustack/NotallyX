@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ktfmt)
     alias(libs.plugins.koin.compiler)
     id("notallyx.kotlin.convention")

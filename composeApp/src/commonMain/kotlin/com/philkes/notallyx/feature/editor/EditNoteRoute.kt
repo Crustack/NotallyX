@@ -3,8 +3,8 @@ package com.philkes.notallyx.feature.editor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,6 +34,7 @@ import com.philkes.notallyx.core.ui.extensions.toggleMonospace
 import com.philkes.notallyx.core.ui.extensions.toggleStrikethrough
 import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.core.ui.platform.FilePicker
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.dao.LabelDao
@@ -55,6 +56,8 @@ import com.philkes.notallyx.data.model.extensions.toTxt
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.feature.editor.bottomsheet.ActionItem
 import com.philkes.notallyx.feature.editor.formatting.getFormattingState
+import com.philkes.notallyx.feature.editor.history.ChangeHistory
+import com.philkes.notallyx.feature.editor.history.CoalescingHistoryController
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.EditNoteScreen
 import com.philkes.notallyx.feature.editor.screens.SearchState
@@ -72,6 +75,7 @@ import com.philkes.notallyx.note_duplicated
 import com.philkes.notallyx.open_externally
 import com.philkes.notallyx.save
 import com.philkes.notallyx.save_to_device
+import com.philkes.notallyx.saved
 import com.philkes.notallyx.swap_action
 import com.philkes.notallyx.text_file
 import java.io.File
@@ -123,7 +127,8 @@ fun EditNoteRoute(
     var files by remember(noteId) { mutableStateOf(emptyList<FileAttachment>()) }
     var audios by remember(noteId) { mutableStateOf(emptyList<Audio>()) }
     var reminders by remember(noteId) { mutableStateOf(emptyList<Reminder>()) }
-    var isFormattingMenuVisible by remember(noteId) { mutableStateOf(false) }
+    var isFormattingMenuVisible by
+        remember(noteId) { mutableStateOf(PlatformLayoutConfig.useCompactDesktopControls) }
     var activeDialog by remember(noteId) { mutableStateOf<EditorDialogState?>(null) }
     var activeBottomSheet by remember(noteId) { mutableStateOf<EditorBottomSheetState?>(null) }
     var skipAutoSaveOnDispose by remember(noteId) { mutableStateOf(false) }
@@ -131,8 +136,20 @@ fun EditNoteRoute(
     var editVersion by remember(noteId) { mutableStateOf(0) }
 
     val swapActionTitle = stringResource(Res.string.swap_action)
-    val undoStack = remember(noteId) { mutableStateListOf<TextFieldValue>() }
-    val redoStack = remember(noteId) { mutableStateListOf<TextFieldValue>() }
+    val savedMsg = stringResource(Res.string.saved)
+    val historyController =
+        remember(noteId) {
+            CoalescingHistoryController<Pair<String, TextFieldValue>>(
+                history = ChangeHistory(maxSize = 500),
+                coalesceWindowMs = 500L,
+            ) { (restoredTitle, restoredBody) ->
+                title = restoredTitle
+                bodyValue = restoredBody
+                editVersion++
+            }
+        }
+    val canUndo by historyController.canUndo.collectAsState()
+    val canRedo by historyController.canRedo.collectAsState()
 
     var lastSelection by remember(noteId) { mutableStateOf(TextRange.Zero) }
     var searchState by remember(noteId) { mutableStateOf(SearchState()) }
@@ -152,17 +169,26 @@ fun EditNoteRoute(
             pathProvider?.getMediaDirectory(AttachmentStorageHelper.SUBFOLDER_FILES)
         }
 
-    fun recordUndo() {
-        undoStack.add(bodyValue)
-        redoStack.clear()
-    }
-
-    fun onBodyChange(newVal: TextFieldValue) {
+    fun onBodyChange(newVal: TextFieldValue, breakBoundary: Boolean = false) {
         if (newVal.selection.min < newVal.selection.max) {
             lastSelection = newVal.selection
         }
-        if (bodyValue.text != newVal.text || bodyValue.annotatedString != newVal.annotatedString) {
-            recordUndo()
+        val textChanged = bodyValue.text != newVal.text
+        val spansChanged = bodyValue.annotatedString != newVal.annotatedString
+        if (textChanged || spansChanged) {
+            val deltaLen = kotlin.math.abs(newVal.text.length - bodyValue.text.length)
+            val isWordBreak =
+                breakBoundary ||
+                    (!textChanged && spansChanged) ||
+                    deltaLen > 1 ||
+                    (newVal.text.length > bodyValue.text.length &&
+                        newVal.text.lastOrNull()?.isWhitespace() == true)
+            historyController.record(
+                before = title to bodyValue,
+                after = title to newVal,
+                coalescingKey = "body",
+                breakBoundary = isWordBreak,
+            )
             editVersion++
         }
         bodyValue = newVal
@@ -385,8 +411,8 @@ fun EditNoteRoute(
             viewMode = viewMode,
             folder = existingNote?.folder ?: Folder.NOTES,
             type = Type.NOTE,
-            canUndo = undoStack.isNotEmpty(),
-            canRedo = redoStack.isNotEmpty(),
+            canUndo = canUndo,
+            canRedo = canRedo,
             isFormattingMenuVisible = isFormattingMenuVisible,
             formattingState = formattingState,
             searchState = searchState,
@@ -419,13 +445,44 @@ fun EditNoteRoute(
         }
     }
 
+    val editorCommandBus = LocalEditorCommandBus.current
+    LaunchedEffect(editorCommandBus) {
+        editorCommandBus?.commands?.collect { cmd ->
+            when (cmd) {
+                EditorCommand.SAVE -> {
+                    saveNoteSuspend()
+                    onShowMessage?.invoke(savedMsg)
+                }
+                EditorCommand.UNDO -> historyController.undo()
+                EditorCommand.REDO -> historyController.redo()
+                EditorCommand.FIND -> searchState = SearchState(isActive = true, query = "")
+                EditorCommand.EXPORT -> {
+                    activeBottomSheet =
+                        EditorBottomSheetState.MoreNote(
+                            topActions = preferences.topActions,
+                            bottomAction = preferences.bottomAction,
+                        )
+                }
+            }
+        }
+    }
+
     EditNoteScreen(
         state = uiState,
         onAction = { action ->
             when (action) {
                 is EditNoteAction.TitleChanged -> {
-                    title = action.title
-                    editVersion++
+                    val before = title
+                    if (before != action.title) {
+                        historyController.record(
+                            before = before to bodyValue,
+                            after = action.title to bodyValue,
+                            coalescingKey = "title",
+                            breakBoundary = action.title.lastOrNull()?.isWhitespace() == true,
+                        )
+                        title = action.title
+                        editVersion++
+                    }
                 }
                 is EditNoteAction.BodyChanged -> {
                     onBodyChange(action.bodyValue)
@@ -476,7 +533,7 @@ fun EditNoteRoute(
                                 .map { it.attachment }
                         val errors =
                             results.filterIsInstance<AttachmentImportResult.Failure>().map {
-                                FileError(it.fileName, it.reason, FileType.IMAGE)
+                                FileError(it.fileName, it.reason, FileType.ANY)
                             }
                         if (added.isNotEmpty()) {
                             files = files + added
@@ -505,7 +562,7 @@ fun EditNoteRoute(
                             }
                         val errors =
                             results.filterIsInstance<AttachmentImportResult.Failure>().map {
-                                FileError(it.fileName, it.reason, FileType.IMAGE)
+                                FileError(it.fileName, it.reason, FileType.ANY)
                             }
                         if (added.isNotEmpty()) {
                             audios = audios + added
@@ -746,18 +803,10 @@ fun EditNoteRoute(
                     }
                 }
                 is EditNoteAction.Undo -> {
-                    if (undoStack.isNotEmpty()) {
-                        redoStack.add(bodyValue)
-                        bodyValue = undoStack.removeAt(undoStack.lastIndex)
-                        editVersion++
-                    }
+                    historyController.undo()
                 }
                 is EditNoteAction.Redo -> {
-                    if (redoStack.isNotEmpty()) {
-                        undoStack.add(bodyValue)
-                        bodyValue = redoStack.removeAt(redoStack.lastIndex)
-                        editVersion++
-                    }
+                    historyController.redo()
                 }
                 is EditNoteAction.StartSearch -> {
                     searchState = SearchState(isActive = true, query = "")
@@ -767,11 +816,12 @@ fun EditNoteRoute(
                         if (action.query.isBlank()) 0
                         else {
                             var c = 0
-                            var idx = bodyValue.text.indexOf(action.query, ignoreCase = true)
-                            while (idx != -1) {
-                                c++
-                                idx =
-                                    bodyValue.text.indexOf(action.query, idx + 1, ignoreCase = true)
+                            for (haystack in listOf(title, bodyValue.text)) {
+                                var idx = haystack.indexOf(action.query, ignoreCase = true)
+                                while (idx != -1) {
+                                    c++
+                                    idx = haystack.indexOf(action.query, idx + 1, ignoreCase = true)
+                                }
                             }
                             c
                         }
@@ -823,11 +873,28 @@ fun EditNoteRoute(
                 is EditNoteAction.ActionLongClicked -> {
                     if (onUpdatePreferences != null) {
                         val isBottom = action.action == preferences.bottomAction
+                        val pinnedOthers =
+                            (preferences.topActions + preferences.bottomAction).toSet() -
+                                action.action
+                        val candidates =
+                            EditorRouteHelpers.availableDesktopNoteActions().filterNot {
+                                it in pinnedOthers
+                            }
                         activeBottomSheet =
                             EditorBottomSheetState.ActionSelection(
-                                actions = EditorRouteHelpers.availableDesktopNoteActions(),
+                                actions = candidates,
                                 oldAction = action.action,
                                 title = swapActionTitle,
+                                onReset = {
+                                    onUpdatePreferences { prefs ->
+                                        prefs.copy(
+                                            noteTopActions = PreferencesUiModel().noteTopActions,
+                                            noteBottomAction =
+                                                PreferencesUiModel().noteBottomAction,
+                                        )
+                                    }
+                                    activeBottomSheet = null
+                                },
                                 onHelpClick = { shareHandler?.openUrl(DocsLinks.editActions) },
                                 onActionSelected = { replacement ->
                                     onUpdatePreferences { prefs ->
@@ -1117,6 +1184,12 @@ fun EditNoteRoute(
                 }
                 is EditNoteAction.DismissBottomSheet -> {
                     activeBottomSheet = null
+                }
+                is EditNoteAction.SaveRequested -> {
+                    scope.launch {
+                        saveNoteSuspend()
+                        onShowMessage?.invoke(savedMsg)
+                    }
                 }
                 is EditNoteAction.BackClicked -> {
                     skipAutoSaveOnDispose = true

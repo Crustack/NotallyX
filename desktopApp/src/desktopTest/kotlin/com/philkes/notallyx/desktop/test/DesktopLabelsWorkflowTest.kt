@@ -3,7 +3,6 @@ package com.philkes.notallyx.desktop.test
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -103,7 +102,11 @@ class DesktopLabelsWorkflowTest : DesktopComposeUiTestBase() {
                 .performScrollTo()
                 .performClick()
 
-            onNode(hasText("Work2") and !hasAnyAncestor(hasTestTag(TestTags.NAV_NOTES)))
+            onNode(
+                    hasText("Work2") and
+                        !hasAnyAncestor(hasTestTag(TestTags.NAV_NOTES)) and
+                        !hasAnyAncestor(hasTestTag(TestTags.NAV_DRAWER))
+                )
                 .performClick()
             onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).performClick()
             onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
@@ -122,13 +125,12 @@ class DesktopLabelsWorkflowTest : DesktopComposeUiTestBase() {
             onNodeWithText("Unlabeled Memo", useUnmergedTree = true).assertIsDisplayed()
             onNodeWithText("Work2 Sprint Plan", useUnmergedTree = true).assertDoesNotExist()
 
-            // 6. Click "Work2" in Labels screen -> navigates to Search pre-filtered with "Work2"
+            // 6. Click "Work2" in Labels screen -> navigates to exact DisplayLabel view
             openDrawerAndNavigate(Res.string.labels)
             onNodeWithTag(TestTags.NAV_LABELS).assertIsDisplayed()
             onNode(hasTestTag(TestTags.LABEL_ITEM) and hasText("Work2")).performClick()
 
-            onNodeWithTag(TestTags.NAV_SEARCH).assertIsDisplayed()
-            onNodeWithTag(TestTags.SEARCH_INPUT).assertTextContains("Work2")
+            onNodeWithTag(TestTags.NAV_DISPLAY_LABEL).assertIsDisplayed()
             waitForText("Work2 Sprint Plan")
             onNodeWithText("Unlabeled Memo", useUnmergedTree = true).assertDoesNotExist()
 

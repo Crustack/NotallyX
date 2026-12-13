@@ -8,6 +8,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -301,8 +303,10 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
         val bodyNode = onNodeWithTag(TestTags.NOTE_BODY_INPUT)
         bodyNode.performTextInput(text)
 
-        // Open formatting bar
-        onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+        // Open formatting bar if not already docked open (Desktop docks it by default)
+        if (onAllNodesWithTag(TestTags.EDITOR_TOP_FORMATTING_BAR).fetchSemanticsNodes().isEmpty()) {
+            onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+        }
 
         // Select and format "Lorem" as bold
         bodyNode.performTextInputSelection(TextRange(0, 5))
@@ -374,8 +378,10 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
         val bodyNode = onNodeWithTag(TestTags.NOTE_BODY_INPUT)
         bodyNode.performTextInput("Visit website for info")
 
-        // Open formatting bar
-        onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+        // Open formatting bar if not already docked open (Desktop docks it by default)
+        if (onAllNodesWithTag(TestTags.EDITOR_TOP_FORMATTING_BAR).fetchSemanticsNodes().isEmpty()) {
+            onNodeWithContentDescriptionRes(Res.string.edit).performClick()
+        }
 
         // Select "website" (range 6 to 13)
         bodyNode.performTextInputSelection(TextRange(6, 13))
@@ -447,7 +453,10 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             onAllNodesWithText("Search In Note").fetchSemanticsNodes().isNotEmpty()
         }
         onNodeWithContentDescriptionRes(Res.string.search).performClick()
-        onNodeWithContentDescriptionRes(Res.string.search).performTextInput("apple")
+        val searchDesc = runBlocking {
+            org.jetbrains.compose.resources.getString(Res.string.search)
+        }
+        onNode(hasContentDescription(searchDesc) and hasSetTextAction()).performTextInput("apple")
 
         onNodeWithText("1/3").assertIsDisplayed()
 

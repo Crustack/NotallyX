@@ -21,7 +21,9 @@ import com.philkes.notallyx.core.ui.platform.FilePicker
 import com.philkes.notallyx.core.ui.platform.PermissionChecker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.desktop.DesktopAppInfo
+import com.philkes.notallyx.desktop.DesktopCommandBus
 import com.philkes.notallyx.desktop.DesktopPreferencesStore
+import com.philkes.notallyx.desktop.DesktopWindowStateStore
 import com.philkes.notallyx.desktop.reminder.ComposeDesktopNotificationStringsProvider
 import com.philkes.notallyx.desktop.reminder.DesktopClock
 import com.philkes.notallyx.desktop.reminder.DesktopNotificationPresenter
@@ -62,7 +64,7 @@ val desktopPlatformModule = module {
     single<AppInfo> { DesktopAppInfo() }
     single<FileStorage> { DesktopFileStorage() }
     single<PathProvider> { DesktopPathProvider() }
-    single<Logger> { DesktopLogger() }
+    single<Logger> { DesktopLogger(get()) }
     single<FilePicker> { DesktopFilePicker() }
     single<ShareHandler> { DesktopShareHandler() }
     single<PermissionChecker> { DesktopPermissionChecker() }
@@ -97,6 +99,8 @@ val desktopPlatformModule = module {
     }
     single<PdfExporter> { DesktopPdfExporter() }
     single<DesktopPreferencesStore> { DesktopPreferencesStore(get()) }
+    single<DesktopWindowStateStore> { DesktopWindowStateStore(get()) }
+    single<DesktopCommandBus> { DesktopCommandBus() }
     single<SecurePreferencesStore> { DesktopSecurePreferencesStore(get()) }
     single<WebDavClient> {
         RoutingSyncClient(

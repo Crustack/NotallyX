@@ -3,6 +3,7 @@ package com.philkes.notallyx.feature.editor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,14 @@ import com.philkes.notallyx.data.model.extensions.toMarkdown
 import com.philkes.notallyx.data.model.extensions.toTxt
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.feature.editor.bottomsheet.ActionItem
+import com.philkes.notallyx.feature.editor.history.ChangeHistory
+import com.philkes.notallyx.feature.editor.history.CoalescingHistoryController
+import com.philkes.notallyx.feature.editor.listitem.checkItem
+import com.philkes.notallyx.feature.editor.listitem.cloneList
+import com.philkes.notallyx.feature.editor.listitem.initChildren
+import com.philkes.notallyx.feature.editor.listitem.initOrders
+import com.philkes.notallyx.feature.editor.listitem.moveWithChildren
+import com.philkes.notallyx.feature.editor.listitem.removeWithChildren
 import com.philkes.notallyx.feature.editor.screens.EditListScreen
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.SearchState
@@ -58,6 +67,7 @@ import com.philkes.notallyx.note_duplicated
 import com.philkes.notallyx.open_externally
 import com.philkes.notallyx.save
 import com.philkes.notallyx.save_to_device
+import com.philkes.notallyx.saved
 import com.philkes.notallyx.swap_action
 import com.philkes.notallyx.text_file
 import java.io.File
@@ -112,8 +122,24 @@ fun EditListRoute(
     var skipAutoSaveOnDispose by remember(noteId) { mutableStateOf(false) }
     var editVersion by remember(noteId) { mutableStateOf(0) }
 
-    val undoStack = remember(noteId) { mutableStateListOf<List<ListItem>>() }
-    val redoStack = remember(noteId) { mutableStateListOf<List<ListItem>>() }
+    val savedMsg = stringResource(Res.string.saved)
+    val historyController =
+        remember(noteId) {
+            CoalescingHistoryController<Pair<String, List<ListItem>>>(
+                history = ChangeHistory(maxSize = 500),
+                coalesceWindowMs = 500L,
+            ) { (restoredTitle, restoredItems) ->
+                title = restoredTitle
+                items.clear()
+                val cloned = restoredItems.cloneList()
+                initOrders(cloned)
+                initChildren(cloned)
+                items.addAll(cloned)
+                editVersion++
+            }
+        }
+    val canUndo by historyController.canUndo.collectAsState()
+    val canRedo by historyController.canRedo.collectAsState()
     var searchState by remember(noteId) { mutableStateOf(SearchState()) }
 
     val copiedMsg = stringResource(Res.string.copied_to_clipboard)
@@ -130,9 +156,24 @@ fun EditListRoute(
             pathProvider?.getMediaDirectory(AttachmentStorageHelper.SUBFOLDER_FILES)
         }
 
-    fun recordUndo() {
-        undoStack.add(items.toList())
-        redoStack.clear()
+    fun applyListMutation(
+        coalescingKey: String? = null,
+        breakBoundary: Boolean = true,
+        mutate: (MutableList<ListItem>) -> Unit,
+    ) {
+        val before = items.cloneList()
+        val working = items.cloneList()
+        mutate(working)
+        initOrders(working)
+        initChildren(working)
+        historyController.record(
+            before = title to before,
+            after = title to working.cloneList(),
+            coalescingKey = coalescingKey,
+            breakBoundary = breakBoundary,
+        )
+        items.clear()
+        items.addAll(working)
         editVersion++
     }
 
@@ -156,9 +197,13 @@ fun EditListRoute(
                 reminders = note.reminders
                 items.clear()
                 val loadedItems =
-                    note.items.mapIndexed { index, item ->
-                        if (item.id < 0) item.copy(id = index) else item
-                    }
+                    note.items
+                        .mapIndexed { index, item ->
+                            if (item.id < 0) item.copy(id = index) else item
+                        }
+                        .cloneList()
+                initOrders(loadedItems)
+                initChildren(loadedItems)
                 items.addAll(loadedItems)
             }
             isLoaded = true
@@ -341,39 +386,94 @@ fun EditListRoute(
             reminders = reminders,
             folder = existingNote?.folder ?: Folder.NOTES,
             type = Type.LIST,
-            canUndo = undoStack.isNotEmpty(),
-            canRedo = redoStack.isNotEmpty(),
+            canUndo = canUndo,
+            canRedo = canRedo,
             searchState = searchState,
             preferences = preferences,
             activeDialog = activeDialog,
             activeBottomSheet = activeBottomSheet,
         )
 
+    val editorCommandBus = LocalEditorCommandBus.current
+    LaunchedEffect(editorCommandBus) {
+        editorCommandBus?.commands?.collect { cmd ->
+            when (cmd) {
+                EditorCommand.SAVE -> {
+                    saveListSuspend()
+                    onShowMessage?.invoke(savedMsg)
+                }
+                EditorCommand.UNDO -> historyController.undo()
+                EditorCommand.REDO -> historyController.redo()
+                EditorCommand.FIND -> searchState = SearchState(isActive = true, query = "")
+                EditorCommand.EXPORT -> {
+                    activeBottomSheet =
+                        EditorBottomSheetState.MoreList(
+                            topActions = preferences.topActions,
+                            bottomAction = preferences.bottomAction,
+                        )
+                }
+            }
+        }
+    }
+
     EditListScreen(
         state = uiState,
         onAction = { action ->
             when (action) {
                 is EditListAction.TitleChanged -> {
-                    title = action.title
-                    editVersion++
+                    val before = title
+                    if (before != action.title) {
+                        historyController.record(
+                            before = before to items.cloneList(),
+                            after = action.title to items.cloneList(),
+                            coalescingKey = "title",
+                            breakBoundary = action.title.lastOrNull()?.isWhitespace() == true,
+                        )
+                        title = action.title
+                        editVersion++
+                    }
                 }
                 is EditListAction.OpenAddSheetClicked -> {
                     activeBottomSheet = EditorBottomSheetState.Add
                 }
                 is EditListAction.AddItemClicked -> {
                     if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
-                    recordUndo()
-                    val nextId = (items.maxOfOrNull { it.id } ?: -1) + 1
-                    items.add(
-                        ListItem(
-                            id = nextId,
-                            body = "",
-                            checked = false,
-                            isChild = false,
-                            order = items.size,
-                            children = mutableListOf(),
+                    applyListMutation { working ->
+                        val nextId = (working.maxOfOrNull { it.id } ?: -1) + 1
+                        working.add(
+                            ListItem(
+                                id = nextId,
+                                body = "",
+                                checked = false,
+                                isChild = false,
+                                order = working.size,
+                                children = mutableListOf(),
+                            )
                         )
-                    )
+                    }
+                }
+                is EditListAction.AddItemAfter -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
+                    applyListMutation { working ->
+                        val nextId = (working.maxOfOrNull { it.id } ?: -1) + 1
+                        val idx = working.indexOfFirst {
+                            if (action.item.id >= 0) it.id == action.item.id
+                            else it.body == action.item.body
+                        }
+                        val insertIndex = if (idx >= 0) idx + 1 else working.size
+                        val isChild = if (idx >= 0) working[idx].isChild else false
+                        working.add(
+                            insertIndex,
+                            ListItem(
+                                id = nextId,
+                                body = "",
+                                checked = false,
+                                isChild = isChild,
+                                order = insertIndex,
+                                children = mutableListOf(),
+                            ),
+                        )
+                    }
                 }
                 is EditListAction.AddImages -> {
                     activeBottomSheet = null
@@ -556,13 +656,18 @@ fun EditListRoute(
                     }
                 }
                 is EditListAction.ItemTextChanged -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
                     val index = items.indexOfFirst {
                         if (action.item.id >= 0) it.id == action.item.id
                         else it.body == action.item.body
                     }
                     if (index != -1 && items[index].body != action.newText) {
-                        recordUndo()
-                        items[index] = items[index].copy(body = action.newText)
+                        applyListMutation(
+                            coalescingKey = "item_${items[index].id}",
+                            breakBoundary = action.newText.lastOrNull()?.isWhitespace() == true,
+                        ) { working ->
+                            working[index].body = action.newText
+                        }
                     }
                 }
                 is EditListAction.ItemChecked -> {
@@ -571,69 +676,58 @@ fun EditListRoute(
                         else it.body == action.item.body
                     }
                     if (index != -1) {
-                        recordUndo()
-                        items[index] =
-                            items[index].copy(
-                                checked = action.checked,
-                                checkedTimestamp =
-                                    if (action.checked) System.currentTimeMillis() else null,
-                            )
+                        applyListMutation { working ->
+                            working.checkItem(working[index], action.checked)
+                        }
                     }
                 }
                 is EditListAction.ItemDeleted -> {
-                    recordUndo()
-                    if (action.item.id >= 0) {
-                        items.removeAll { it.id == action.item.id }
-                    } else {
-                        val index = items.indexOfFirst { it.body == action.item.body }
-                        if (index != -1) items.removeAt(index)
-                    }
-                }
-                is EditListAction.ItemSwipeRight -> {
-                    val index = items.indexOfFirst {
-                        if (action.item.id >= 0) it.id == action.item.id
-                        else it.body == action.item.body
-                    }
-                    if (index > 0) {
-                        recordUndo()
-                        items[index] = items[index].copy(isChild = true)
-                    }
-                }
-                is EditListAction.ItemSwipeLeft -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
                     val index = items.indexOfFirst {
                         if (action.item.id >= 0) it.id == action.item.id
                         else it.body == action.item.body
                     }
                     if (index != -1) {
-                        recordUndo()
-                        items[index] = items[index].copy(isChild = false)
+                        applyListMutation { working -> working.removeWithChildren(index) }
+                    }
+                }
+                is EditListAction.ItemSwipeRight -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
+                    val index = items.indexOfFirst {
+                        if (action.item.id >= 0) it.id == action.item.id
+                        else it.body == action.item.body
+                    }
+                    if (index > 0 && !items[index].isChild && items[index].children.isEmpty()) {
+                        applyListMutation { working -> working[index].isChild = true }
+                    }
+                }
+                is EditListAction.ItemSwipeLeft -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
+                    val index = items.indexOfFirst {
+                        if (action.item.id >= 0) it.id == action.item.id
+                        else it.body == action.item.body
+                    }
+                    if (index != -1 && items[index].isChild) {
+                        applyListMutation { working -> working[index].isChild = false }
                     }
                 }
                 is EditListAction.ItemMove -> {
+                    if (viewMode == NoteViewMode.READ_ONLY) return@EditListScreen
                     if (action.fromIndex in items.indices && action.toIndex in items.indices) {
-                        recordUndo()
-                        val moved = items.removeAt(action.fromIndex)
-                        items.add(action.toIndex, moved)
-                        items.forEachIndexed { idx, itm -> items[idx] = itm.copy(order = idx) }
+                        applyListMutation { working ->
+                            working.moveWithChildren(
+                                action.fromIndex,
+                                action.toIndex,
+                                action.originalItem,
+                            )
+                        }
                     }
                 }
                 is EditListAction.Undo -> {
-                    if (undoStack.isNotEmpty()) {
-                        redoStack.add(items.toList())
-                        val prev = undoStack.removeAt(undoStack.lastIndex)
-                        items.clear()
-                        items.addAll(prev)
-                        editVersion++
-                    }
+                    historyController.undo()
                 }
                 is EditListAction.Redo -> {
-                    if (redoStack.isNotEmpty()) {
-                        undoStack.add(items.toList())
-                        val next = redoStack.removeAt(redoStack.lastIndex)
-                        items.clear()
-                        items.addAll(next)
-                        editVersion++
-                    }
+                    historyController.redo()
                 }
                 is EditListAction.MoreOptionsClicked -> {
                     activeBottomSheet =
@@ -645,11 +739,28 @@ fun EditListRoute(
                 is EditListAction.ActionLongClicked -> {
                     if (onUpdatePreferences != null) {
                         val isBottom = action.action == preferences.bottomAction
+                        val pinnedOthers =
+                            (preferences.topActions + preferences.bottomAction).toSet() -
+                                action.action
+                        val candidates =
+                            EditorRouteHelpers.availableDesktopListActions().filterNot {
+                                it in pinnedOthers
+                            }
                         activeBottomSheet =
                             EditorBottomSheetState.ActionSelection(
-                                actions = EditorRouteHelpers.availableDesktopListActions(),
+                                actions = candidates,
                                 oldAction = action.action,
                                 title = swapActionTitle,
+                                onReset = {
+                                    onUpdatePreferences { prefs ->
+                                        prefs.copy(
+                                            listTopActions = PreferencesUiModel().listTopActions,
+                                            listBottomAction =
+                                                PreferencesUiModel().listBottomAction,
+                                        )
+                                    }
+                                    activeBottomSheet = null
+                                },
                                 onHelpClick = { shareHandler?.openUrl(DocsLinks.editActions) },
                                 onActionSelected = { replacement ->
                                     onUpdatePreferences { prefs ->
@@ -670,33 +781,43 @@ fun EditListRoute(
                 is EditListAction.ListActionClicked -> {
                     when (action.action) {
                         PrefEditListAction.CHECK_ALL -> {
-                            recordUndo()
                             val now = System.currentTimeMillis()
-                            val updated = items.map {
-                                it.copy(checked = true, checkedTimestamp = now)
+                            applyListMutation { working ->
+                                working.forEach {
+                                    it.checked = true
+                                    it.checkedTimestamp = now
+                                }
                             }
-                            items.clear()
-                            items.addAll(updated)
                             activeBottomSheet = null
                         }
                         PrefEditListAction.UNCHECK_ALL -> {
-                            recordUndo()
-                            val updated = items.map {
-                                it.copy(checked = false, checkedTimestamp = null)
+                            applyListMutation { working ->
+                                working.forEach {
+                                    it.checked = false
+                                    it.checkedTimestamp = null
+                                }
                             }
-                            items.clear()
-                            items.addAll(updated)
                             activeBottomSheet = null
                         }
                         PrefEditListAction.DELETE_CHECKED -> {
-                            recordUndo()
-                            items.removeAll { it.checked }
+                            applyListMutation { working -> working.removeAll { it.checked } }
                             activeBottomSheet = null
                         }
                     }
                 }
                 is EditListAction.SearchQueryChanged -> {
-                    val count = countChecklistMatches(items, action.query)
+                    val titleMatches =
+                        if (action.query.isBlank()) 0
+                        else {
+                            var c = 0
+                            var idx = title.indexOf(action.query, ignoreCase = true)
+                            while (idx != -1) {
+                                c++
+                                idx = title.indexOf(action.query, idx + 1, ignoreCase = true)
+                            }
+                            c
+                        }
+                    val count = titleMatches + countChecklistMatches(items, action.query)
                     searchState =
                         SearchState(
                             isActive = true,
@@ -1007,6 +1128,12 @@ fun EditListRoute(
                 }
                 is EditListAction.DismissBottomSheet -> {
                     activeBottomSheet = null
+                }
+                is EditListAction.SaveRequested -> {
+                    scope.launch {
+                        saveListSuspend()
+                        onShowMessage?.invoke(savedMsg)
+                    }
                 }
                 is EditListAction.BackClicked -> {
                     skipAutoSaveOnDispose = true

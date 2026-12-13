@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -42,13 +43,26 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.add
+import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.decrease
+import com.philkes.notallyx.increase
 import com.philkes.notallyx.remove
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/** Parses raw or unit-formatted stepper input (e.g. "5s", "7 days", "-1", "30") into an Int. */
+internal fun parseStepperInput(raw: String, valueRange: IntRange): Int? {
+    val trimmed = raw.trim()
+    val direct = trimmed.toIntOrNull()
+    if (direct != null) return direct.coerceIn(valueRange)
+    val match = Regex("^-?\\d+").find(trimmed)?.value?.toIntOrNull()
+    return match?.coerceIn(valueRange)
+}
 
 /** Composable replacing preference_stepper.xml layout. */
 @Composable
@@ -62,8 +76,14 @@ internal fun StepperPreferenceRow(
     onValueChange: (Int) -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
+    var isFocused by remember { mutableStateOf(false) }
     var textValue by
-        remember(value) { mutableStateOf(labelFormatter?.invoke(value) ?: value.toString()) }
+        remember(value, isFocused) {
+            mutableStateOf(
+                if (isFocused) value.toString()
+                else labelFormatter?.invoke(value) ?: value.toString()
+            )
+        }
 
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
@@ -114,6 +134,7 @@ internal fun StepperPreferenceRow(
                 modifier =
                     Modifier.height(36.dp)
                         .width(36.dp)
+                        .clickableHoverIcon(minusEnabled)
                         .testTag("${TestTags.STEPPER_DECREASE}_$title")
                         .repeatingClickable(
                             enabled = minusEnabled,
@@ -127,7 +148,7 @@ internal fun StepperPreferenceRow(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         painter = painterResource(Res.drawable.remove),
-                        contentDescription = "Decrease",
+                        contentDescription = stringResource(Res.string.decrease),
                         tint = iconMinusColor,
                     )
                 }
@@ -152,8 +173,8 @@ internal fun StepperPreferenceRow(
                         value = textValue,
                         onValueChange = { input ->
                             textValue = input
-                            val parsed = input.toIntOrNull()
-                            if (parsed != null && parsed in valueRange) {
+                            val parsed = parseStepperInput(input, valueRange)
+                            if (parsed != null && input.trim().toIntOrNull() in valueRange) {
                                 currentOnValueChange(parsed)
                             }
                         },
@@ -176,14 +197,21 @@ internal fun StepperPreferenceRow(
                             KeyboardActions(
                                 onDone = {
                                     focusManager.clearFocus()
-                                    val parsed =
-                                        textValue.toIntOrNull()?.coerceIn(valueRange) ?: value
+                                    val parsed = parseStepperInput(textValue, valueRange) ?: value
                                     currentOnValueChange(parsed)
                                 }
                             ),
                         modifier =
                             Modifier.wrapContentWidth()
                                 .widthIn(min = 24.dp)
+                                .onFocusChanged { focusState ->
+                                    if (isFocused && !focusState.isFocused) {
+                                        val parsed =
+                                            parseStepperInput(textValue, valueRange) ?: currentValue
+                                        currentOnValueChange(parsed)
+                                    }
+                                    isFocused = focusState.isFocused
+                                }
                                 .testTag("${TestTags.STEPPER_INPUT}_$title"),
                     )
                 }
@@ -203,6 +231,7 @@ internal fun StepperPreferenceRow(
                 modifier =
                     Modifier.height(36.dp)
                         .width(36.dp)
+                        .clickableHoverIcon(plusEnabled)
                         .testTag("${TestTags.STEPPER_INCREASE}_$title")
                         .repeatingClickable(
                             enabled = plusEnabled,
@@ -216,7 +245,7 @@ internal fun StepperPreferenceRow(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         painter = painterResource(Res.drawable.add),
-                        contentDescription = "Increase",
+                        contentDescription = stringResource(Res.string.increase),
                         tint = iconPlusColor,
                     )
                 }

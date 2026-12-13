@@ -67,6 +67,8 @@ sealed interface EditListAction {
 
     data object AddItemClicked : EditListAction
 
+    data class AddItemAfter(val item: ListItem) : EditListAction
+
     data object OpenAddSheetClicked : EditListAction
 
     data class SearchQueryChanged(val query: String) : EditListAction
@@ -106,6 +108,8 @@ sealed interface EditListAction {
     data class ReminderClicked(val reminder: Reminder) : EditListAction
 
     data object BackClicked : EditListAction
+
+    data object SaveRequested : EditListAction
 
     data object DismissDialog : EditListAction
 
