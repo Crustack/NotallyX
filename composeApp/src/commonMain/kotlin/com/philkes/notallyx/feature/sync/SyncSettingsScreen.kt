@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -705,11 +706,13 @@ fun SyncSettingsScreen(
                             )
                         }
                         is ConnectionTestState.Failure -> {
-                            Text(
-                                text = syncErrorMessage(test.error),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = syncErrorMessage(test.error),
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                         }
                         is ConnectionTestState.Idle -> {
                             if (state.canTestOrSave && !state.enabled) {
@@ -1158,11 +1161,13 @@ private fun BrowseRemoteFoldersDialog(
                         }
                     }
                     if (dialog.newFolderError != null) {
-                        Text(
-                            text = syncErrorMessage(dialog.newFolderError),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = syncErrorMessage(dialog.newFolderError),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                 }
 
@@ -1182,11 +1187,13 @@ private fun BrowseRemoteFoldersDialog(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = syncErrorMessage(dialog.error),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
+                            SelectionContainer {
+                                Text(
+                                    text = syncErrorMessage(dialog.error),
+                                    color = MaterialTheme.colorScheme.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                             OutlinedButton(
                                 onClick = { onAction(SyncSettingsAction.RefreshRemoteFolders) }
                             ) {
@@ -1384,11 +1391,13 @@ private fun SyncStatusCard(
             }
 
             if (status is SyncStatus.Error) {
-                Text(
-                    text = syncErrorMessage(status.error),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                )
+                SelectionContainer {
+                    Text(
+                        text = syncErrorMessage(status.error),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
             }
 
             if (status is SyncStatus.Idle && status.lastConflictCount > 0) {

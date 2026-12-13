@@ -1,5 +1,6 @@
 package com.philkes.notallyx.core.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -7,9 +8,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.Theme
+import com.philkes.notallyx.core.ui.extensions.setLightStatusAndNavBar
 
 /**
  * Main Composable Theme for NotallyX.
@@ -45,6 +49,15 @@ actual fun NotallyXTheme(
             theme == Theme.FOLLOW_SYSTEM -> if (systemInDark) DarkColorScheme else LightColorScheme
             else -> LightColorScheme
         }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        DisposableEffect(view, isDark) {
+            val window = (view.context as? Activity)?.window
+            window?.setLightStatusAndNavBar(!isDark, view)
+            onDispose {}
+        }
+    }
 
     MaterialTheme(
         colorScheme = colorScheme,

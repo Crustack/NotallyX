@@ -114,12 +114,13 @@ class NavigationState(
     @Composable
     fun toDecoratedEntries(entryProvider: (NavKey) -> NavEntry<NavKey>): List<NavEntry<NavKey>> {
         val decoratedEntries = backStacks.mapValues { (_, stack) ->
+            val saveableDecorator = rememberSaveableStateHolderNavEntryDecorator<NavKey>()
+            val viewModelDecorator = rememberViewModelStoreNavEntryDecorator<NavKey>()
+            val resultDecorator = rememberResultEventBusNavEntryDecorator<NavKey>(resultEventBus)
             val decorators =
-                listOf(
-                    rememberSaveableStateHolderNavEntryDecorator<NavKey>(),
-                    rememberViewModelStoreNavEntryDecorator<NavKey>(),
-                    rememberResultEventBusNavEntryDecorator<NavKey>(resultEventBus),
-                )
+                remember(saveableDecorator, viewModelDecorator, resultDecorator) {
+                    listOf(saveableDecorator, viewModelDecorator, resultDecorator)
+                }
             rememberDecoratedNavEntries(
                 backStack = stack,
                 entryDecorators = decorators,

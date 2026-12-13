@@ -1,9 +1,12 @@
 package com.philkes.notallyx.feature.main
 
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,7 +66,18 @@ class MainActivity : LockedActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.auto(Color.TRANSPARENT, LEGACY_DARK_NAV_SCRIM)
+                },
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         val composeView = androidx.compose.ui.platform.ComposeView(this)
         rootView = composeView
@@ -500,6 +514,7 @@ class MainActivity : LockedActivity() {
         const val EXTRA_SKIP_START_VIEW_ON_BACK = "notallyx.intent.extra.SKIP_START_VIEW_ON_BACK"
         const val EXTRA_DISPLAYED_LABEL = "notallyx.intent.extra.DISPLAYED_LABEL"
         private const val ACTION_SEARCH = 1001
+        private val LEGACY_DARK_NAV_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
         val ACTIVITES_WITHOUT_SEARCH =
             setOf(NotallyNavKey.Settings, NotallyNavKey.Reminders, NotallyNavKey.Labels)
     }

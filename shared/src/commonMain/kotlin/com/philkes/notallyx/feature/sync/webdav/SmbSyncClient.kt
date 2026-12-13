@@ -13,6 +13,7 @@ import com.hierynomus.security.bc.BCSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.auth.NtlmAuthenticator
 import com.hierynomus.smbj.common.SMBRuntimeException
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
@@ -361,9 +362,22 @@ class SmbSyncClient internal constructor(private val gateway: SmbShareGateway) :
                 return SyncException(SyncError.PermissionDenied, throwable.message, throwable)
             }
 
+            if (throwable is LinkageError) {
+                val detail =
+                    "SMB runtime error (${throwable::class.simpleName}: ${throwable.message ?: "missing class"})"
+                return SyncException(SyncError.Unexpected(detail), detail, throwable)
+            }
+
+            val fallbackMessage =
+                throwable.message
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { msg ->
+                        if (msg.contains(' ')) msg else "${throwable::class.simpleName}: $msg"
+                    } ?: "Unexpected SMB error (${throwable::class.simpleName})"
+
             return SyncException(
-                SyncError.Unexpected(throwable.message ?: "Unexpected SMB error"),
-                throwable.message,
+                SyncError.Unexpected(fallbackMessage),
+                fallbackMessage,
                 throwable,
             )
         }
@@ -431,6 +445,7 @@ internal class SmbjShareGateway : SmbShareGateway {
                     SMB2Dialect.SMB_2_1,
                     SMB2Dialect.SMB_2_0_2,
                 )
+                .withAuthenticators(listOf(NtlmAuthenticator.Factory()))
                 .withSecurityProvider(BCSecurityProvider())
                 .withDfsEnabled(true)
                 .withTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)

@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
@@ -49,13 +50,13 @@ fun EditListRoute(
     val context = LocalContext.current
     val activity = LocalActivity.current
 
+    remember(key) { viewModel.prepareForKey(key) }
+
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     BackHandler(enabled = uiState.activeBottomSheet == null && uiState.activeDialog == null) {
         viewModel.onAction(EditListAction.BackClicked)
     }
-
-    LaunchedEffect(key) { viewModel.onAction(EditListAction.Init(key)) }
 
     DisposableEffect(key) { onDispose { viewModel.saveOnExitIfNeeded() } }
 

@@ -3,6 +3,8 @@ package com.philkes.notallyx.feature.main
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,11 +12,16 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
@@ -28,6 +35,7 @@ import androidx.navigation3.runtime.result.ResultEffect
 import androidx.navigation3.scene.DialogSceneStrategy
 import androidx.navigation3.ui.NavDisplay
 import com.philkes.notallyx.R
+import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.common.extensions.shareNote
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
@@ -83,6 +91,7 @@ import com.philkes.notallyx.navigation.SelectedLabelsResult
 import com.philkes.notallyx.navigation.rememberListDetailSceneStrategy
 import com.philkes.notallyx.navigation.rememberNavigationState
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 
 private const val ACTION_DELETE_SELECTED_FOREVER = "DELETE_SELECTED_FOREVER"
@@ -450,459 +459,614 @@ fun NotallyApp(
                     }
                 }
 
-            val handleReminderClick: (BaseNote) -> Unit = { note ->
-                if (notallyRouteModel.actionMode.isEnabled()) {
-                    if (notallyRouteModel.actionMode.selectedNotes.contains(note.id)) {
-                        notallyRouteModel.actionMode.remove(note.id)
-                    } else {
-                        notallyRouteModel.actionMode.add(note.id, note)
-                    }
-                } else if (onReminderClick != null) {
-                    onReminderClick(note)
-                } else {
-                    navigator.navigate(NotallyNavKey.NoteReminders(note.id))
-                }
-            }
+            val displayConfigState = rememberUpdatedState(displayConfig)
+            val onNoteClickState = rememberUpdatedState(onNoteClick)
+            val onNoteLongClickState = rememberUpdatedState(onNoteLongClick)
+            val onReminderClickState = rememberUpdatedState(onReminderClick)
+            val onShowToastState = rememberUpdatedState(onShowToast)
+            val currentFolderState = rememberUpdatedState(currentFolder)
+            val selectedNotesCountState = rememberUpdatedState(selectedNotesCount)
+            val isAllPinnedState = rememberUpdatedState(isAllPinned)
+            val isAllPinnedToStatusState = rememberUpdatedState(isAllPinnedToStatus)
 
-            val handleNoteClick: (BaseNote, Int) -> Unit = { note, pos ->
-                if (notallyRouteModel.actionMode.isEnabled()) {
-                    onNoteClick(note, pos)
-                } else {
-                    val targetKey =
-                        if (note.type == Type.NOTE) {
-                            NotallyNavKey.EditNote(noteId = note.id)
+            val handleReminderClick: (BaseNote) -> Unit =
+                remember(navigator, notallyRouteModel) {
+                    { note ->
+                        if (notallyRouteModel.actionMode.isEnabled()) {
+                            if (notallyRouteModel.actionMode.selectedNotes.contains(note.id)) {
+                                notallyRouteModel.actionMode.remove(note.id)
+                            } else {
+                                notallyRouteModel.actionMode.add(note.id, note)
+                            }
+                        } else if (onReminderClickState.value != null) {
+                            onReminderClickState.value?.invoke(note)
                         } else {
-                            NotallyNavKey.EditList(noteId = note.id)
+                            navigator.navigate(NotallyNavKey.NoteReminders(note.id))
                         }
-                    if (
-                        navigator.currentRoute is NotallyNavKey.EditNote ||
-                            navigator.currentRoute is NotallyNavKey.EditList
-                    ) {
-                        navigator.currentStack.removeLastOrNull()
                     }
-                    navigator.navigate(targetKey)
                 }
-            }
 
-            val entryProvider =
-                entryProvider<NavKey> {
-                    entry<NotallyNavKey.Notes>(metadata = ListDetailScene.listPane()) {
-                        NotesRoute(
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                        )
-                    }
-
-                    entry<NotallyNavKey.Labels>(metadata = ListDetailScene.topLevel()) {
-                        LabelsRoute(
-                            onNavigateToLabel = { label ->
-                                navigator.navigate(NotallyNavKey.DisplayLabel(label))
-                            },
-                            onShowToast = onShowToast,
-                            labelsViewModel = labelsViewModel,
-                        )
-                    }
-
-                    entry<NotallyNavKey.Deleted>(metadata = ListDetailScene.listPane()) {
-                        DeletedRoute(
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                        )
-                    }
-
-                    entry<NotallyNavKey.Archived>(metadata = ListDetailScene.listPane()) {
-                        ArchivedRoute(
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                        )
-                    }
-
-                    entry<NotallyNavKey.Reminders>(metadata = ListDetailScene.listPane()) {
-                        RemindersRoute(
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                            notallyRouteModel = notallyRouteModel,
-                        )
-                    }
-
-                    entry<NotallyNavKey.Settings>(metadata = ListDetailScene.topLevel()) {
-                        SettingsRoute(
-                            notallyRouteModel = notallyRouteModel,
-                            onOpenSyncSettings = { navigator.navigate(NotallyNavKey.SyncSettings) },
-                        )
-                    }
-
-                    entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
-                        val koin = org.koin.core.context.GlobalContext.get()
-                        val fileStorage: com.philkes.notallyx.core.platform.FileStorage = koin.get()
-                        val pendingCallback =
-                            androidx.compose.runtime.remember {
-                                androidx.compose.runtime.mutableStateOf<
-                                    ((String, String) -> Unit)?
-                                >(
-                                    null
-                                )
-                            }
-                        val folderPickerLauncher =
-                            androidx.activity.compose.rememberLauncherForActivityResult(
-                                androidx.activity.result.contract.ActivityResultContracts
-                                    .OpenDocumentTree()
-                            ) { treeUri ->
-                                if (treeUri != null) {
-                                    runCatching {
-                                        val flags =
-                                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                                android.content.Intent
-                                                    .FLAG_GRANT_WRITE_URI_PERMISSION
-                                        activity.contentResolver.takePersistableUriPermission(
-                                            treeUri,
-                                            flags,
-                                        )
-                                    }
-                                    val platformUri =
-                                        com.philkes.notallyx.core.platform.PlatformUri(
-                                            treeUri.toString()
-                                        )
-                                    val display = fileStorage.toReadablePath(platformUri)
-                                    pendingCallback.value?.invoke(treeUri.toString(), display)
+            val handleNoteClick: (BaseNote, Int) -> Unit =
+                remember(navigator, notallyRouteModel) {
+                    { note, pos ->
+                        if (notallyRouteModel.actionMode.isEnabled()) {
+                            onNoteClickState.value(note, pos)
+                        } else {
+                            val targetKey =
+                                if (note.type == Type.NOTE) {
+                                    NotallyNavKey.EditNote(noteId = note.id)
+                                } else {
+                                    NotallyNavKey.EditList(noteId = note.id)
                                 }
-                                pendingCallback.value = null
+                            if (
+                                navigator.currentRoute is NotallyNavKey.EditNote ||
+                                    navigator.currentRoute is NotallyNavKey.EditList
+                            ) {
+                                navigator.currentStack.removeLastOrNull()
                             }
-                        com.philkes.notallyx.feature.sync.SyncSettingsRoute(
-                            syncCoordinator = koin.get(),
-                            securePreferencesStore = koin.get(),
-                            onBack = { navigator.goBack() },
-                            onPickLocalFolder = { onPicked ->
-                                pendingCallback.value = onPicked
-                                folderPickerLauncher.launch(null)
-                            },
-                            onOpenUrl = { url ->
-                                val opened = AndroidShareHandler(activity).openUrl(url)
-                                if (!opened) {
-                                    activity.showToast(R.string.open_documentation_failed)
-                                }
-                            },
-                        )
+                            Cache.putPending(note)
+                            navigator.navigate(targetKey)
+                        }
                     }
+                }
 
-                    entry<NotallyNavKey.Unlabeled>(metadata = ListDetailScene.listPane()) {
-                        UnlabeledRoute(
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                        )
-                    }
-
-                    entry<NotallyNavKey.DisplayLabel>(
-                        metadata = ListDetailScene.listPane(isTopLevel = false)
-                    ) { key ->
-                        DisplayLabelRoute(
-                            label = key.label,
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                            notallyRouteModel = notallyRouteModel,
-                        )
-                    }
-
-                    entry<NotallyNavKey.Search>(
-                        metadata = ListDetailScene.listPane(isTopLevel = false)
-                    ) { key ->
-                        SearchRoute(
-                            initialFolder = key.initialFolder,
-                            initialLabel = key.initialLabel,
-                            displayConfig = displayConfig,
-                            onNoteClick = handleNoteClick,
-                            onNoteLongClick = onNoteLongClick,
-                            onReminderClick = handleReminderClick,
-                            notallyRouteModel = notallyRouteModel,
-                        )
-                    }
-
-                    // --- Editor Destinations ---
-
-                    val handleBack: () -> Unit = {
+            val handleBack: () -> Unit =
+                remember(navigator, activity) {
+                    {
                         if (!navigator.goBack()) {
                             activity.finish()
                         }
                     }
+                }
 
-                    entry<NotallyNavKey.EditNote>(metadata = ListDetailScene.detailPane()) { key ->
-                        EditNoteRoute(
-                            key = key,
-                            onBackClick = handleBack,
+            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+            val drawerScope = rememberCoroutineScope()
+
+            val onToggleDrawer: () -> Unit =
+                remember(drawerState, drawerScope) {
+                    {
+                        drawerScope.launch {
+                            if (drawerState.isClosed) drawerState.open() else drawerState.close()
+                        }
+                    }
+                }
+
+            val onTakeNoteClick: () -> Unit =
+                remember(navigator, notallyRouteModel) {
+                    {
+                        val currentLabel = notallyRouteModel.currentLabel
+                        val label =
+                            if (
+                                !currentLabel.isNullOrEmpty() &&
+                                    currentLabel != NotesRouteViewModel.CURRENT_LABEL_EMPTY &&
+                                    currentLabel != NotesRouteViewModel.CURRENT_LABEL_NONE
+                            )
+                                currentLabel
+                            else null
+                        if (
+                            navigator.currentRoute is NotallyNavKey.EditNote ||
+                                navigator.currentRoute is NotallyNavKey.EditList
+                        ) {
+                            navigator.currentStack.removeLastOrNull()
+                        }
+                        navigator.navigate(
+                            NotallyNavKey.EditNote(
+                                initialFolder = notallyRouteModel.folder.value,
+                                initialLabel = label,
+                            )
                         )
                     }
+                }
 
-                    entry<NotallyNavKey.EditList>(metadata = ListDetailScene.detailPane()) { key ->
-                        EditListRoute(
-                            key = key,
-                            onBackClick = handleBack,
+            val onMakeListClick: () -> Unit =
+                remember(navigator, notallyRouteModel) {
+                    {
+                        val currentLabel = notallyRouteModel.currentLabel
+                        val label =
+                            if (
+                                !currentLabel.isNullOrEmpty() &&
+                                    currentLabel != NotesRouteViewModel.CURRENT_LABEL_EMPTY &&
+                                    currentLabel != NotesRouteViewModel.CURRENT_LABEL_NONE
+                            )
+                                currentLabel
+                            else null
+                        if (
+                            navigator.currentRoute is NotallyNavKey.EditNote ||
+                                navigator.currentRoute is NotallyNavKey.EditList
+                        ) {
+                            navigator.currentStack.removeLastOrNull()
+                        }
+                        navigator.navigate(
+                            NotallyNavKey.EditList(
+                                initialFolder = notallyRouteModel.folder.value,
+                                initialLabel = label,
+                            )
                         )
                     }
+                }
 
-                    entry<NotallyNavKey.EditTextPlain>(metadata = ListDetailScene.detailPane()) {
-                        key ->
-                        EditTextPlainRoute(
-                            key = key,
-                            onBackClick = handleBack,
-                        )
-                    }
-
-                    // --- Secondary Screen Destinations ---
-
-                    entry<NotallyNavKey.PickNote> { key ->
-                        val resultBus = LocalResultEventBus.current
-                        PickNoteRoute(
-                            excludeNoteId = key.excludeNoteId,
-                            onNotePicked = { note ->
-                                resultBus.sendResult(
-                                    PickedNoteResult(note.id, note.title, note.type)
-                                )
-                                handleBack()
-                            },
-                            onBackClick = handleBack,
-                        )
-                    }
-
-                    entry<NotallyNavKey.SelectLabels> { key ->
-                        val resultBus = LocalResultEventBus.current
-                        SelectLabelsRoute(
-                            initialLabels = key.currentLabels,
-                            onLabelsSelected = { selectedLabels ->
-                                resultBus.sendResult(SelectedLabelsResult(selectedLabels))
-                            },
-                            onBackClick = handleBack,
-                        )
-                    }
-
-                    entry<NotallyNavKey.NoteReminders> { key ->
-                        val resultBus = LocalResultEventBus.current
-                        NoteRemindersRoute(
-                            noteId = key.noteId,
-                            onBackClick = {
-                                resultBus.sendResult(RemindersUpdatedResult(key.noteId))
-                                handleBack()
-                            },
-                        )
-                    }
-
-                    entry<NotallyNavKey.ViewImage> { key ->
-                        val resultBus = LocalResultEventBus.current
-                        ViewImageRoute(
-                            key = key,
-                            onDeletedImages = { deletedImages ->
-                                resultBus.sendResult(ImagesDeletedResult(deletedImages))
-                            },
-                            onBackClick = handleBack,
-                        )
-                    }
-
-                    entry<NotallyNavKey.PlayAudio> { key ->
-                        val resultBus = LocalResultEventBus.current
-                        PlayAudioRoute(
-                            key = key,
-                            onAudioDeleted = { audioName ->
-                                resultBus.sendResult(AudioDeletedResult(audioName))
-                            },
-                            onBackClick = handleBack,
-                        )
-                    }
-
-                    entry<NotallyNavKey.RecordAudio> {
-                        val resultBus = LocalResultEventBus.current
-                        RecordAudioRoute(
-                            onRecorded = { resultBus.sendResult(AudioRecordedResult(true)) },
-                            onBackClick = handleBack,
-                        )
-                    }
-
-                    // --- Dialog Scenes ---
-
-                    entry<NotallyNavKey.Confirm>(
-                        metadata =
-                            DialogSceneStrategy.dialog(
-                                DialogProperties(
-                                    dismissOnBackPress = true,
-                                    dismissOnClickOutside = true,
+            val onSearchClick: () -> Unit =
+                remember(navigator, notallyRouteModel) {
+                    {
+                        if (navigator.currentRoute is NotallyNavKey.Search) {
+                            notallyRouteModel.keyword = ""
+                            navigator.goBack()
+                        } else {
+                            navigator.navigate(
+                                NotallyNavKey.Search(
+                                    initialFolder = notallyRouteModel.folder.value,
+                                    initialLabel = notallyRouteModel.currentLabel,
                                 )
                             )
-                    ) { key ->
-                        val resultBus = LocalResultEventBus.current
-                        ConfirmDialog(
-                            title = key.title,
-                            message = key.message,
-                            positiveButtonText =
-                                key.positiveButtonText ?: stringResource(R.string.delete),
-                            negativeButtonText =
-                                key.negativeButtonText ?: stringResource(R.string.cancel),
-                            onDismissRequest = { navigator.goBack() },
-                            onConfirm = {
-                                resultBus.sendResult(
-                                    ConfirmResult(key.actionType, confirmed = true)
-                                )
-                                navigator.goBack()
-                            },
-                        )
+                        }
                     }
+                }
 
-                    entry<NotallyNavKey.ColorPicker>(metadata = DialogSceneStrategy.dialog()) { key
-                        ->
-                        val resultBus = LocalResultEventBus.current
-                        ColorPickerDialog(
-                            currentColor = key.currentColor ?: BaseNote.COLOR_DEFAULT,
-                            colors = key.colors.toSet(),
-                            defaultColor = key.defaultColor,
-                            onDismissRequest = { navigator.goBack() },
-                            onColorSelected = { color ->
-                                resultBus.sendResult<ColorPickerResult>(
-                                    ColorPickerResult.Selected(color)
-                                )
-                            },
-                            onColorChanged = { oldColor, newColor ->
-                                resultBus.sendResult<ColorPickerResult>(
-                                    ColorPickerResult.Changed(oldColor, newColor)
-                                )
-                            },
-                            onColorDeleted = { colorToDelete, newColor ->
-                                resultBus.sendResult<ColorPickerResult>(
-                                    ColorPickerResult.Deleted(colorToDelete, newColor)
-                                )
-                            },
-                            onSetDefaultColor = { newDefault ->
-                                resultBus.sendResult<ColorPickerResult>(
-                                    ColorPickerResult.DefaultSet(newDefault)
-                                )
-                            },
-                        )
+            @Composable
+            fun PrimaryScreenScaffold(
+                screenKey: NotallyNavKey,
+                screenFolder: Folder = currentFolderState.value,
+                content: @Composable () -> Unit,
+            ) {
+                val screenTitle =
+                    when (screenKey) {
+                        is NotallyNavKey.Notes -> stringResource(R.string.notes)
+                        is NotallyNavKey.Labels -> stringResource(R.string.labels)
+                        is NotallyNavKey.Deleted -> stringResource(R.string.deleted)
+                        is NotallyNavKey.Archived -> stringResource(R.string.archived)
+                        is NotallyNavKey.Reminders -> stringResource(R.string.reminders)
+                        is NotallyNavKey.Settings -> stringResource(R.string.settings)
+                        is NotallyNavKey.Unlabeled -> stringResource(R.string.unlabeled)
+                        is NotallyNavKey.DisplayLabel -> screenKey.label
+                        is NotallyNavKey.Search -> stringResource(R.string.search)
+                        else -> ""
                     }
+                val docsUrl =
+                    when (screenKey) {
+                        is NotallyNavKey.Settings -> DocsLinks.settings
+                        is NotallyNavKey.Labels -> DocsLinks.labels
+                        is NotallyNavKey.Reminders -> DocsLinks.reminders
+                        else -> null
+                    }
+                MainScaffold(
+                    title = screenTitle,
+                    actionModeEnabled = actionModeEnabledState.value,
+                    selectedCount = selectedNotesCountState.value,
+                    currentFolder = screenFolder,
+                    isAllPinned = isAllPinnedState.value,
+                    isAllPinnedToStatus = isAllPinnedToStatusState.value,
+                    showFabs =
+                        screenKey is NotallyNavKey.Notes ||
+                            screenKey is NotallyNavKey.DisplayLabel ||
+                            screenKey is NotallyNavKey.Unlabeled,
+                    showSearchOption =
+                        !preferences.alwaysShowSearchBar.value &&
+                            !ROUTES_WITHOUT_SEARCH.contains(screenKey),
+                    isInSearchMode = screenKey is NotallyNavKey.Search,
+                    onToggleDrawer = onToggleDrawer,
+                    onTakeNoteClick = onTakeNoteClick,
+                    onMakeListClick = onMakeListClick,
+                    onSearchClick = onSearchClick,
+                    onAddClick =
+                        if (screenKey is NotallyNavKey.Labels) {
+                            { labelsViewModel.showAddDialog() }
+                        } else null,
+                    onHelpClick =
+                        docsUrl?.let { url ->
+                            {
+                                val opened = AndroidShareHandler(activity).openUrl(url)
+                                if (!opened) {
+                                    activity.showToast(R.string.open_documentation_failed)
+                                }
+                            }
+                        },
+                    actionModeListener = actionModeListener,
+                    content = content,
+                )
+            }
 
-                    entry<NotallyNavKey.ExportFormat>(metadata = DialogSceneStrategy.dialog()) { key
-                        ->
-                        val resultBus = LocalResultEventBus.current
-                        ListDialog(
-                            title = stringResource(R.string.export),
-                            items = key.formats.map { it.name },
-                            onDismissRequest = { navigator.goBack() },
-                            onItemClick = { index ->
-                                resultBus.sendResult(ExportFormatResult(key.formats[index]))
-                                navigator.goBack()
-                            },
-                        )
+            val entryProvider =
+                remember(
+                    navigator,
+                    notallyRouteModel,
+                    labelsViewModel,
+                    activity,
+                    handleNoteClick,
+                    handleReminderClick,
+                    handleBack,
+                    onToggleDrawer,
+                    onTakeNoteClick,
+                    onMakeListClick,
+                    onSearchClick,
+                    actionModeListener,
+                ) {
+                    entryProvider<NavKey> {
+                        entry<NotallyNavKey.Notes>(metadata = ListDetailScene.listPane()) {
+                            PrimaryScreenScaffold(
+                                screenKey = NotallyNavKey.Notes,
+                                screenFolder = Folder.NOTES,
+                            ) {
+                                NotesRoute(
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.Labels>(metadata = ListDetailScene.topLevel()) {
+                            PrimaryScreenScaffold(screenKey = NotallyNavKey.Labels) {
+                                LabelsRoute(
+                                    onNavigateToLabel = { label ->
+                                        navigator.navigate(NotallyNavKey.DisplayLabel(label))
+                                    },
+                                    onShowToast = onShowToastState.value,
+                                    labelsViewModel = labelsViewModel,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.Deleted>(metadata = ListDetailScene.listPane()) {
+                            PrimaryScreenScaffold(
+                                screenKey = NotallyNavKey.Deleted,
+                                screenFolder = Folder.DELETED,
+                            ) {
+                                DeletedRoute(
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.Archived>(metadata = ListDetailScene.listPane()) {
+                            PrimaryScreenScaffold(
+                                screenKey = NotallyNavKey.Archived,
+                                screenFolder = Folder.ARCHIVED,
+                            ) {
+                                ArchivedRoute(
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.Reminders>(metadata = ListDetailScene.listPane()) {
+                            PrimaryScreenScaffold(screenKey = NotallyNavKey.Reminders) {
+                                RemindersRoute(
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                    notallyRouteModel = notallyRouteModel,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.Settings>(metadata = ListDetailScene.topLevel()) {
+                            PrimaryScreenScaffold(screenKey = NotallyNavKey.Settings) {
+                                SettingsRoute(
+                                    notallyRouteModel = notallyRouteModel,
+                                    onOpenSyncSettings = {
+                                        navigator.navigate(NotallyNavKey.SyncSettings)
+                                    },
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
+                            val koin = org.koin.core.context.GlobalContext.get()
+                            val fileStorage: com.philkes.notallyx.core.platform.FileStorage =
+                                koin.get()
+                            val pendingCallback =
+                                androidx.compose.runtime.remember {
+                                    androidx.compose.runtime.mutableStateOf<
+                                        ((String, String) -> Unit)?
+                                    >(
+                                        null
+                                    )
+                                }
+                            val folderPickerLauncher =
+                                androidx.activity.compose.rememberLauncherForActivityResult(
+                                    androidx.activity.result.contract.ActivityResultContracts
+                                        .OpenDocumentTree()
+                                ) { treeUri ->
+                                    if (treeUri != null) {
+                                        runCatching {
+                                            val flags =
+                                                android.content.Intent
+                                                    .FLAG_GRANT_READ_URI_PERMISSION or
+                                                    android.content.Intent
+                                                        .FLAG_GRANT_WRITE_URI_PERMISSION
+                                            activity.contentResolver.takePersistableUriPermission(
+                                                treeUri,
+                                                flags,
+                                            )
+                                        }
+                                        val platformUri =
+                                            com.philkes.notallyx.core.platform.PlatformUri(
+                                                treeUri.toString()
+                                            )
+                                        val display = fileStorage.toReadablePath(platformUri)
+                                        pendingCallback.value?.invoke(treeUri.toString(), display)
+                                    }
+                                    pendingCallback.value = null
+                                }
+                            com.philkes.notallyx.feature.sync.SyncSettingsRoute(
+                                syncCoordinator = koin.get(),
+                                securePreferencesStore = koin.get(),
+                                onBack = { navigator.goBack() },
+                                onPickLocalFolder = { onPicked ->
+                                    pendingCallback.value = onPicked
+                                    folderPickerLauncher.launch(null)
+                                },
+                                onOpenUrl = { url ->
+                                    val opened = AndroidShareHandler(activity).openUrl(url)
+                                    if (!opened) {
+                                        activity.showToast(R.string.open_documentation_failed)
+                                    }
+                                },
+                            )
+                        }
+
+                        entry<NotallyNavKey.Unlabeled>(metadata = ListDetailScene.listPane()) {
+                            PrimaryScreenScaffold(
+                                screenKey = NotallyNavKey.Unlabeled,
+                                screenFolder = Folder.NOTES,
+                            ) {
+                                UnlabeledRoute(
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.DisplayLabel>(
+                            metadata = ListDetailScene.listPane(isTopLevel = false)
+                        ) { key ->
+                            PrimaryScreenScaffold(
+                                screenKey = key,
+                                screenFolder = Folder.NOTES,
+                            ) {
+                                DisplayLabelRoute(
+                                    label = key.label,
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                    notallyRouteModel = notallyRouteModel,
+                                )
+                            }
+                        }
+
+                        entry<NotallyNavKey.Search>(
+                            metadata = ListDetailScene.listPane(isTopLevel = false)
+                        ) { key ->
+                            PrimaryScreenScaffold(screenKey = key) {
+                                SearchRoute(
+                                    initialFolder = key.initialFolder,
+                                    initialLabel = key.initialLabel,
+                                    displayConfig = displayConfigState.value,
+                                    onNoteClick = handleNoteClick,
+                                    onNoteLongClick = onNoteLongClickState.value,
+                                    onReminderClick = handleReminderClick,
+                                    notallyRouteModel = notallyRouteModel,
+                                )
+                            }
+                        }
+
+                        // --- Editor Destinations ---
+
+                        entry<NotallyNavKey.EditNote>(metadata = ListDetailScene.detailPane()) { key
+                            ->
+                            EditNoteRoute(
+                                key = key,
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        entry<NotallyNavKey.EditList>(metadata = ListDetailScene.detailPane()) { key
+                            ->
+                            EditListRoute(
+                                key = key,
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        entry<NotallyNavKey.EditTextPlain>(
+                            metadata = ListDetailScene.detailPane()
+                        ) { key ->
+                            EditTextPlainRoute(
+                                key = key,
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        // --- Secondary Screen Destinations ---
+
+                        entry<NotallyNavKey.PickNote> { key ->
+                            val resultBus = LocalResultEventBus.current
+                            PickNoteRoute(
+                                excludeNoteId = key.excludeNoteId,
+                                onNotePicked = { note ->
+                                    resultBus.sendResult(
+                                        PickedNoteResult(note.id, note.title, note.type)
+                                    )
+                                    handleBack()
+                                },
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        entry<NotallyNavKey.SelectLabels> { key ->
+                            val resultBus = LocalResultEventBus.current
+                            SelectLabelsRoute(
+                                initialLabels = key.currentLabels,
+                                onLabelsSelected = { selectedLabels ->
+                                    resultBus.sendResult(SelectedLabelsResult(selectedLabels))
+                                },
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        entry<NotallyNavKey.NoteReminders> { key ->
+                            val resultBus = LocalResultEventBus.current
+                            NoteRemindersRoute(
+                                noteId = key.noteId,
+                                onBackClick = {
+                                    resultBus.sendResult(RemindersUpdatedResult(key.noteId))
+                                    handleBack()
+                                },
+                            )
+                        }
+
+                        entry<NotallyNavKey.ViewImage> { key ->
+                            val resultBus = LocalResultEventBus.current
+                            ViewImageRoute(
+                                key = key,
+                                onDeletedImages = { deletedImages ->
+                                    resultBus.sendResult(ImagesDeletedResult(deletedImages))
+                                },
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        entry<NotallyNavKey.PlayAudio> { key ->
+                            val resultBus = LocalResultEventBus.current
+                            PlayAudioRoute(
+                                key = key,
+                                onAudioDeleted = { audioName ->
+                                    resultBus.sendResult(AudioDeletedResult(audioName))
+                                },
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        entry<NotallyNavKey.RecordAudio> {
+                            val resultBus = LocalResultEventBus.current
+                            RecordAudioRoute(
+                                onRecorded = { resultBus.sendResult(AudioRecordedResult(true)) },
+                                onBackClick = handleBack,
+                            )
+                        }
+
+                        // --- Dialog Scenes ---
+
+                        entry<NotallyNavKey.Confirm>(
+                            metadata =
+                                DialogSceneStrategy.dialog(
+                                    DialogProperties(
+                                        dismissOnBackPress = true,
+                                        dismissOnClickOutside = true,
+                                    )
+                                )
+                        ) { key ->
+                            val resultBus = LocalResultEventBus.current
+                            ConfirmDialog(
+                                title = key.title,
+                                message = key.message,
+                                positiveButtonText =
+                                    key.positiveButtonText ?: stringResource(R.string.delete),
+                                negativeButtonText =
+                                    key.negativeButtonText ?: stringResource(R.string.cancel),
+                                onDismissRequest = { navigator.goBack() },
+                                onConfirm = {
+                                    resultBus.sendResult(
+                                        ConfirmResult(key.actionType, confirmed = true)
+                                    )
+                                    navigator.goBack()
+                                },
+                            )
+                        }
+
+                        entry<NotallyNavKey.ColorPicker>(metadata = DialogSceneStrategy.dialog()) {
+                            key ->
+                            val resultBus = LocalResultEventBus.current
+                            ColorPickerDialog(
+                                currentColor = key.currentColor ?: BaseNote.COLOR_DEFAULT,
+                                colors = key.colors.toSet(),
+                                defaultColor = key.defaultColor,
+                                onDismissRequest = { navigator.goBack() },
+                                onColorSelected = { color ->
+                                    resultBus.sendResult<ColorPickerResult>(
+                                        ColorPickerResult.Selected(color)
+                                    )
+                                },
+                                onColorChanged = { oldColor, newColor ->
+                                    resultBus.sendResult<ColorPickerResult>(
+                                        ColorPickerResult.Changed(oldColor, newColor)
+                                    )
+                                },
+                                onColorDeleted = { colorToDelete, newColor ->
+                                    resultBus.sendResult<ColorPickerResult>(
+                                        ColorPickerResult.Deleted(colorToDelete, newColor)
+                                    )
+                                },
+                                onSetDefaultColor = { newDefault ->
+                                    resultBus.sendResult<ColorPickerResult>(
+                                        ColorPickerResult.DefaultSet(newDefault)
+                                    )
+                                },
+                            )
+                        }
+
+                        entry<NotallyNavKey.ExportFormat>(
+                            metadata = DialogSceneStrategy.dialog()
+                        ) { key ->
+                            val resultBus = LocalResultEventBus.current
+                            ListDialog(
+                                title = stringResource(R.string.export),
+                                items = key.formats.map { it.name },
+                                onDismissRequest = { navigator.goBack() },
+                                onItemClick = { index ->
+                                    resultBus.sendResult(ExportFormatResult(key.formats[index]))
+                                    navigator.goBack()
+                                },
+                            )
+                        }
                     }
                 }
 
             val dialogStrategy = remember { DialogSceneStrategy<NavKey>() }
             val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>()
+            val onDrawerItemClick: (NotallyNavKey) -> Unit =
+                remember(navigator) { { targetKey -> navigator.navigate(targetKey) } }
+            val onCloseDrawer: () -> Unit =
+                remember(drawerState, drawerScope) {
+                    { drawerScope.launch { drawerState.close() } }
+                }
 
-            MainScreen(
-                title = currentTitle,
-                labels = labelsState.value,
-                selectedNavKey = activeScreenKey,
-                actionModeEnabled = actionModeEnabledState.value,
-                selectedCount = selectedNotesCount,
-                currentFolder = currentFolder,
-                isAllPinned = isAllPinned,
-                isAllPinnedToStatus = isAllPinnedToStatus,
-                isSecondaryScreen = isSecondaryScreen,
-                showFabs =
-                    activeScreenKey is NotallyNavKey.Notes ||
-                        activeScreenKey is NotallyNavKey.DisplayLabel ||
-                        activeScreenKey is NotallyNavKey.Unlabeled,
-                showSearchOption =
-                    !preferences.alwaysShowSearchBar.value &&
-                        !ROUTES_WITHOUT_SEARCH.contains(activeScreenKey),
-                isInSearchMode = activeScreenKey is NotallyNavKey.Search,
-                onNavigationItemClick = { targetKey -> navigator.navigate(targetKey) },
-                onTakeNoteClick = {
-                    val currentLabel = notallyRouteModel.currentLabel
-                    val label =
-                        if (
-                            !currentLabel.isNullOrEmpty() &&
-                                currentLabel != NotesRouteViewModel.CURRENT_LABEL_EMPTY &&
-                                currentLabel != NotesRouteViewModel.CURRENT_LABEL_NONE
-                        )
-                            currentLabel
-                        else null
-                    if (
-                        navigator.currentRoute is NotallyNavKey.EditNote ||
-                            navigator.currentRoute is NotallyNavKey.EditList
-                    ) {
-                        navigator.currentStack.removeLastOrNull()
-                    }
-                    navigator.navigate(
-                        NotallyNavKey.EditNote(
-                            initialFolder = notallyRouteModel.folder.value,
-                            initialLabel = label,
-                        )
+            val drawerSelectedNavKey =
+                (navigator.currentStack.findLast {
+                    it is NotallyNavKey.DisplayLabel ||
+                        it is NotallyNavKey.Notes ||
+                        it is NotallyNavKey.Unlabeled ||
+                        it is NotallyNavKey.Labels ||
+                        it is NotallyNavKey.Deleted ||
+                        it is NotallyNavKey.Archived ||
+                        it is NotallyNavKey.Reminders ||
+                        it is NotallyNavKey.Settings
+                } as? NotallyNavKey) ?: navigator.currentTopLevelRoute
+
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = !isSecondaryScreen && !actionModeEnabledState.value,
+                drawerContent = {
+                    MainDrawerContent(
+                        selectedNavKey = drawerSelectedNavKey,
+                        title = "",
+                        labels = labelsState.value,
+                        onNavigationItemClick = onDrawerItemClick,
+                        onCloseDrawer = onCloseDrawer,
                     )
                 },
-                onMakeListClick = {
-                    val currentLabel = notallyRouteModel.currentLabel
-                    val label =
-                        if (
-                            !currentLabel.isNullOrEmpty() &&
-                                currentLabel != NotesRouteViewModel.CURRENT_LABEL_EMPTY &&
-                                currentLabel != NotesRouteViewModel.CURRENT_LABEL_NONE
-                        )
-                            currentLabel
-                        else null
-                    if (
-                        navigator.currentRoute is NotallyNavKey.EditNote ||
-                            navigator.currentRoute is NotallyNavKey.EditList
-                    ) {
-                        navigator.currentStack.removeLastOrNull()
-                    }
-                    navigator.navigate(
-                        NotallyNavKey.EditList(
-                            initialFolder = notallyRouteModel.folder.value,
-                            initialLabel = label,
-                        )
-                    )
-                },
-                onSearchClick = {
-                    if (navigator.currentRoute is NotallyNavKey.Search) {
-                        notallyRouteModel.keyword = ""
-                        navigator.goBack()
-                    } else {
-                        navigator.navigate(
-                            NotallyNavKey.Search(
-                                initialFolder = notallyRouteModel.folder.value,
-                                initialLabel = notallyRouteModel.currentLabel,
-                            )
-                        )
-                    }
-                },
-                onAddClick =
-                    if (activeScreenKey is NotallyNavKey.Labels) {
-                        { labelsViewModel.showAddDialog() }
-                    } else null,
-                onHelpClick =
-                    when (activeScreenKey) {
-                        is NotallyNavKey.Settings -> DocsLinks.settings
-                        is NotallyNavKey.Labels -> DocsLinks.labels
-                        is NotallyNavKey.Reminders -> DocsLinks.reminders
-                        else -> null
-                    }?.let { docsUrl ->
-                        {
-                            val opened = AndroidShareHandler(activity).openUrl(docsUrl)
-                            if (!opened) {
-                                activity.showToast(R.string.open_documentation_failed)
-                            }
-                        }
-                    },
-                actionModeListener = actionModeListener,
-                modifier = modifier,
+                modifier = modifier.fillMaxSize(),
             ) {
                 NavDisplay(
                     entries = navigationState.toDecoratedEntries(entryProvider),
@@ -919,17 +1083,10 @@ fun NotallyApp(
                                 ?.metadata
                                 ?.contains(ListDetailScene.TopLevelKey) == true
                         if (fromTopLevel && toTopLevel) {
-                            fadeIn(animationSpec = tween(220)) togetherWith
-                                fadeOut(animationSpec = tween(220))
+                            fadeIn(animationSpec = tween(100)) togetherWith
+                                fadeOut(animationSpec = tween(100))
                         } else {
-                            slideInHorizontally(
-                                initialOffsetX = { it },
-                                animationSpec = tween(300),
-                            ) + fadeIn(animationSpec = tween(300)) togetherWith
-                                slideOutHorizontally(
-                                    targetOffsetX = { -it / 3 },
-                                    animationSpec = tween(300),
-                                ) + fadeOut(animationSpec = tween(150))
+                            EnterTransition.None togetherWith ExitTransition.None
                         }
                     },
                     popTransitionSpec = {
@@ -944,17 +1101,10 @@ fun NotallyApp(
                                 ?.metadata
                                 ?.contains(ListDetailScene.TopLevelKey) == true
                         if (fromTopLevel && toTopLevel) {
-                            fadeIn(animationSpec = tween(220)) togetherWith
-                                fadeOut(animationSpec = tween(220))
+                            fadeIn(animationSpec = tween(100)) togetherWith
+                                fadeOut(animationSpec = tween(100))
                         } else {
-                            slideInHorizontally(
-                                initialOffsetX = { -it / 3 },
-                                animationSpec = tween(300),
-                            ) + fadeIn(animationSpec = tween(150)) togetherWith
-                                slideOutHorizontally(
-                                    targetOffsetX = { it },
-                                    animationSpec = tween(300),
-                                ) + fadeOut(animationSpec = tween(300))
+                            EnterTransition.None togetherWith ExitTransition.None
                         }
                     },
                     predictivePopTransitionSpec = { _ ->

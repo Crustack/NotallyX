@@ -1,5 +1,6 @@
 package com.philkes.notallyx.feature.editor.screens
 
+import android.app.Activity
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -9,11 +10,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -23,13 +22,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
@@ -39,6 +42,7 @@ import com.philkes.notallyx.arrow_back
 import com.philkes.notallyx.back
 import com.philkes.notallyx.close
 import com.philkes.notallyx.core.preference.EditAction
+import com.philkes.notallyx.core.ui.extensions.setLightStatusAndNavBar
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.feature.editor.formatting.TextFormattingBar
@@ -72,11 +76,24 @@ internal actual fun EditScreenScaffold(
     modifier: Modifier,
     bodyContent: @Composable ColumnScope.() -> Unit,
 ) {
-    Scaffold(
+    val view = LocalView.current
+    val isLightBackground = backgroundColor.luminance() > 0.5f
+    val defaultLightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val isFullScreenEditor = LocalBackButtonVisibility.current
+    if (!view.isInEditMode && isFullScreenEditor) {
+        DisposableEffect(view, isLightBackground, defaultLightSystemBars) {
+            val window = (view.context as? Activity)?.window
+            window?.setLightStatusAndNavBar(isLightBackground, view)
+            onDispose { window?.setLightStatusAndNavBar(defaultLightSystemBars, view) }
+        }
+    }
+
+    Surface(
         modifier = modifier.fillMaxSize(),
-        containerColor = backgroundColor,
+        color = backgroundColor,
         contentColor = contentColor,
-        topBar = {
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             if (searchState.isActive) {
                 SearchTopAppBar(
                     searchState = searchState,
@@ -150,8 +167,18 @@ internal actual fun EditScreenScaffold(
                         ),
                 )
             }
-        },
-        bottomBar = {
+
+            val columnModifier =
+                if (noteState.type != Type.LIST) {
+                    Modifier.weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(bottom = 16.dp)
+                } else {
+                    Modifier.weight(1f).fillMaxWidth().padding(bottom = 16.dp)
+                }
+            Column(modifier = columnModifier, content = bodyContent)
+
             if (isFormattingMenuVisible) {
                 TextFormattingBar(
                     formattingState = formattingState,
@@ -242,23 +269,6 @@ internal actual fun EditScreenScaffold(
                     }
                 }
             }
-        },
-    ) { innerPadding ->
-        val columnModifier =
-            if (noteState.type != Type.LIST) {
-                Modifier.fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .imePadding()
-                    .verticalScroll(scrollState)
-                    .padding(bottom = 16.dp)
-            } else {
-                Modifier.fillMaxSize()
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .imePadding()
-                    .padding(bottom = 16.dp)
-            }
-        Column(modifier = columnModifier, content = bodyContent)
+        }
     }
 }

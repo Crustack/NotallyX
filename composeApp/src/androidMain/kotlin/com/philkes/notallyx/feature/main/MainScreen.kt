@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -86,141 +88,145 @@ fun MainDrawerContent(
     ModalDrawerSheet(modifier = modifier) {
         DrawerHeaderView()
         HorizontalDivider()
-        Spacer(modifier = Modifier.height(8.dp))
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Spacer(modifier = Modifier.height(8.dp))
 
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.notes)) },
-            selected = selectedNavKey is NotallyNavKey.Notes,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.home),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Notes)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.unlabeled)) },
-            selected = selectedNavKey is NotallyNavKey.Unlabeled,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.label_off),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Unlabeled)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.labels)) },
-            selected = selectedNavKey is NotallyNavKey.Labels,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.label_more),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Labels)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        labels.forEach { label ->
             NavigationDrawerItem(
-                label = { Text(text = label.value) },
-                selected =
-                    selectedNavKey is NotallyNavKey.DisplayLabel &&
-                        selectedNavKey.label == label.value,
+                label = { Text(text = stringResource(R.string.notes)) },
+                selected = selectedNavKey is NotallyNavKey.Notes,
                 icon = {
                     Icon(
-                        painter = painterResource(id = R.drawable.label),
+                        painter = painterResource(id = R.drawable.home),
                         contentDescription = null,
                     )
                 },
                 onClick = {
                     onCloseDrawer()
-                    onNavigationItemClick(NotallyNavKey.DisplayLabel(label.value))
+                    onNavigationItemClick(NotallyNavKey.Notes)
                 },
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
+
+            NavigationDrawerItem(
+                label = { Text(text = stringResource(R.string.unlabeled)) },
+                selected = selectedNavKey is NotallyNavKey.Unlabeled,
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.label_off),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onCloseDrawer()
+                    onNavigationItemClick(NotallyNavKey.Unlabeled)
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            NavigationDrawerItem(
+                label = { Text(text = stringResource(R.string.labels)) },
+                selected = selectedNavKey is NotallyNavKey.Labels,
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.label_more),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onCloseDrawer()
+                    onNavigationItemClick(NotallyNavKey.Labels)
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            labels.forEach { label ->
+                NavigationDrawerItem(
+                    label = { Text(text = label.value) },
+                    selected =
+                        selectedNavKey is NotallyNavKey.DisplayLabel &&
+                            selectedNavKey.label == label.value,
+                    icon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.label),
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        onCloseDrawer()
+                        onNavigationItemClick(NotallyNavKey.DisplayLabel(label.value))
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+            NavigationDrawerItem(
+                label = { Text(text = stringResource(R.string.deleted)) },
+                selected = selectedNavKey is NotallyNavKey.Deleted,
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.delete),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onCloseDrawer()
+                    onNavigationItemClick(NotallyNavKey.Deleted)
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            NavigationDrawerItem(
+                label = { Text(text = stringResource(R.string.archived)) },
+                selected = selectedNavKey is NotallyNavKey.Archived,
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.archive),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onCloseDrawer()
+                    onNavigationItemClick(NotallyNavKey.Archived)
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            NavigationDrawerItem(
+                label = { Text(text = stringResource(R.string.reminders)) },
+                selected = selectedNavKey is NotallyNavKey.Reminders,
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.notifications),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onCloseDrawer()
+                    onNavigationItemClick(NotallyNavKey.Reminders)
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            NavigationDrawerItem(
+                label = { Text(text = stringResource(R.string.settings)) },
+                selected = selectedNavKey is NotallyNavKey.Settings,
+                icon = {
+                    Icon(
+                        painter = painterResource(id = R.drawable.settings),
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    onCloseDrawer()
+                    onNavigationItemClick(NotallyNavKey.Settings)
+                },
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
         }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.deleted)) },
-            selected = selectedNavKey is NotallyNavKey.Deleted,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.delete),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Deleted)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.archived)) },
-            selected = selectedNavKey is NotallyNavKey.Archived,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.archive),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Archived)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.reminders)) },
-            selected = selectedNavKey is NotallyNavKey.Reminders,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.notifications),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Reminders)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
-
-        NavigationDrawerItem(
-            label = { Text(text = stringResource(R.string.settings)) },
-            selected = selectedNavKey is NotallyNavKey.Settings,
-            icon = {
-                Icon(
-                    painter = painterResource(id = R.drawable.settings),
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onCloseDrawer()
-                onNavigationItemClick(NotallyNavKey.Settings)
-            },
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
     }
 }
 
@@ -267,125 +273,157 @@ fun MainScreen(
         },
         modifier = modifier.fillMaxSize(),
     ) {
-        Scaffold(
-            topBar = {
-                if (!isSecondaryScreen) {
-                    if (actionModeEnabled) {
-                        TopAppBar(
-                            title = { Text(text = selectedCount.toString()) },
-                            navigationIcon = {
-                                IconButton(onClick = { actionModeListener.onClose() }) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.close),
-                                        contentDescription = stringResource(R.string.cancel),
-                                    )
-                                }
-                            },
-                            actions = {
-                                ActionModeActions(
-                                    currentFolder = currentFolder,
-                                    selectedCount = selectedCount,
-                                    isAllPinned = isAllPinned,
-                                    isAllPinnedToStatus = isAllPinnedToStatus,
-                                    listener = actionModeListener,
-                                )
-                            },
-                        )
-                    } else {
-                        TopAppBar(
-                            title = { Text(text = title) },
-                            navigationIcon = {
-                                IconButton(
-                                    onClick = {
-                                        scope.launch {
-                                            if (drawerState.isClosed) drawerState.open()
-                                            else drawerState.close()
-                                        }
-                                    }
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.menu),
-                                        contentDescription = stringResource(R.string.app_name),
-                                    )
-                                }
-                            },
-                            actions = {
-                                if (onAddClick != null) {
-                                    IconButton(onClick = onAddClick) {
-                                        Icon(
-                                            painter = painterResource(id = R.drawable.add),
-                                            contentDescription = stringResource(R.string.add_label),
-                                        )
-                                    }
-                                }
-                                if (onHelpClick != null) {
-                                    DocsHelpButton(onClick = onHelpClick)
-                                }
-                                if (showSearchOption) {
-                                    IconButton(
-                                        onClick = onSearchClick,
-                                        modifier = Modifier.testTag(TestTags.NAVIGATION),
-                                    ) {
-                                        Icon(
-                                            painter =
-                                                painterResource(
-                                                    id =
-                                                        if (isInSearchMode) R.drawable.close
-                                                        else R.drawable.search
-                                                ),
-                                            contentDescription =
-                                                stringResource(
-                                                    if (isInSearchMode) R.string.cancel
-                                                    else R.string.search
-                                                ),
-                                        )
-                                    }
-                                }
-                            },
-                        )
+        if (isSecondaryScreen) {
+            Box(modifier = Modifier.fillMaxSize()) { content() }
+        } else {
+            MainScaffold(
+                title = title,
+                actionModeEnabled = actionModeEnabled,
+                selectedCount = selectedCount,
+                currentFolder = currentFolder,
+                isAllPinned = isAllPinned,
+                isAllPinnedToStatus = isAllPinnedToStatus,
+                showFabs = showFabs,
+                showSearchOption = showSearchOption,
+                isInSearchMode = isInSearchMode,
+                onToggleDrawer = {
+                    scope.launch {
+                        if (drawerState.isClosed) drawerState.open() else drawerState.close()
                     }
-                }
-            },
-            floatingActionButton = {
-                if (!isSecondaryScreen && showFabs && !actionModeEnabled) {
-                    Column(horizontalAlignment = Alignment.End) {
-                        FloatingActionButton(
-                            onClick = onMakeListClick,
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(bottom = 16.dp),
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.checkbox),
-                                contentDescription = stringResource(R.string.make_list),
-                            )
-                        }
-                        FloatingActionButton(
-                            onClick = onTakeNoteClick,
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.edit),
-                                contentDescription = stringResource(R.string.take_note),
-                            )
-                        }
-                    }
-                }
-            },
-        ) { innerPadding ->
-            Box(
-                modifier =
-                    Modifier.fillMaxSize()
-                        .padding(
-                            if (isSecondaryScreen)
-                                androidx.compose.foundation.layout.PaddingValues()
-                            else innerPadding
-                        )
-            ) {
-                content()
-            }
+                },
+                onTakeNoteClick = onTakeNoteClick,
+                onMakeListClick = onMakeListClick,
+                onSearchClick = onSearchClick,
+                onAddClick = onAddClick,
+                onHelpClick = onHelpClick,
+                actionModeListener = actionModeListener,
+                content = content,
+            )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainScaffold(
+    title: String,
+    modifier: Modifier = Modifier,
+    actionModeEnabled: Boolean = false,
+    selectedCount: Int = 0,
+    currentFolder: Folder = Folder.NOTES,
+    isAllPinned: Boolean = false,
+    isAllPinnedToStatus: Boolean = false,
+    showFabs: Boolean = true,
+    showSearchOption: Boolean = true,
+    isInSearchMode: Boolean = false,
+    onToggleDrawer: () -> Unit = {},
+    onTakeNoteClick: () -> Unit = {},
+    onMakeListClick: () -> Unit = {},
+    onSearchClick: () -> Unit = {},
+    onAddClick: (() -> Unit)? = null,
+    onHelpClick: (() -> Unit)? = null,
+    actionModeListener: ActionModeListener = object : ActionModeListener {},
+    content: @Composable () -> Unit = {},
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            if (actionModeEnabled) {
+                TopAppBar(
+                    title = { Text(text = selectedCount.toString()) },
+                    navigationIcon = {
+                        IconButton(onClick = { actionModeListener.onClose() }) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.close),
+                                contentDescription = stringResource(R.string.cancel),
+                            )
+                        }
+                    },
+                    actions = {
+                        ActionModeActions(
+                            currentFolder = currentFolder,
+                            selectedCount = selectedCount,
+                            isAllPinned = isAllPinned,
+                            isAllPinnedToStatus = isAllPinnedToStatus,
+                            listener = actionModeListener,
+                        )
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text(text = title) },
+                    navigationIcon = {
+                        IconButton(onClick = onToggleDrawer) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.menu),
+                                contentDescription = stringResource(R.string.app_name),
+                            )
+                        }
+                    },
+                    actions = {
+                        if (onAddClick != null) {
+                            IconButton(onClick = onAddClick) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.add),
+                                    contentDescription = stringResource(R.string.add_label),
+                                )
+                            }
+                        }
+                        if (onHelpClick != null) {
+                            DocsHelpButton(onClick = onHelpClick)
+                        }
+                        if (showSearchOption) {
+                            IconButton(
+                                onClick = onSearchClick,
+                                modifier = Modifier.testTag(TestTags.NAVIGATION),
+                            ) {
+                                Icon(
+                                    painter =
+                                        painterResource(
+                                            id =
+                                                if (isInSearchMode) R.drawable.close
+                                                else R.drawable.search
+                                        ),
+                                    contentDescription =
+                                        stringResource(
+                                            if (isInSearchMode) R.string.cancel else R.string.search
+                                        ),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+        },
+        floatingActionButton = {
+            if (showFabs && !actionModeEnabled) {
+                Column(horizontalAlignment = Alignment.End) {
+                    FloatingActionButton(
+                        onClick = onMakeListClick,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.checkbox),
+                            contentDescription = stringResource(R.string.make_list),
+                        )
+                    }
+                    FloatingActionButton(
+                        onClick = onTakeNoteClick,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.edit),
+                            contentDescription = stringResource(R.string.take_note),
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) { content() }
     }
 }
 

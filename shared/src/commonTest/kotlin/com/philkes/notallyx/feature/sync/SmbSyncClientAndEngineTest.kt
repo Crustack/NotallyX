@@ -257,6 +257,18 @@ class SmbSyncClientAndEngineTest {
         assertTrue(smbv1Err is SyncError.Unexpected)
         assertTrue((smbv1Err as SyncError.Unexpected).message.contains("SMBv2/SMBv3"))
 
+        // Missing JVM module / LinkageError -> descriptive message including error class name
+        val linkageErr =
+            SmbSyncClient.mapSmbThrowable(
+                    NoClassDefFoundError("org/ietf/jgss/GSSException"),
+                    duringAuth = true,
+                )
+                .error
+        assertTrue(linkageErr is SyncError.Unexpected)
+        val linkageMsg = (linkageErr as SyncError.Unexpected).message
+        assertTrue(linkageMsg.contains("NoClassDefFoundError"))
+        assertTrue(linkageMsg.contains("org/ietf/jgss/GSSException"))
+
         // Write errors after share open
         gateway.openFailure = null
         gateway.writeFailure = smbApiEx(NtStatus.STATUS_ACCESS_DENIED)

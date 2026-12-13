@@ -75,7 +75,7 @@ open class NoteModel(
     val activeBottomSheet = MutableStateFlow<EditorBottomSheetState?>(null)
 
     protected val database: StateFlow<NotallyDatabase?> = NotallyDatabase.getDatabase(app)
-    protected var baseNoteDao: BaseNoteDao? = null
+    protected var baseNoteDao: BaseNoteDao? = database.value?.getBaseNoteDao()
     private val attachmentMutex = Mutex()
 
     var isNewNote = true
@@ -127,12 +127,53 @@ open class NoteModel(
         return newMode
     }
 
-    var imageRoot: File? =
-        pathProvider.getMediaDirectory("Images", preferences.dataInPublicFolder.value)
-    var audioRoot: File? =
-        pathProvider.getMediaDirectory("Audios", preferences.dataInPublicFolder.value)
-    var filesRoot: File? =
-        pathProvider.getMediaDirectory("Files", preferences.dataInPublicFolder.value)
+    private var _imageRoot: File? = null
+    private var imageRootResolved = false
+    var imageRoot: File?
+        get() {
+            if (!imageRootResolved) {
+                _imageRoot =
+                    pathProvider.getMediaDirectory("Images", preferences.dataInPublicFolder.value)
+                imageRootResolved = true
+            }
+            return _imageRoot
+        }
+        set(value) {
+            _imageRoot = value
+            imageRootResolved = true
+        }
+
+    private var _audioRoot: File? = null
+    private var audioRootResolved = false
+    var audioRoot: File?
+        get() {
+            if (!audioRootResolved) {
+                _audioRoot =
+                    pathProvider.getMediaDirectory("Audios", preferences.dataInPublicFolder.value)
+                audioRootResolved = true
+            }
+            return _audioRoot
+        }
+        set(value) {
+            _audioRoot = value
+            audioRootResolved = true
+        }
+
+    private var _filesRoot: File? = null
+    private var filesRootResolved = false
+    var filesRoot: File?
+        get() {
+            if (!filesRootResolved) {
+                _filesRoot =
+                    pathProvider.getMediaDirectory("Files", preferences.dataInPublicFolder.value)
+                filesRootResolved = true
+            }
+            return _filesRoot
+        }
+        set(value) {
+            _filesRoot = value
+            filesRootResolved = true
+        }
 
     var originalNote: BaseNote? = null
 
@@ -284,44 +325,68 @@ open class NoteModel(
         labels.addAll(list)
     }
 
+    protected fun applyLoadedBaseNote(baseNote: BaseNote) {
+        isNewNote = false
+        originalNote = baseNote.deepCopy()
+
+        this.id = baseNote.id
+        folder = baseNote.folder
+        color = baseNote.color
+
+        title = baseNote.title
+        pinned = baseNote.pinned
+        timestamp = baseNote.timestamp
+        modifiedTimestamp = baseNote.modifiedTimestamp
+
+        setLabels(baseNote.labels)
+
+        val annotated = baseNote.body.toAnnotatedString(baseNote.spans)
+        body =
+            TextFieldValue(
+                annotatedString = annotated,
+                selection = TextRange(annotated.text.length),
+            )
+
+        items.clear()
+        items.addAll(baseNote.items.init())
+
+        images.value = baseNote.images
+        files.value = baseNote.files
+        audios.value = baseNote.audios
+        reminders.value = baseNote.reminders
+        setViewMode(baseNote.viewMode)
+        isPinnedToStatus = baseNote.isPinnedToStatus
+    }
+
+    protected suspend fun insertInitialBaseNote(initialNote: BaseNote): BaseNote {
+        val insertedId =
+            withContext(Dispatchers.IO) {
+                resolveBaseNoteDao().insertSafe(initialNote) { truncatedLen, origLen ->
+                    app.showToast(
+                        app.getString(
+                            R.string.note_too_big_truncating,
+                            truncatedLen.toString(),
+                            origLen.toString(),
+                        )
+                    )
+                }
+            }
+        this.id = insertedId
+        val persisted = initialNote.copy(id = insertedId)
+        originalNote = persisted.deepCopy()
+        return persisted
+    }
+
     suspend fun setState(id: Long, createInDb: Boolean = true): Boolean {
         if (id != 0L) {
             isNewNote = false
 
-            val cachedNote = Cache.list.find { baseNote -> baseNote.id == id }
+            val cachedNote = Cache.consumePending(id)
             val baseNote =
                 cachedNote ?: withContext(Dispatchers.IO) { resolveBaseNoteDao().get(id) }
 
             if (baseNote != null) {
-                originalNote = baseNote.deepCopy()
-
-                this.id = id
-                folder = baseNote.folder
-                color = baseNote.color
-
-                title = baseNote.title
-                pinned = baseNote.pinned
-                timestamp = baseNote.timestamp
-                modifiedTimestamp = baseNote.modifiedTimestamp
-
-                setLabels(baseNote.labels)
-
-                val annotated = baseNote.body.toAnnotatedString(baseNote.spans)
-                body =
-                    TextFieldValue(
-                        annotatedString = annotated,
-                        selection = TextRange(annotated.text.length),
-                    )
-
-                items.clear()
-                items.addAll(baseNote.items.init())
-
-                images.value = baseNote.images
-                files.value = baseNote.files
-                audios.value = baseNote.audios
-                reminders.value = baseNote.reminders
-                setViewMode(baseNote.viewMode)
-                isPinnedToStatus = baseNote.isPinnedToStatus
+                applyLoadedBaseNote(baseNote)
                 return true
             } else {
                 app.showToast(R.string.cant_find_note)
@@ -336,23 +401,13 @@ open class NoteModel(
     private suspend fun createBaseNote(createInDb: Boolean = true): BaseNote {
         val baseNote = getBaseNote()
         if (createInDb) {
-            id =
-                withContext(Dispatchers.IO) {
-                    baseNoteDao?.insertSafe(baseNote) { truncatedLen, origLen ->
-                        app.showToast(
-                            app.getString(
-                                R.string.note_too_big_truncating,
-                                truncatedLen.toString(),
-                                origLen.toString(),
-                            )
-                        )
-                    } ?: throw DatabaseNotConnectedException()
-                }
+            return insertInitialBaseNote(baseNote)
         }
         return baseNote.copy(id = id)
     }
 
     suspend fun deleteBaseNote(checkAutoSave: Boolean = true) {
+        Cache.clearPending(id)
         reminderScheduler.unpinNoteFromNotificationBar(id)
         reminderScheduler.cancelAllRemindersForNote(id, reminders.value)
         withContext(Dispatchers.IO) {
@@ -399,6 +454,7 @@ open class NoteModel(
             }
             this@NoteModel.id = id
             isNewNote = false
+            Cache.clearPending(id)
             originalNote = note.copy(id = id).deepCopy()
             return@withContext id
         }

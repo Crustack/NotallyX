@@ -82,6 +82,8 @@ compose.desktop {
                 "java.naming",
                 "java.net.http",
                 "java.prefs",
+                "java.security.jgss",
+                "java.security.sasl",
                 "java.sql",
                 "java.xml",
                 "jdk.crypto.ec",

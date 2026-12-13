@@ -11,6 +11,7 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.philkes.notallyx.R
+import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.common.extensions.SUBFOLDER_FILES
 import com.philkes.notallyx.core.common.extensions.getUriForFile
 import com.philkes.notallyx.core.common.extensions.log
@@ -69,11 +70,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -94,6 +94,8 @@ class EditListViewModel(
 
     private var isInitialized = false
     private var initJob: Job? = null
+    private var syncVersion = 0L
+    private val _syncVersion = MutableStateFlow(0L)
     private val _noteId = MutableStateFlow(0L)
     private val _isLoading = MutableStateFlow(true)
     private val _title = MutableStateFlow("")
@@ -132,121 +134,190 @@ class EditListViewModel(
         val canRedo: Boolean,
     )
 
-    val uiState: StateFlow<EditListUiState> =
-        combine(
-                combine(
-                    _noteId,
-                    _title,
-                    _itemsVersion,
-                    _labels,
-                    _color,
-                    _pinned,
-                    _isPinnedToStatus,
-                    _searchState,
-                    _focusFirstItem,
-                ) { args: Array<Any> ->
-                    @Suppress("UNCHECKED_CAST")
-                    CoreListState(
-                        noteId = args[0] as Long,
-                        title = args[1] as String,
-                        itemsVersion = args[2] as Int,
-                        labels = args[3] as List<String>,
-                        color = args[4] as ColorString,
-                        pinned = args[5] as Boolean,
-                        isPinnedToStatus = args[6] as Boolean,
-                        searchState = args[7] as SearchState,
-                        focusFirstItem = args[8] as Boolean,
-                    )
-                },
-                combine(
-                    _topActions,
-                    _bottomAction,
-                    changeHistory.canUndo,
-                    changeHistory.canRedo,
-                ) { top, bottom, canUndo, canRedo ->
-                    MetaState(top, bottom, canUndo, canRedo)
-                },
-                combine(images, files, audios, reminders) { imgs, fls, auds, rems ->
-                    listOf(imgs, fls, auds, rems)
-                },
-                combine(viewMode, activeDialog, activeBottomSheet, _isLoading) {
-                    vm,
-                    dlg,
-                    bs,
-                    loading ->
-                    listOf(vm, dlg, bs, loading)
-                },
-            ) { core, meta, attachments, dialogAndMode ->
-                @Suppress("UNCHECKED_CAST") val imgs = attachments[0] as List<FileAttachment>
-                @Suppress("UNCHECKED_CAST") val fls = attachments[1] as List<FileAttachment>
-                @Suppress("UNCHECKED_CAST") val auds = attachments[2] as List<Audio>
-                @Suppress("UNCHECKED_CAST") val rems = attachments[3] as List<Reminder>
+    private val _uiState = MutableStateFlow(EditListUiState(isLoading = true))
+    val uiState: StateFlow<EditListUiState> = _uiState.asStateFlow()
 
-                val vm = dialogAndMode[0] as NoteViewMode
-                val dlg = dialogAndMode[1] as? EditorDialogState
-                val bs = dialogAndMode[2] as? EditorBottomSheetState
-                val loading = dialogAndMode[3] as Boolean
+    init {
+        viewModelScope.launch {
+            combine(
+                    combine(
+                        _noteId,
+                        _title,
+                        _itemsVersion,
+                        _labels,
+                        _color,
+                        _pinned,
+                        _isPinnedToStatus,
+                        _searchState,
+                        _focusFirstItem,
+                    ) { args: Array<Any> ->
+                        @Suppress("UNCHECKED_CAST")
+                        CoreListState(
+                            noteId = args[0] as Long,
+                            title = args[1] as String,
+                            itemsVersion = args[2] as Int,
+                            labels = args[3] as List<String>,
+                            color = args[4] as ColorString,
+                            pinned = args[5] as Boolean,
+                            isPinnedToStatus = args[6] as Boolean,
+                            searchState = args[7] as SearchState,
+                            focusFirstItem = args[8] as Boolean,
+                        )
+                    },
+                    combine(
+                        _topActions,
+                        _bottomAction,
+                        changeHistory.canUndo,
+                        changeHistory.canRedo,
+                    ) { top, bottom, canUndo, canRedo ->
+                        MetaState(top, bottom, canUndo, canRedo)
+                    },
+                    combine(images, files, audios, reminders) { imgs, fls, auds, rems ->
+                        listOf(imgs, fls, auds, rems)
+                    },
+                    combine(viewMode, activeDialog, activeBottomSheet, _isLoading, _syncVersion) {
+                        vm,
+                        dlg,
+                        bs,
+                        loading,
+                        version ->
+                        listOf(vm, dlg, bs, loading, version)
+                    },
+                ) { core, meta, attachments, dialogAndMode ->
+                    @Suppress("UNCHECKED_CAST") val imgs = attachments[0] as List<FileAttachment>
+                    @Suppress("UNCHECKED_CAST") val fls = attachments[1] as List<FileAttachment>
+                    @Suppress("UNCHECKED_CAST") val auds = attachments[2] as List<Audio>
+                    @Suppress("UNCHECKED_CAST") val rems = attachments[3] as List<Reminder>
 
-                val listItemSort = preferences.listItemSorting.value
-                val clonedItems = items.cloneList()
-                val (activeItemsList, checkedItemsList) =
-                    when (listItemSort) {
-                        ListItemSort.NO_AUTO_SORT -> {
-                            Pair(clonedItems, emptyList())
-                        }
-                        ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP -> {
-                            val (checked, active) = clonedItems.splitByChecked()
-                            Pair(active, checked.sortedByDescending { it.checkedTimestamp ?: 0L })
-                        }
-                        else -> {
-                            val (checked, active) = clonedItems.splitByChecked()
-                            Pair(active, checked)
-                        }
+                    val vm = dialogAndMode[0] as NoteViewMode
+                    val dlg = dialogAndMode[1] as? EditorDialogState
+                    val bs = dialogAndMode[2] as? EditorBottomSheetState
+                    val loading = dialogAndMode[3] as Boolean
+                    val version = dialogAndMode[4] as Long
+
+                    version to
+                        buildUiState(
+                            noteId = core.noteId,
+                            title = core.title,
+                            labels = core.labels,
+                            color = core.color,
+                            pinned = core.pinned,
+                            isPinnedToStatus = core.isPinnedToStatus,
+                            searchState = core.searchState,
+                            focusFirstItem = core.focusFirstItem,
+                            topActions = meta.topActions,
+                            bottomAction = meta.bottomAction,
+                            canUndo = meta.canUndo,
+                            canRedo = meta.canRedo,
+                            imgs = imgs,
+                            fls = fls,
+                            auds = auds,
+                            rems = rems,
+                            vm = vm,
+                            dlg = dlg,
+                            bs = bs,
+                            loading = loading,
+                        )
+                }
+                .collect { (version, state) ->
+                    if (version == syncVersion) {
+                        _uiState.value = state
                     }
+                }
+        }
+    }
 
-                val prefs =
-                    EditNotePreferences(
-                        notesSortBy = preferences.notesSorting.value.sortedBy,
-                        dateFormat = preferences.dateFormatNoteView.value,
-                        timeFormat = preferences.timeFormatNoteView.value,
-                        topActions = meta.topActions,
-                        bottomAction = meta.bottomAction,
-                    )
-
-                EditListUiState(
-                    isLoading = loading,
-                    noteId = core.noteId,
-                    title = core.title,
-                    items = activeItemsList,
-                    checkedItems = checkedItemsList,
-                    createdTimestamp = timestamp,
-                    modifiedTimestamp = modifiedTimestamp,
-                    images = imgs,
-                    mediaRoot = imageRoot,
-                    files = fls,
-                    audios = auds,
-                    labels = core.labels,
-                    reminders = rems,
-                    pinned = core.pinned,
-                    isPinnedToStatus = core.isPinnedToStatus,
-                    viewMode = vm,
-                    folder = folder,
-                    type = type,
-                    color = core.color,
-                    canUndo = meta.canUndo,
-                    canRedo = meta.canRedo,
-                    searchState = core.searchState,
-                    focusFirstItem = core.focusFirstItem,
-                    preferences = prefs,
-                    activeDialog = dlg,
-                    activeBottomSheet = bs,
-                )
+    private fun buildUiState(
+        noteId: Long = _noteId.value,
+        title: String = _title.value,
+        labels: List<String> = _labels.value,
+        color: ColorString = _color.value,
+        pinned: Boolean = _pinned.value,
+        isPinnedToStatus: Boolean = _isPinnedToStatus.value,
+        searchState: SearchState = _searchState.value,
+        focusFirstItem: Boolean = _focusFirstItem.value,
+        topActions: List<EditAction> = _topActions.value,
+        bottomAction: EditAction = _bottomAction.value,
+        canUndo: Boolean = changeHistory.canUndo.value,
+        canRedo: Boolean = changeHistory.canRedo.value,
+        imgs: List<FileAttachment> = images.value,
+        fls: List<FileAttachment> = files.value,
+        auds: List<Audio> = audios.value,
+        rems: List<Reminder> = reminders.value,
+        vm: NoteViewMode = viewMode.value,
+        dlg: EditorDialogState? = activeDialog.value,
+        bs: EditorBottomSheetState? = activeBottomSheet.value,
+        loading: Boolean = _isLoading.value,
+    ): EditListUiState {
+        val listItemSort = preferences.listItemSorting.value
+        val clonedItems = items.cloneList()
+        val (activeItemsList, checkedItemsList) =
+            when (listItemSort) {
+                ListItemSort.NO_AUTO_SORT -> {
+                    Pair(clonedItems, emptyList())
+                }
+                ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP -> {
+                    val (checked, active) = clonedItems.splitByChecked()
+                    Pair(active, checked.sortedByDescending { it.checkedTimestamp ?: 0L })
+                }
+                else -> {
+                    val (checked, active) = clonedItems.splitByChecked()
+                    Pair(active, checked)
+                }
             }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = EditListUiState(isLoading = true),
+
+        val prefs =
+            EditNotePreferences(
+                notesSortBy = preferences.notesSorting.value.sortedBy,
+                dateFormat = preferences.dateFormatNoteView.value,
+                timeFormat = preferences.timeFormatNoteView.value,
+                topActions = topActions,
+                bottomAction = bottomAction,
             )
+
+        return EditListUiState(
+            isLoading = loading,
+            noteId = noteId,
+            title = title,
+            items = activeItemsList,
+            checkedItems = checkedItemsList,
+            createdTimestamp = timestamp,
+            modifiedTimestamp = modifiedTimestamp,
+            images = imgs,
+            mediaRoot = if (imgs.isNotEmpty()) imageRoot else null,
+            files = fls,
+            audios = auds,
+            labels = labels,
+            reminders = rems,
+            pinned = pinned,
+            isPinnedToStatus = isPinnedToStatus,
+            viewMode = vm,
+            folder = folder,
+            type = type,
+            color = color,
+            canUndo = canUndo,
+            canRedo = canRedo,
+            searchState = searchState,
+            focusFirstItem = focusFirstItem,
+            preferences = prefs,
+            activeDialog = dlg,
+            activeBottomSheet = bs,
+        )
+    }
+
+    private fun publishCurrentStateAtomically(loading: Boolean = false) {
+        val version = ++syncVersion
+        _noteId.value = id
+        _title.value = title
+        _labels.value = labels.toList()
+        _color.value = color
+        _pinned.value = pinned
+        _isPinnedToStatus.value = isPinnedToStatus
+        _itemsVersion.update { it + 1 }
+        _isLoading.value = loading
+        _syncVersion.value = version
+        _uiState.value = buildUiState(loading = loading)
+    }
 
     fun onAction(action: EditListAction) {
         when (action) {
@@ -474,7 +545,83 @@ class EditListViewModel(
         viewModelScope.launch { _sideEffects.send(effect) }
     }
 
+    fun prepareForKey(key: NotallyNavKey.EditList) {
+        val restoredId =
+            key.noteId?.takeIf { it > 0L } ?: savedStateHandle.get<Long>(KEY_NOTE_ID) ?: 0L
+        if (isInitialized) {
+            if (restoredId == 0L || restoredId == id) {
+                return
+            }
+            init(key)
+            return
+        }
+
+        if (restoredId > 0L) {
+            val cachedNote = Cache.consumePending(restoredId)
+            if (cachedNote != null) {
+                isInitialized = true
+                type = Type.LIST
+                changeHistory.reset()
+                val version = ++syncVersion
+                applyLoadedBaseNote(cachedNote)
+                savedStateHandle[KEY_NOTE_ID] = id
+                _noteId.value = id
+                _title.value = title
+                _labels.value = labels.toList()
+                _color.value = color
+                _pinned.value = pinned
+                _isPinnedToStatus.value = isPinnedToStatus
+                _itemsVersion.update { it + 1 }
+                _isLoading.value = false
+                _syncVersion.value = version
+                _uiState.value = buildUiState(loading = false)
+                return
+            }
+            init(key)
+            return
+        }
+
+        isInitialized = true
+        isNewNote = true
+        type = Type.LIST
+        changeHistory.reset()
+        if (key.initialFolder != null) folder = key.initialFolder
+        if (key.initialLabel != null) setLabels(listOf(key.initialLabel))
+        if (items.isEmpty()) {
+            items.add(
+                ListItem(
+                    body = "",
+                    checked = false,
+                    isChild = false,
+                    order = 0,
+                    children = mutableListOf(),
+                    id = 0,
+                )
+            )
+        }
+        _focusFirstItem.value = true
+        val initialSnapshot = getBaseNote()
+        originalNote = initialSnapshot.deepCopy()
+        publishCurrentStateAtomically(loading = false)
+
+        initJob = viewModelScope.launch {
+            val persisted = insertInitialBaseNote(initialSnapshot)
+            _noteId.value = persisted.id
+            if (persisted.id > 0L) {
+                savedStateHandle[KEY_NOTE_ID] = persisted.id
+            }
+        }
+    }
+
     private fun init(key: NotallyNavKey.EditList) {
+        if (!isInitialized) {
+            val restoredId =
+                key.noteId?.takeIf { it > 0L } ?: savedStateHandle.get<Long>(KEY_NOTE_ID) ?: 0L
+            if (restoredId == 0L) {
+                prepareForKey(key)
+                return
+            }
+        }
         initJob = viewModelScope.launch {
             val restoredId =
                 key.noteId?.takeIf { it > 0L } ?: savedStateHandle.get<Long>(KEY_NOTE_ID) ?: 0L
@@ -488,17 +635,20 @@ class EditListViewModel(
                 }
             }
             isInitialized = true
+            val loadingVersion = ++syncVersion
             _isLoading.value = true
+            _syncVersion.value = loadingVersion
+            _uiState.value = buildUiState(loading = true)
+            ++syncVersion
             type = Type.LIST
             changeHistory.reset()
             val loaded = setState(restoredId)
             if (!loaded) {
                 isInitialized = false
-                _isLoading.value = false
+                publishCurrentStateAtomically(loading = false)
                 emitSideEffect(EditListSideEffect.NavigateBack)
                 return@launch
             }
-            _noteId.value = id
             if (id > 0L) {
                 savedStateHandle[KEY_NOTE_ID] = id
             }
@@ -519,13 +669,7 @@ class EditListViewModel(
                 }
                 _focusFirstItem.value = true
             }
-            _title.value = title
-            _labels.value = labels.toList()
-            _color.value = color
-            _pinned.value = pinned
-            _isPinnedToStatus.value = isPinnedToStatus
-            _itemsVersion.update { it + 1 }
-            _isLoading.value = false
+            publishCurrentStateAtomically(loading = false)
         }
     }
 
@@ -600,6 +744,9 @@ class EditListViewModel(
 
     fun saveOnExitIfNeeded() {
         if (!isInitialized || _isLoading.value) return
+        if (initJob?.isActive == true) {
+            runBlocking { initJob?.join() }
+        }
         title = _title.value
         if (isModified() && !isEmpty()) {
             updateModel()
