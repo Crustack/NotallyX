@@ -143,8 +143,11 @@ android {
             listOf(
                 "DebugProbesKt.bin",
                 "META-INF/**.version",
+                "META-INF/androidx/**/LICENSE.txt",
                 "kotlin/**.kotlin_builtins",
                 "kotlin-tooling-metadata.json",
+                "org/bouncycastle/pqc/**",
+                "org/bouncycastle/x509/**",
             )
     }
 
@@ -255,7 +258,6 @@ dependencies {
     implementation(libs.androidx.room3.common)
     implementation(libs.androidx.room3.runtime)
     implementation(libs.androidx.room3.sqlite.wrapper)
-    implementation(libs.sqlite.bundled)
     implementation(libs.sqlite.framework)
     implementation(libs.androidx.sqlite)
     implementation(libs.androidx.work)
@@ -279,7 +281,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.compose.colorpicker)
     implementation(libs.androidx.glance.appwidget)
-    implementation(libs.androidx.glance.preview)
+    compileOnly(libs.androidx.glance.preview)
+    debugImplementation(libs.androidx.glance.preview)
     debugImplementation(libs.androidx.glance.appwidgetPreview)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.material.icons.extended)
@@ -310,6 +313,20 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(project(":test-lib"))
 }
+
+// Android runtime uses BackupSQLiteDriver (framework SQLite), never BundledSQLiteDriver.
+// Exclude sqlite-bundled from app runtime classpaths so unused libsqliteJni.so (~4 MB) is not
+// packaged into APKs/AABs while keeping it available for unit tests and androidTest.
+configurations
+    .matching {
+        it.name == "debugRuntimeClasspath" ||
+            it.name == "releaseRuntimeClasspath" ||
+            it.name == "betaRuntimeClasspath"
+    }
+    .configureEach {
+        exclude(group = "androidx.sqlite", module = "sqlite-bundled")
+        exclude(group = "androidx.sqlite", module = "sqlite-bundled-android")
+    }
 
 configurations
     .matching { it.name.contains("UnitTest") }

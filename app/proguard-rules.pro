@@ -13,19 +13,19 @@
 #}
 -keepattributes LineNumberTable,SourceFile
 -renamesourcefileattribute SourceFile
--dontobfuscate
--optimizations !code/simplification/arithmetic,!field/*,!class/merging/*,!code/allocation/variable
 
--keep class ** extends androidx.navigation.Navigator
 -keep class ** implements org.ocpsoft.prettytime.TimeUnit
 
-# SQLCipher
--keep class net.zetetic.database.** { *; }
--keep class net.zetetic.database.sqlcipher.* { *; }
-
-# SimpleXML
+# SimpleXML (Evernote importer)
 -keepattributes Signature
--keepattributes *Annotation
+-keepattributes *Annotation*
+-keep @org.simpleframework.xml.Root class * {
+   <init>(...);
+   @org.simpleframework.xml.** <fields>;
+}
+-keep class * implements org.simpleframework.xml.convert.Converter {
+   <init>(...);
+}
 -keep interface org.simpleframework.xml.core.Label {
    public *;
 }
@@ -45,11 +45,18 @@
    public *;
 }
 
--keep class * implements java.io.Serializable
-
-# SMBJ (SMBv2/SMBv3 client, transitive BouncyCastle security provider, and mbassador event bus)
--keep class com.hierynomus.** { *; }
+# SMBJ (mbassador @Handler event callbacks; BCSecurityProvider uses lightweight org.bouncycastle.crypto directly)
+-keep @interface net.engio.mbassy.listener.Handler { *; }
+-keepclassmembers class * extends net.engio.mbassy.dispatch.HandlerInvocation {
+   public <init>(net.engio.mbassy.subscription.SubscriptionContext);
+}
+-keepclassmembers class com.hierynomus.smbj.** {
+   @net.engio.mbassy.listener.Handler <methods>;
+}
+-keep class com.hierynomus.smbj.event.** { *; }
 -dontwarn com.hierynomus.**
--keep class org.bouncycastle.jcajce.provider.** { *; }
 -dontwarn org.bouncycastle.**
 -dontwarn javax.el.**
+
+# sqlite-bundled is excluded from Android runtime (only used on Desktop & tests)
+-dontwarn androidx.sqlite.driver.bundled.**

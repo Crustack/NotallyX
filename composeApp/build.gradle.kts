@@ -49,7 +49,6 @@ kotlin {
 
         androidMain.dependencies {
             api(libs.androidx.activity.compose)
-            api(libs.androidx.compose.ui.tooling)
             api(libs.koin.android)
             api(libs.koin.androidx.compose)
             api(libs.koin.compose.navigation3)
