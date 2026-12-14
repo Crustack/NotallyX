@@ -338,6 +338,7 @@ jobs:
           case "${PLATFORM}" in
             linux-x64)
               stage_package "deb" "deb" "${DIST}/NotallyX-${VERSION}-linux-amd64.deb"
+              python3 .github/scripts/patch_deb_t64_deps.py "${DIST}/NotallyX-${VERSION}-linux-amd64.deb"
               stage_package "rpm" "rpm" "${DIST}/NotallyX-${VERSION}-linux-x86_64.rpm"
               ;;
             windows-x64)

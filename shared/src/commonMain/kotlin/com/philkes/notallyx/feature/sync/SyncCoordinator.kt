@@ -268,10 +268,11 @@ class DefaultSyncCoordinator(
                     if (observerJob?.isActive != true) {
                         startObservingDatabase()
                     }
+                    val savedCfg = configStore.readLatest()
                     _status.value =
                         SyncStatus.Idle(
-                            lastSyncTimestamp = configStore.config.value.lastSyncTimestamp,
-                            lastConflictCount = configStore.config.value.lastConflictCount,
+                            lastSyncTimestamp = savedCfg.lastSyncTimestamp,
+                            lastConflictCount = savedCfg.lastConflictCount,
                         )
                 } else {
                     _status.value = SyncStatus.Disabled
@@ -280,7 +281,7 @@ class DefaultSyncCoordinator(
         }
 
     override suspend fun syncNow(): Result<SyncSummary> {
-        val cfg = configStore.config.value
+        val cfg = configStore.readLatest()
         if (!cfg.enabled) {
             _status.value = SyncStatus.Disabled
             return Result.success(SyncSummary())
@@ -295,7 +296,7 @@ class DefaultSyncCoordinator(
         }
 
         return syncMutex.withLock {
-            val latestCfg = configStore.config.value
+            val latestCfg = configStore.readLatest()
             if (!latestCfg.enabled) {
                 _status.value = SyncStatus.Disabled
                 return@withLock Result.success(SyncSummary())

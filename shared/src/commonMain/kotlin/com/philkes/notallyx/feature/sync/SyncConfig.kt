@@ -13,11 +13,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -96,6 +96,8 @@ data class SyncConfig(
 interface SyncConfigStore {
     val config: StateFlow<SyncConfig>
 
+    suspend fun readLatest(): SyncConfig = config.value
+
     suspend fun update(transform: (SyncConfig) -> SyncConfig)
 
     suspend fun clear()
@@ -147,20 +149,25 @@ class DataStoreSyncConfigStore(
         }
     }
 
+    private val _config = MutableStateFlow(SyncConfig())
+
     override val config: StateFlow<SyncConfig> by lazy {
-        dataStore.data.stateIn(
-            scope = scope,
-            started = SharingStarted.Eagerly,
-            initialValue = SyncConfig(),
-        )
+        scope.launch { dataStore.data.collect { _config.value = it } }
+        _config.asStateFlow()
+    }
+
+    override suspend fun readLatest(): SyncConfig {
+        return dataStore.data.first().also { _config.value = it }
     }
 
     override suspend fun update(transform: (SyncConfig) -> SyncConfig) {
-        dataStore.updateData { current -> transform(current).sanitized() }
+        val updated = dataStore.updateData { current -> transform(current).sanitized() }
+        _config.value = updated
     }
 
     override suspend fun clear() {
-        dataStore.updateData { SyncConfig() }
+        val cleared = dataStore.updateData { SyncConfig() }
+        _config.value = cleared
     }
 
     companion object {
