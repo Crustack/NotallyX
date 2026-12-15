@@ -57,6 +57,8 @@ internal interface SmbShareHandle : AutoCloseable {
 
     fun writeBytesAtomic(smbPath: String, bytes: ByteArray)
 
+    fun writeBytesDirect(smbPath: String, bytes: ByteArray) = writeBytesAtomic(smbPath, bytes)
+
     fun delete(smbPath: String)
 }
 
@@ -224,6 +226,33 @@ class SmbSyncClient internal constructor(private val gateway: SmbShareGateway) :
                             }
                         }
                         share.writeBytesAtomic(filePath, bytes)
+                        if (bytes.isNotEmpty() && filePath.endsWith(".json", ignoreCase = true)) {
+                            val verified = share.readBytes(filePath)
+                            if (!verified.contentEquals(bytes)) {
+                                val gotHex =
+                                    verified.take(16).joinToString(" ") { "%02x".format(it) }
+                                AppLogger.w(
+                                    TAG,
+                                    "SMB write verification mismatch for '$relativePath' (expected ${bytes.size} bytes, got ${verified.size} bytes, headHex=[$gotHex]); retrying direct write",
+                                )
+                                share.writeBytesDirect(filePath, bytes)
+                                val retried = share.readBytes(filePath)
+                                if (!retried.contentEquals(bytes)) {
+                                    val retryHex =
+                                        retried.take(16).joinToString(" ") { "%02x".format(it) }
+                                    AppLogger.e(
+                                        TAG,
+                                        "SMB write verification failed after retry for '$relativePath' (expected ${bytes.size} bytes, got ${retried.size} bytes, headHex=[$retryHex]); removing corrupt remote file",
+                                    )
+                                    runCatching { share.delete(filePath) }
+                                    throw SyncException(
+                                        SyncError.Unexpected(
+                                            "SMB server corrupted uploaded file '$relativePath' (expected ${bytes.size} bytes, read back ${retried.size} bytes)"
+                                        )
+                                    )
+                                }
+                            }
+                        }
                         val updated = share.stat(filePath)
                         val finalEtag = updated?.let { computeEtag(it.size, it.lastModifiedMillis) }
                         PutResult.Success(etag = finalEtag)
@@ -643,6 +672,10 @@ private class SmbjShareHandle(
                 }
             }
         }
+    }
+
+    override fun writeBytesDirect(smbPath: String, bytes: ByteArray) {
+        writeDirect(smbPath, bytes)
     }
 
     private fun writeDirect(smbPath: String, bytes: ByteArray) {

@@ -3,6 +3,7 @@ package com.philkes.notallyx.feature.sync
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.preference.SecurePreferencesStore
+import com.philkes.notallyx.feature.sync.data.SyncMetadata
 import com.philkes.notallyx.feature.sync.engine.SyncEngine
 import com.philkes.notallyx.feature.sync.webdav.WebDavClient
 import com.philkes.notallyx.feature.sync.webdav.WebDavCredentials
@@ -63,6 +64,9 @@ interface SyncCoordinator {
     suspend fun disconnect()
 
     suspend fun dismissConflictNotice()
+
+    suspend fun deleteCorruptedRemoteFiles(relativePaths: List<String>): Result<Int> =
+        Result.success(0)
 }
 
 class DefaultSyncCoordinator(
@@ -377,22 +381,6 @@ class DefaultSyncCoordinator(
             result.fold(
                 onSuccess = { summary ->
                     val newConflicts = latestCfg.lastConflictCount + summary.conflictsCreated
-                    AppLogger.i(
-                        TAG,
-                        "Sync completed successfully (${SyncDiagnostics.describeTarget(latestCfg)}): uploaded=${summary.uploadedNotes}, downloaded=${summary.downloadedNotes}, deleted=${summary.deletedNotes}, conflicts=${summary.conflictsCreated}, attachmentsUp=${summary.uploadedAttachments}, attachmentsDown=${summary.downloadedAttachments}, labelsUpdated=${summary.labelsUpdated}",
-                    )
-                    configStore.update {
-                        it.copy(
-                            lastSyncTimestamp = summary.syncedAt,
-                            lastSyncError = null,
-                            lastConflictCount = newConflicts,
-                        )
-                    }
-                    _status.value =
-                        SyncStatus.Idle(
-                            lastSyncTimestamp = summary.syncedAt,
-                            lastConflictCount = newConflicts,
-                        )
                     if (summary.downloadedNotes > 0 || summary.deletedNotes > 0) {
                         runCatching { onAfterSyncApplied?.invoke(db, summary) }
                             .onFailure { e ->
@@ -403,7 +391,66 @@ class DefaultSyncCoordinator(
                                 )
                             }
                     }
-                    Result.success(summary)
+                    if (summary.corruptFiles.isNotEmpty()) {
+                        val corruptError = SyncError.CorruptRemoteFiles(summary.corruptFiles)
+                        val combinedDetails =
+                            SyncDiagnostics.redactSecrets(
+                                summary.corruptFiles.joinToString("\n\n") { file ->
+                                    buildString {
+                                        append(file.relativePath)
+                                        append(": ")
+                                        append(file.reason)
+                                        if (!file.details.isNullOrBlank()) {
+                                            append('\n')
+                                            append(file.details)
+                                        }
+                                    }
+                                },
+                                listOf(secrets.syncPassword, secrets.syncPassphrase),
+                            )
+                        AppLogger.e(
+                            TAG,
+                            "Sync completed with ${summary.corruptFiles.size} corrupt remote file(s) (${SyncDiagnostics.describeTarget(latestCfg)}): ${summary.corruptFiles.joinToString { it.relativePath }} (uploaded=${summary.uploadedNotes}, downloaded=${summary.downloadedNotes}, deleted=${summary.deletedNotes})",
+                        )
+                        configStore.update {
+                            it.copy(
+                                lastSyncTimestamp = summary.syncedAt,
+                                lastSyncError = corruptError.toString(),
+                                lastConflictCount = newConflicts,
+                            )
+                        }
+                        _status.value =
+                            SyncStatus.Error(
+                                error = corruptError,
+                                lastSyncTimestamp = summary.syncedAt,
+                                details = combinedDetails,
+                            )
+                        Result.failure(
+                            SyncException(
+                                error = corruptError,
+                                message =
+                                    "${summary.corruptFiles.size} corrupt remote file(s): ${summary.corruptFiles.joinToString { it.relativePath }}",
+                            )
+                        )
+                    } else {
+                        AppLogger.i(
+                            TAG,
+                            "Sync completed successfully (${SyncDiagnostics.describeTarget(latestCfg)}): uploaded=${summary.uploadedNotes}, downloaded=${summary.downloadedNotes}, deleted=${summary.deletedNotes}, conflicts=${summary.conflictsCreated}, attachmentsUp=${summary.uploadedAttachments}, attachmentsDown=${summary.downloadedAttachments}, labelsUpdated=${summary.labelsUpdated}",
+                        )
+                        configStore.update {
+                            it.copy(
+                                lastSyncTimestamp = summary.syncedAt,
+                                lastSyncError = null,
+                                lastConflictCount = newConflicts,
+                            )
+                        }
+                        _status.value =
+                            SyncStatus.Idle(
+                                lastSyncTimestamp = summary.syncedAt,
+                                lastConflictCount = newConflicts,
+                            )
+                        Result.success(summary)
+                    }
                 },
                 onFailure = { throwable ->
                     val syncError =
@@ -515,6 +562,95 @@ class DefaultSyncCoordinator(
             _status.value = current.copy(lastConflictCount = 0)
         }
     }
+
+    override suspend fun deleteCorruptedRemoteFiles(relativePaths: List<String>): Result<Int> =
+        withContext(Dispatchers.IO) {
+            syncMutex.withLock {
+                runCatching {
+                    val sanitizedPaths =
+                        relativePaths
+                            .map { it.trim().replace('\\', '/').trimStart('/') }
+                            .filter { path ->
+                                path.isNotEmpty() &&
+                                    !path.contains("..") &&
+                                    (path == SyncEngine.MANIFEST_PATH ||
+                                        path == SyncEngine.LABELS_PATH ||
+                                        (path.startsWith("${SyncEngine.NOTES_DIR}/") &&
+                                            path.endsWith(".json")))
+                            }
+                            .distinct()
+                    if (sanitizedPaths.isEmpty()) return@runCatching 0
+
+                    val latestCfg = configStore.readLatest()
+                    val secrets = securePreferencesStore.dataStore.data.first()
+                    val credentials =
+                        WebDavCredentials(
+                            serverUrl = latestCfg.serverUrl,
+                            remoteBasePath = latestCfg.remoteBasePath,
+                            username = latestCfg.username,
+                            password = secrets.syncPassword,
+                            allowInsecureHttp = latestCfg.allowInsecureHttp,
+                            backendType = latestCfg.backendType,
+                            localFolderUri = latestCfg.localFolderUri,
+                            smbShareName = latestCfg.smbShareName,
+                            smbDomain = latestCfg.smbDomain,
+                        )
+                    val syncDao = databaseProvider()?.getSyncDao()
+                    AppLogger.i(
+                        TAG,
+                        "Deleting ${sanitizedPaths.size} corrupted remote file(s) from ${SyncDiagnostics.describeTarget(latestCfg)}: ${sanitizedPaths.joinToString()}",
+                    )
+
+                    var deletedCount = 0
+                    for (path in sanitizedPaths) {
+                        webDavClient.delete(credentials, path).getOrThrow()
+                        deletedCount++
+                        AppLogger.i(TAG, "Deleted corrupted remote file '$path'")
+
+                        if (syncDao != null) {
+                            when {
+                                path.startsWith("${SyncEngine.NOTES_DIR}/") &&
+                                    path.endsWith(".json") -> {
+                                    val syncId =
+                                        path
+                                            .removePrefix("${SyncEngine.NOTES_DIR}/")
+                                            .removeSuffix(".json")
+                                    val existingState = syncDao.getNoteStateBySyncId(syncId)
+                                    if (existingState != null && !existingState.isDeleted) {
+                                        syncDao.upsertNoteState(
+                                            existingState.copy(
+                                                lastSyncedHash = "",
+                                                lastSyncedEtag = null,
+                                            )
+                                        )
+                                    }
+                                }
+                                path == SyncEngine.LABELS_PATH -> {
+                                    syncDao.deleteMetadata(SyncMetadata.KEY_LABELS_ETAG)
+                                    syncDao.deleteMetadata(SyncMetadata.KEY_LABELS_HASH)
+                                }
+                            }
+                        }
+                    }
+
+                    configStore.update { it.copy(lastSyncError = null) }
+                    val updatedCfg = configStore.readLatest()
+                    _status.value =
+                        if (updatedCfg.enabled) {
+                            SyncStatus.Idle(
+                                lastSyncTimestamp = updatedCfg.lastSyncTimestamp,
+                                lastConflictCount = updatedCfg.lastConflictCount,
+                            )
+                        } else {
+                            SyncStatus.Disabled
+                        }
+                    deletedCount
+                }
+                    .onFailure { e ->
+                        AppLogger.e(TAG, "Failed to delete corrupted remote files: ${e.message}", e)
+                    }
+            }
+        }
 
     private fun getOrCreateEngine(db: NotallyDatabase): SyncEngine {
         val existing = activeEngine

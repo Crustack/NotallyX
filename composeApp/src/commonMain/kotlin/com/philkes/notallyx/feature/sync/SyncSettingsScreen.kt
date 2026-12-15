@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
@@ -115,6 +116,9 @@ import com.philkes.notallyx.sync_choose_folder
 import com.philkes.notallyx.sync_confirm
 import com.philkes.notallyx.sync_conflict_notice
 import com.philkes.notallyx.sync_create
+import com.philkes.notallyx.sync_delete_corrupt_files
+import com.philkes.notallyx.sync_delete_corrupt_files_confirm_message
+import com.philkes.notallyx.sync_delete_corrupt_files_confirm_title
 import com.philkes.notallyx.sync_disconnect
 import com.philkes.notallyx.sync_disconnect_confirm_message
 import com.philkes.notallyx.sync_disconnect_confirm_title
@@ -125,6 +129,7 @@ import com.philkes.notallyx.sync_encryption_hint
 import com.philkes.notallyx.sync_encryption_passphrase
 import com.philkes.notallyx.sync_encryption_passphrase_hint
 import com.philkes.notallyx.sync_error_auth
+import com.philkes.notallyx.sync_error_corrupt_files
 import com.philkes.notallyx.sync_error_encryption_mismatch
 import com.philkes.notallyx.sync_error_insecure_http
 import com.philkes.notallyx.sync_error_invalid_passphrase
@@ -243,8 +248,12 @@ fun SyncSettingsScreen(
                     SyncStatusCard(
                         status = state.syncStatus,
                         enabled = state.enabled,
+                        isDeletingCorruptFiles = state.isDeletingCorruptFiles,
                         onSyncNow = { onAction(SyncSettingsAction.SyncNowClicked) },
                         onDismissConflict = { onAction(SyncSettingsAction.DismissConflictNotice) },
+                        onDeleteCorruptFiles = { files ->
+                            onAction(SyncSettingsAction.DeleteCorruptFilesClicked(files))
+                        },
                     )
 
                     if (state.isConfigured) {
@@ -1059,6 +1068,56 @@ fun SyncSettingsScreen(
                 onAction = onAction,
             )
         }
+        is SyncSettingsDialogState.ConfirmDeleteCorruptFiles -> {
+            val fileListText =
+                remember(dialog.files) {
+                    dialog.files.joinToString("\n") { "• ${it.relativePath}" }
+                }
+            AlertDialog(
+                onDismissRequest = { onAction(SyncSettingsAction.DismissDialog) },
+                title = {
+                    Text(stringResource(Res.string.sync_delete_corrupt_files_confirm_title))
+                },
+                text = {
+                    Column(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState())
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text =
+                                    stringResource(
+                                        Res.string.sync_delete_corrupt_files_confirm_message,
+                                        dialog.files.size,
+                                        fileListText,
+                                    )
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { onAction(SyncSettingsAction.ConfirmDeleteCorruptFiles) },
+                        modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CONFIRM),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.sync_delete_corrupt_files),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { onAction(SyncSettingsAction.DismissDialog) },
+                        modifier = Modifier.testTag(TestTags.CONFIRM_DIALOG_CANCEL),
+                    ) {
+                        Text(stringResource(Res.string.cancel))
+                    }
+                },
+            )
+        }
         null -> Unit
     }
 }
@@ -1284,6 +1343,8 @@ private fun SyncStatusCard(
     onSyncNow: () -> Unit,
     onDismissConflict: () -> Unit,
     modifier: Modifier = Modifier,
+    isDeletingCorruptFiles: Boolean = false,
+    onDeleteCorruptFiles: (List<CorruptRemoteFile>) -> Unit = {},
 ) {
     val isError = status is SyncStatus.Error
     val statusContentColor =
@@ -1402,6 +1463,37 @@ private fun SyncStatusCard(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     copyButtonTestTag = TestTags.SYNC_ERROR_COPY_BUTTON,
                 )
+                val corruptError = status.error as? SyncError.CorruptRemoteFiles
+                if (corruptError != null && corruptError.files.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { onDeleteCorruptFiles(corruptError.files) },
+                        enabled = !isDeletingCorruptFiles,
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                        modifier =
+                            Modifier.testTag(TestTags.SYNC_DELETE_CORRUPT_FILES_BUTTON)
+                                .clickableHoverIcon(!isDeletingCorruptFiles),
+                    ) {
+                        if (isDeletingCorruptFiles) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(Res.string.sync_delete_corrupt_files))
+                    }
+                }
             }
 
             if (status is SyncStatus.Idle && status.lastConflictCount > 0) {
@@ -1525,6 +1617,17 @@ fun syncErrorMessage(error: SyncError): String =
             stringResource(Res.string.sync_error_encryption_mismatch)
         is SyncError.UnsupportedRemoteFormat ->
             stringResource(Res.string.sync_error_unsupported_format)
+        is SyncError.CorruptRemoteFiles -> {
+            val previewLimit = 5
+            val previewLines =
+                error.files.take(previewLimit).joinToString("\n") { "• ${it.relativePath}" } +
+                    if (error.files.size > previewLimit) {
+                        "\n… (+${error.files.size - previewLimit})"
+                    } else {
+                        ""
+                    }
+            stringResource(Res.string.sync_error_corrupt_files, error.files.size, previewLines)
+        }
         is SyncError.Unexpected ->
             error.message.ifBlank { stringResource(Res.string.unknown_error) }
     }

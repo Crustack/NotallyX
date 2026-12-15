@@ -1,5 +1,11 @@
 package com.philkes.notallyx.feature.sync
 
+data class CorruptRemoteFile(
+    val relativePath: String,
+    val reason: String,
+    val details: String? = null,
+)
+
 sealed interface SyncError {
     data object InvalidUrl : SyncError
 
@@ -28,6 +34,8 @@ sealed interface SyncError {
     data class EncryptionModeMismatch(val remoteEncrypted: Boolean) : SyncError
 
     data class UnsupportedRemoteFormat(val remoteVersion: Int) : SyncError
+
+    data class CorruptRemoteFiles(val files: List<CorruptRemoteFile>) : SyncError
 
     data class Unexpected(val message: String) : SyncError
 }
@@ -103,5 +111,6 @@ data class SyncSummary(
     val downloadedAttachments: Int = 0,
     val conflictsCreated: Int = 0,
     val labelsUpdated: Boolean = false,
+    val corruptFiles: List<CorruptRemoteFile> = emptyList(),
     val syncedAt: Long = System.currentTimeMillis(),
 )

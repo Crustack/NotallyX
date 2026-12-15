@@ -666,8 +666,29 @@ class SmbSyncClientAndEngineTest {
         assertEquals(1, summaryB.downloadedNotes)
         assertEquals("Valid Note", dbB.getBaseNoteDao().getAll().single().title)
 
-        // Now seed a genuinely corrupt non-dotfile .json record and sync through Coordinator
-        gateway.seedFile("NotallyX\\notes\\corrupt-note.json", binaryGarbage)
+        // Seed a second valid note on Device A, sync, then corrupt one of Device A's notes AND an
+        // orphan corrupt note file on the SMB share
+        dbA.getBaseNoteDao().insert(sampleNote("Second Note", "Should be repaired by Device A"))
+        engineA.sync(smbConfig(), "smb-secret-pw", "").getOrThrow()
+
+        val allRemoteNotesBefore =
+            gateway
+                .allFilePaths()
+                .filter {
+                    it.startsWith("NotallyX\\notes\\") &&
+                        it.endsWith(".json") &&
+                        !it.substringAfterLast('\\').startsWith(".")
+                }
+                .sorted()
+        assertEquals(2, allRemoteNotesBefore.size)
+        val secondNoteSmbPath = allRemoteNotesBefore.first { path ->
+            gateway.readRaw(path)?.decodeToString()?.contains("Second Note") == true
+        }
+        val secondNoteRelPath = secondNoteSmbPath.removePrefix("NotallyX\\").replace('\\', '/')
+
+        // Corrupt the remote file for "Second Note" and add a second unrelated corrupt file
+        gateway.seedFile(secondNoteSmbPath, binaryGarbage)
+        gateway.seedFile("NotallyX\\notes\\corrupt-orphan.json", binaryGarbage)
 
         val loggedErrors = mutableListOf<Pair<String, Throwable?>>()
         val previousDelegate = com.philkes.notallyx.core.platform.AppLogger.delegate
@@ -685,7 +706,7 @@ class SmbSyncClientAndEngineTest {
             }
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val configStore = InMemorySyncConfigStore(smbConfig())
+        val configStoreB = InMemorySyncConfigStore(smbConfig())
         val secretStore =
             InMemorySecurePreferencesStore(
                 com.philkes.notallyx.core.preference.model.SecurePreferences(
@@ -697,27 +718,35 @@ class SmbSyncClientAndEngineTest {
                 databaseProvider = { dbB },
                 webDavClient = routingClient,
                 syncEngineFactory = { SyncEngine(it, routingClient, crypto, pathProvider = pathB) },
-                configStore = configStore,
+                configStore = configStoreB,
                 securePreferencesStore = secretStore,
                 scope = scope,
             )
 
         try {
+            // Also seed a third valid note to prove Pass 1 continues syncing valid notes despite
+            // corrupt files in the same folder
+            dbA.getBaseNoteDao().insert(sampleNote("Third Valid Note", "Still synced"))
+            engineA.sync(smbConfig(), "smb-secret-pw", "").getOrThrow()
+
             val result = coordinatorB.syncNow()
             assertTrue(result.isFailure)
+
+            // Valid notes STILL synced cleanly despite the 2 corrupt remote files!
+            val titlesOnB = dbB.getBaseNoteDao().getAll().map { it.title }.toSet()
+            assertTrue(titlesOnB.contains("Valid Note"))
+            assertTrue(titlesOnB.contains("Third Valid Note"))
 
             val status = coordinatorB.status.value
             assertTrue("Expected SyncStatus.Error, got $status", status is SyncStatus.Error)
             val errStatus = status as SyncStatus.Error
-            val unexpected = errStatus.error as SyncError.Unexpected
-            assertTrue(
-                "Error message should include offending remote file path: ${unexpected.message}",
-                unexpected.message.contains("notes/corrupt-note.json"),
-            )
+            val corruptErr = errStatus.error as SyncError.CorruptRemoteFiles
+            val corruptPaths = corruptErr.files.map { it.relativePath }.toSet()
+            assertEquals(setOf(secondNoteRelPath, "notes/corrupt-orphan.json"), corruptPaths)
             assertNotNull("Error status should include stacktrace details", errStatus.details)
             assertTrue(
-                "Stacktrace details should include cause",
-                errStatus.details!!.contains("notes/corrupt-note.json") &&
+                "Stacktrace details should include offending file and stacktrace",
+                errStatus.details!!.contains("notes/corrupt-orphan.json") &&
                     errStatus.details!!.contains("at com.philkes.notallyx"),
             )
             assertFalse(
@@ -727,13 +756,62 @@ class SmbSyncClientAndEngineTest {
             assertTrue(
                 "Sync error and throwable must be logged via AppLogger",
                 loggedErrors.any { (msg, thr) ->
-                    msg.contains("notes/corrupt-note.json") && thr != null
+                    msg.contains("notes/corrupt-orphan.json") && thr != null
                 },
+            )
+
+            // User clicks "Delete corrupted files" on Device B -> removes corrupt remote files
+            val deleted =
+                coordinatorB.deleteCorruptedRemoteFiles(corruptPaths.toList()).getOrThrow()
+            assertEquals(2, deleted)
+            assertFalse(gateway.allFilePaths().contains(secondNoteSmbPath))
+            assertFalse(gateway.allFilePaths().contains("NotallyX\\notes\\corrupt-orphan.json"))
+
+            // Device B now syncs cleanly with zero errors
+            coordinatorB.syncNow().getOrThrow()
+            assertTrue(coordinatorB.status.value is SyncStatus.Idle)
+
+            // Next time Device A syncs, it detects "Second Note" is missing remotely and
+            // automatically re-uploads a clean copy!
+            val repairSummaryA = engineA.sync(smbConfig(), "smb-secret-pw", "").getOrThrow()
+            assertEquals(1, repairSummaryA.uploadedNotes)
+            assertTrue(repairSummaryA.corruptFiles.isEmpty())
+
+            // Device B then receives the repaired "Second Note" cleanly!
+            val repairedSummaryB = coordinatorB.syncNow().getOrThrow()
+            assertEquals(1, repairedSummaryB.downloadedNotes)
+            assertEquals(
+                setOf("Valid Note", "Second Note", "Third Valid Note"),
+                dbB.getBaseNoteDao().getAll().map { it.title }.toSet(),
             )
         } finally {
             com.philkes.notallyx.core.platform.AppLogger.delegate = previousDelegate
             scope.cancel()
         }
+    }
+
+    @Test
+    fun smbSyncClient_verifiesWrittenJsonAndRetriesDirectWriteOrRemovesCorruptFile() = runTest {
+        val gateway = FakeSmbShareGateway()
+        val client = SmbSyncClient(gateway)
+        val creds = smbCreds()
+        val validJson = "{\"ok\":true}".encodeToByteArray()
+
+        // Case 1: atomic write is corrupted by server, direct write succeeds -> put recovers!
+        gateway.corruptAtomicWrites = true
+        gateway.corruptDirectWrites = false
+        val recovered =
+            client.put(creds, "notes/recover.json", validJson, ifNoneMatchStar = true).getOrThrow()
+        assertTrue(recovered is PutResult.Success)
+        assertArrayEquals(validJson, gateway.readRaw("NotallyX\\notes\\recover.json"))
+
+        // Case 2: both atomic and direct writes are corrupted -> put deletes corrupt remote file
+        // and fails instead of silently poisoning the share!
+        gateway.corruptAtomicWrites = true
+        gateway.corruptDirectWrites = true
+        val failed = client.put(creds, "notes/broken.json", validJson, ifNoneMatchStar = true)
+        assertTrue(failed.isFailure)
+        assertNull(gateway.readRaw("NotallyX\\notes\\broken.json"))
     }
 }
 
@@ -749,10 +827,14 @@ private class FakeSmbShareGateway : SmbShareGateway {
 
     @Volatile var openFailure: Throwable? = null
     @Volatile var writeFailure: Throwable? = null
+    @Volatile var corruptAtomicWrites: Boolean = false
+    @Volatile var corruptDirectWrites: Boolean = false
 
     fun folderExists(smbPath: String): Boolean = smbPath.isEmpty() || dirs.contains(smbPath)
 
     fun allFilePaths(): Set<String> = files.keys.toSet()
+
+    fun readRaw(smbPath: String): ByteArray? = files[smbPath]?.bytes?.copyOf()
 
     fun seedFile(smbPath: String, bytes: ByteArray) {
         val parent = smbPath.substringBeforeLast('\\', "")
@@ -846,7 +928,20 @@ private class FakeSmbShareGateway : SmbShareGateway {
                 writeFailure?.let { throw it }
                 val parent = smbPath.substringBeforeLast('\\', "")
                 if (parent.isNotEmpty()) mkdirsInternal(parent)
-                files[smbPath] = StoredFile(bytes.copyOf(), clock.addAndGet(100L))
+                val stored =
+                    if (corruptAtomicWrites) ByteArray(bytes.size) { 0xB2.toByte() }
+                    else bytes.copyOf()
+                files[smbPath] = StoredFile(stored, clock.addAndGet(100L))
+            }
+
+            override fun writeBytesDirect(smbPath: String, bytes: ByteArray) {
+                writeFailure?.let { throw it }
+                val parent = smbPath.substringBeforeLast('\\', "")
+                if (parent.isNotEmpty()) mkdirsInternal(parent)
+                val stored =
+                    if (corruptDirectWrites) ByteArray(bytes.size) { 0xB2.toByte() }
+                    else bytes.copyOf()
+                files[smbPath] = StoredFile(stored, clock.addAndGet(100L))
             }
 
             override fun delete(smbPath: String) {

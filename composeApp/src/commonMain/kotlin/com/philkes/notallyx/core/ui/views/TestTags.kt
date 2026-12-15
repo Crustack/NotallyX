@@ -99,6 +99,7 @@ object TestTags {
     const val SYNC_STATUS_CARD = "SyncStatusCard"
     const val SYNC_ERROR_COPY_BUTTON = "SyncErrorCopyButton"
     const val SYNC_CONNECTION_ERROR_COPY_BUTTON = "SyncConnectionErrorCopyButton"
+    const val SYNC_DELETE_CORRUPT_FILES_BUTTON = "SyncDeleteCorruptFilesButton"
 
     // Desktop Editor Parity (Media, Links, Modes)
     const val VIEW_IMAGE_SCREEN = "ViewImageScreen"

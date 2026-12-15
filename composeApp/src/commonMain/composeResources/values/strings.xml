@@ -450,6 +450,10 @@
     <string name="sync_error_rate_limited">Server rate limit reached. Try again shortly.</string>
     <string name="sync_error_server">WebDAV server error (%1$d).</string>
     <string name="sync_error_tls">Secure TLS connection failed.</string>
+    <string name="sync_error_corrupt_files">%1$d remote sync file(s) are corrupted and could not be read:\n%2$s</string>
+    <string name="sync_delete_corrupt_files">Delete corrupted files</string>
+    <string name="sync_delete_corrupt_files_confirm_title">Delete corrupted remote files?</string>
+    <string name="sync_delete_corrupt_files_confirm_message">Permanently delete %1$d corrupted file(s) from your remote sync folder?\n\n%2$s\n\nLocal notes on your devices will not be deleted. Any device that still has those notes will automatically re-upload them on its next sync.</string>
     <string name="sync_error_unsupported_format">Remote sync format is newer than this app version.</string>
     <string name="sync_http_warning_message">The URL %1$s uses unencrypted HTTP. Your credentials and notes could be intercepted on untrusted networks. Only continue on a trusted local network.</string>
     <string name="sync_http_warning_title">Allow unencrypted HTTP?</string>

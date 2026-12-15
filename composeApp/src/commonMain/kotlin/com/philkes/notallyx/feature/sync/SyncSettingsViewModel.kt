@@ -417,6 +417,23 @@ class SyncSettingsViewModel(
             is SyncSettingsAction.DismissConflictNotice -> {
                 scope.launch { syncCoordinator.dismissConflictNotice() }
             }
+            is SyncSettingsAction.DeleteCorruptFilesClicked -> {
+                if (action.files.isNotEmpty() && !_uiState.value.isDeletingCorruptFiles) {
+                    _uiState.update {
+                        it.copy(
+                            activeDialog =
+                                SyncSettingsDialogState.ConfirmDeleteCorruptFiles(action.files)
+                        )
+                    }
+                }
+            }
+            is SyncSettingsAction.ConfirmDeleteCorruptFiles -> {
+                val dialog =
+                    _uiState.value.activeDialog
+                        as? SyncSettingsDialogState.ConfirmDeleteCorruptFiles ?: return
+                _uiState.update { it.copy(activeDialog = null, isDeletingCorruptFiles = true) }
+                performDeleteCorruptFiles(dialog.files)
+            }
             is SyncSettingsAction.DismissDialog -> {
                 _uiState.update { it.copy(activeDialog = null) }
             }
@@ -752,6 +769,59 @@ class SyncSettingsViewModel(
                 _uiState.update {
                     it.copy(
                         isSaving = false,
+                        connectionTest = ConnectionTestState.Failure(err, details),
+                    )
+                }
+                _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
+            }
+        }
+    }
+
+    private fun performDeleteCorruptFiles(files: List<CorruptRemoteFile>) {
+        val state = _uiState.value
+        scope.launch {
+            try {
+                val res = syncCoordinator.deleteCorruptedRemoteFiles(files.map { it.relativePath })
+                res.fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(isDeletingCorruptFiles = false) }
+                        syncCoordinator.syncNow()
+                    },
+                    onFailure = { throwable ->
+                        val err =
+                            (throwable as? SyncException)?.error
+                                ?: SyncError.Unexpected(
+                                    throwable.message ?: "Failed to delete corrupted files"
+                                )
+                        val details =
+                            SyncDiagnostics.formatThrowableDetails(
+                                throwable,
+                                listOf(state.password, state.encryptionPassphrase),
+                            )
+                        _uiState.update {
+                            it.copy(
+                                isDeletingCorruptFiles = false,
+                                connectionTest = ConnectionTestState.Failure(err, details),
+                            )
+                        }
+                        _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                AppLogger.e(TAG, "Unexpected error deleting corrupted remote files", t)
+                val err =
+                    (t as? SyncException)?.error
+                        ?: SyncError.Unexpected(t.message ?: "Failed to delete corrupted files")
+                val details =
+                    SyncDiagnostics.formatThrowableDetails(
+                        t,
+                        listOf(state.password, state.encryptionPassphrase),
+                    )
+                _uiState.update {
+                    it.copy(
+                        isDeletingCorruptFiles = false,
                         connectionTest = ConnectionTestState.Failure(err, details),
                     )
                 }

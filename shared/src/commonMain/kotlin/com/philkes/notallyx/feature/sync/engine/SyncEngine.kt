@@ -4,6 +4,7 @@ import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.feature.sync.CorruptRemoteFile
 import com.philkes.notallyx.feature.sync.SyncConfig
 import com.philkes.notallyx.feature.sync.SyncDiagnostics
 import com.philkes.notallyx.feature.sync.SyncError
@@ -100,8 +101,16 @@ class SyncEngine(
                     "Manifest validated: formatVersion=${manifest.formatVersion}, folderId=${manifest.remoteFolderId}, encryption=${manifest.encryptionMode}",
                 )
 
+                val corruptFiles = mutableListOf<CorruptRemoteFile>()
+
                 onProgress(SyncPhase.SYNCING_LABELS, 0, 0)
-                val labelsUpdated = syncLabels(credentials, encryptionKey)
+                val labelsUpdated =
+                    try {
+                        syncLabels(credentials, encryptionKey)
+                    } catch (e: CorruptRemoteFileException) {
+                        corruptFiles.add(e.corruptFile)
+                        false
+                    }
                 AppLogger.d(TAG, "Label sync complete (labelsUpdated=$labelsUpdated)")
 
                 onProgress(SyncPhase.LISTING_NOTES, 0, 0)
@@ -210,12 +219,17 @@ class SyncEngine(
                     val remotePath = notePath(syncId)
                     val fetched = webDavClient.get(credentials, remotePath).getOrThrow() ?: continue
                     val record =
-                        decodeRecord(
-                            fetched.bytes,
-                            RemoteNoteRecord.serializer(),
-                            encryptionKey,
-                            remotePath,
-                        )
+                        try {
+                            decodeRecord(
+                                fetched.bytes,
+                                RemoteNoteRecord.serializer(),
+                                encryptionKey,
+                                remotePath,
+                            )
+                        } catch (e: CorruptRemoteFileException) {
+                            corruptFiles.add(e.corruptFile)
+                            continue
+                        }
                     val fetchedEtag = fetched.etag ?: remoteRes.etag
 
                     if (localState == null) {
@@ -473,19 +487,30 @@ class SyncEngine(
                     if (state.isDeleted) {
                         if (state.pendingTombstoneUpload) {
                             val outcome =
-                                pushTombstoneWithRetry(
-                                    credentials = credentials,
-                                    syncId = syncId,
-                                    initialState = state,
-                                    deviceId = deviceId,
-                                    encryptionKey = encryptionKey,
-                                    syncIdToLocalId = syncIdToLocalId,
-                                    localIdToSyncId = localIdToSyncId,
-                                    initialLocalNotes = initialLocalNotes,
-                                    statesBySyncId = statesBySyncId,
-                                    downloadedLocalIds = downloadedLocalIds,
-                                    now = now,
-                                )
+                                try {
+                                    pushTombstoneWithRetry(
+                                        credentials = credentials,
+                                        syncId = syncId,
+                                        initialState = state,
+                                        deviceId = deviceId,
+                                        encryptionKey = encryptionKey,
+                                        syncIdToLocalId = syncIdToLocalId,
+                                        localIdToSyncId = localIdToSyncId,
+                                        initialLocalNotes = initialLocalNotes,
+                                        statesBySyncId = statesBySyncId,
+                                        downloadedLocalIds = downloadedLocalIds,
+                                        now = now,
+                                    )
+                                } catch (e: CorruptRemoteFileException) {
+                                    if (
+                                        corruptFiles.none {
+                                            it.relativePath == e.corruptFile.relativePath
+                                        }
+                                    ) {
+                                        corruptFiles.add(e.corruptFile)
+                                    }
+                                    null
+                                }
                             if (outcome == PushOutcome.DOWNLOADED_INSTEAD) {
                                 downloadedNotes++
                             }
@@ -496,28 +521,53 @@ class SyncEngine(
                     val localNote = state.noteId?.let { initialLocalNotes[it] } ?: continue
                     val payload = NoteSyncSerializer.toPayload(localNote, localIdToSyncId)
                     val currentHash = NoteSyncSerializer.computeCanonicalHash(payload)
-                    if (state.lastSyncedHash.isNotEmpty() && currentHash == state.lastSyncedHash) {
+                    val missingRemotely =
+                        state.lastSyncedHash.isNotEmpty() && syncId !in remoteResources
+                    if (
+                        state.lastSyncedHash.isNotEmpty() &&
+                            currentHash == state.lastSyncedHash &&
+                            !missingRemotely
+                    ) {
                         continue
                     }
+                    val pushInitialState =
+                        if (missingRemotely) {
+                            AppLogger.i(
+                                TAG,
+                                "Remote file missing for active note $syncId; re-uploading clean copy",
+                            )
+                            state.copy(lastSyncedEtag = null)
+                        } else {
+                            state
+                        }
 
                     processedCount++
                     onProgress(SyncPhase.TRANSFERRING_NOTES, processedCount, totalWorkEstimate)
 
                     val pushResult =
-                        pushNoteWithRetry(
-                            credentials = credentials,
-                            syncId = syncId,
-                            initialNote = localNote,
-                            initialState = state,
-                            deviceId = deviceId,
-                            encryptionKey = encryptionKey,
-                            syncIdToLocalId = syncIdToLocalId,
-                            localIdToSyncId = localIdToSyncId,
-                            initialLocalNotes = initialLocalNotes,
-                            statesBySyncId = statesBySyncId,
-                            downloadedLocalIds = downloadedLocalIds,
-                            now = now,
-                        )
+                        try {
+                            pushNoteWithRetry(
+                                credentials = credentials,
+                                syncId = syncId,
+                                initialNote = localNote,
+                                initialState = pushInitialState,
+                                deviceId = deviceId,
+                                encryptionKey = encryptionKey,
+                                syncIdToLocalId = syncIdToLocalId,
+                                localIdToSyncId = localIdToSyncId,
+                                initialLocalNotes = initialLocalNotes,
+                                statesBySyncId = statesBySyncId,
+                                downloadedLocalIds = downloadedLocalIds,
+                                now = now,
+                            )
+                        } catch (e: CorruptRemoteFileException) {
+                            if (
+                                corruptFiles.none { it.relativePath == e.corruptFile.relativePath }
+                            ) {
+                                corruptFiles.add(e.corruptFile)
+                            }
+                            continue
+                        }
                     uploadedNotes += pushResult.uploaded
                     downloadedNotes += pushResult.downloaded
                     conflictsCreated += pushResult.conflicts
@@ -583,12 +633,13 @@ class SyncEngine(
                         downloadedAttachments = attachmentStats.downloaded,
                         conflictsCreated = conflictsCreated,
                         labelsUpdated = labelsUpdated,
+                        corruptFiles = corruptFiles.toList(),
                         syncedAt = clock(),
                     )
                 val elapsedMs = (summary.syncedAt - startMs).coerceAtLeast(0L)
                 AppLogger.i(
                     TAG,
-                    "Sync finished in ${elapsedMs}ms: uploaded=$uploadedNotes, downloaded=$downloadedNotes, deleted=$deletedNotes, conflicts=$conflictsCreated, labelsUpdated=$labelsUpdated, attachmentsUp=${attachmentStats.uploaded}, attachmentsDown=${attachmentStats.downloaded}",
+                    "Sync finished in ${elapsedMs}ms: uploaded=$uploadedNotes, downloaded=$downloadedNotes, deleted=$deletedNotes, conflicts=$conflictsCreated, labelsUpdated=$labelsUpdated, attachmentsUp=${attachmentStats.uploaded}, attachmentsDown=${attachmentStats.downloaded}, corruptFiles=${corruptFiles.size}",
                 )
                 summary
             }
@@ -1083,13 +1134,23 @@ class SyncEngine(
         }
             .getOrElse {
                 val headHex = bytes.take(16).joinToString(" ") { b -> "%02x".format(b) }
+                val reason = "Invalid remote manifest: ${it.message}"
                 AppLogger.e(
                     TAG,
                     "Invalid remote manifest at '$MANIFEST_PATH' (${bytes.size} bytes, headHex=[$headHex]): ${it.message}",
                     it,
                 )
                 throw SyncException(
-                    SyncError.Unexpected("Invalid remote manifest: ${it.message}"),
+                    SyncError.CorruptRemoteFiles(
+                        listOf(
+                            CorruptRemoteFile(
+                                relativePath = MANIFEST_PATH,
+                                reason = reason,
+                                details = it.stackTraceToString().trim(),
+                            )
+                        )
+                    ),
+                    message = reason,
                     cause = it,
                 )
             }
@@ -1312,6 +1373,11 @@ class SyncEngine(
         }
     }
 
+    private class CorruptRemoteFileException(
+        val corruptFile: CorruptRemoteFile,
+        cause: Throwable,
+    ) : Exception("${corruptFile.relativePath}: ${corruptFile.reason}", cause)
+
     private suspend fun <T> decodeRecord(
         bytes: ByteArray,
         serializer: KSerializer<T>,
@@ -1328,13 +1394,15 @@ class SyncEngine(
                 }
                     .getOrElse {
                         val headHex = bytes.take(16).joinToString(" ") { b -> "%02x".format(b) }
-                        AppLogger.e(
-                            TAG,
-                            "Malformed encrypted record at '$relativePath' (${bytes.size} bytes, headHex=[$headHex]): ${it.message}",
-                            it,
-                        )
-                        throw SyncException(
-                            SyncError.Unexpected("Malformed encrypted record at $relativePath"),
+                        val reason =
+                            "Malformed encrypted record (${bytes.size} bytes, headHex=[$headHex]): ${it.message}"
+                        AppLogger.e(TAG, "Failed to parse '$relativePath': $reason", it)
+                        throw CorruptRemoteFileException(
+                            CorruptRemoteFile(
+                                relativePath = relativePath,
+                                reason = reason,
+                                details = it.stackTraceToString().trim(),
+                            ),
                             cause = it,
                         )
                     }
@@ -1353,15 +1421,15 @@ class SyncEngine(
         return runCatching { json.decodeFromString(serializer, plainBytes.decodeToString()) }
             .getOrElse { e ->
                 val headHex = plainBytes.take(16).joinToString(" ") { b -> "%02x".format(b) }
-                val detailMessage = "Failed to parse remote file '$relativePath': ${e.message}"
-                AppLogger.e(
-                    TAG,
-                    "$detailMessage (${plainBytes.size} bytes, headHex=[$headHex])",
-                    e,
-                )
-                throw SyncException(
-                    SyncError.Unexpected(detailMessage),
-                    message = detailMessage,
+                val reason = "${e.message} (${plainBytes.size} bytes, headHex=[$headHex])"
+                val detailMessage = "Failed to parse remote file '$relativePath': $reason"
+                AppLogger.e(TAG, detailMessage, e)
+                throw CorruptRemoteFileException(
+                    CorruptRemoteFile(
+                        relativePath = relativePath,
+                        reason = reason,
+                        details = e.stackTraceToString().trim(),
+                    ),
                     cause = e,
                 )
             }

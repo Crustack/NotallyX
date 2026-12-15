@@ -342,4 +342,69 @@ class SyncSettingsScreenTest : CommonComposeUiTestBase() {
         assertTrue(copiedText!!.contains(testStackTrace))
         assertTrue(copiedText!!.contains("Authentication failed"))
     }
+
+    @Test
+    fun syncSettingsScreen_corruptRemoteFilesShowsDeleteButtonAndConfirmDialog() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        val corruptFiles =
+            listOf(
+                CorruptRemoteFile("notes/a.json", "Unexpected JSON token"),
+                CorruptRemoteFile("notes/b.json", "Unexpected JSON token"),
+            )
+
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            enabled = true,
+                            syncStatus =
+                                SyncStatus.Error(
+                                    error = SyncError.CorruptRemoteFiles(corruptFiles),
+                                    lastSyncTimestamp = 1_733_846_400_000L,
+                                    details = "notes/a.json: bad\nnotes/b.json: bad",
+                                ),
+                            activeDialog =
+                                SyncSettingsDialogState.ConfirmDeleteCorruptFiles(corruptFiles),
+                        ),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.CONFIRM_DIALOG_CONFIRM).assertIsDisplayed().performClick()
+        assertTrue(actions.contains(SyncSettingsAction.ConfirmDeleteCorruptFiles))
+    }
+
+    @Test
+    fun syncSettingsScreen_clickingDeleteCorruptFilesButtonDispatchesAction() = runUiTest {
+        val actions = mutableListOf<SyncSettingsAction>()
+        val corruptFiles = listOf(CorruptRemoteFile("notes/a.json", "Unexpected JSON token"))
+
+        setContent {
+            NotallyXTheme {
+                SyncSettingsScreen(
+                    state =
+                        SyncSettingsUiState(
+                            backendType = SyncBackendType.SMB,
+                            serverUrl = "fritz.box",
+                            smbShareName = "FRITZ.NAS",
+                            enabled = true,
+                            syncStatus =
+                                SyncStatus.Error(
+                                    error = SyncError.CorruptRemoteFiles(corruptFiles),
+                                    lastSyncTimestamp = 1_733_846_400_000L,
+                                ),
+                        ),
+                    onAction = { actions.add(it) },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_DELETE_CORRUPT_FILES_BUTTON).assertIsDisplayed().performClick()
+        assertTrue(actions.contains(SyncSettingsAction.DeleteCorruptFilesClicked(corruptFiles)))
+    }
 }

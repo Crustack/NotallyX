@@ -23,6 +23,9 @@ sealed interface SyncSettingsDialogState {
 
     data class SelectInterval(val currentMinutes: Int) : SyncSettingsDialogState
 
+    data class ConfirmDeleteCorruptFiles(val files: List<CorruptRemoteFile>) :
+        SyncSettingsDialogState
+
     data class BrowseRemoteFolders(
         val currentPath: String = "",
         val folders: List<String> = emptyList(),
@@ -59,6 +62,7 @@ data class SyncSettingsUiState(
     val syncStatus: SyncStatus = SyncStatus.Disabled,
     val connectionTest: ConnectionTestState = ConnectionTestState.Idle,
     val isSaving: Boolean = false,
+    val isDeletingCorruptFiles: Boolean = false,
     val activeDialog: SyncSettingsDialogState? = null,
 ) {
     val isConfigured: Boolean
@@ -159,6 +163,10 @@ sealed interface SyncSettingsAction {
     data class SubmitPassphrase(val passphrase: String) : SyncSettingsAction
 
     data object DismissConflictNotice : SyncSettingsAction
+
+    data class DeleteCorruptFilesClicked(val files: List<CorruptRemoteFile>) : SyncSettingsAction
+
+    data object ConfirmDeleteCorruptFiles : SyncSettingsAction
 
     data object DismissDialog : SyncSettingsAction
 
