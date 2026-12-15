@@ -302,6 +302,7 @@ dependencies {
     androidTestUtil(libs.androidx.test.orchestrator)
     androidTestImplementation(libs.androidx.room3.testing)
     androidTestImplementation(libs.androidx.work.testing)
+    androidTestImplementation(project(":test-common"))
     androidTestImplementation(project(":test-lib"))
 
     testImplementation(libs.roborazzi)

@@ -27,5 +27,6 @@ rootProject.name = "NotallyX"
 include(":shared")
 include(":composeApp")
 include(":app")
+include(":test-common")
 include(":test-lib")
 include(":desktopApp")

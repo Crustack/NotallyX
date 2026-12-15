@@ -27,6 +27,7 @@ kotlin {
         }
         named("desktopTest") {
             dependencies {
+                implementation(project(":test-common"))
                 implementation(libs.junit)
                 implementation(libs.assertj)
                 implementation(libs.kotlinx.coroutines.test)
@@ -169,6 +170,38 @@ tasks.register<Test>("smbDockerE2ETest") {
     testClassesDirs = desktopTestTask.get().testClassesDirs
     classpath = desktopTestTask.get().classpath
     filter { includeTestsMatching("com.philkes.notallyx.desktop.test.SmbDockerE2ETest") }
+    outputs.upToDateWhen { false }
+}
+
+tasks.register<Test>("desktopLoadTest") {
+    group = "verification"
+    description =
+        "Runs the 1,000-note Desktop load & latency benchmark and writes MD/JSON reports to desktopApp/build/reports/load-test."
+    dependsOn(tasks.named("desktopMainClasses"), tasks.named("desktopTestClasses"))
+    val desktopTestTask = tasks.named<Test>("desktopTest")
+    testClassesDirs = desktopTestTask.get().testClassesDirs
+    classpath = desktopTestTask.get().classpath
+    filter {
+        includeTestsMatching("com.philkes.notallyx.desktop.performance.DesktopAppLoadBenchmarkTest")
+    }
+    systemProperty("notallyx.loadTest.full", "true")
+    project.findProperty("loadTestNotesCount")?.toString()?.let {
+        systemProperty("notallyx.loadTest.notesCount", it)
+    }
+    project.findProperty("loadTestIterations")?.toString()?.let {
+        systemProperty("notallyx.loadTest.iterations", it)
+    }
+    project.findProperty("loadTestBaseline")?.toString()?.let {
+        systemProperty("notallyx.loadTest.baseline", it)
+    }
+    project.findProperty("loadTestEnforceBudgets")?.toString()?.let {
+        systemProperty("notallyx.loadTest.enforceBudgets", it)
+    }
+    systemProperty(
+        "notallyx.loadTest.outputDir",
+        layout.buildDirectory.dir("reports/load-test").get().asFile.absolutePath,
+    )
+    testLogging { showStandardStreams = true }
     outputs.upToDateWhen { false }
 }
 
