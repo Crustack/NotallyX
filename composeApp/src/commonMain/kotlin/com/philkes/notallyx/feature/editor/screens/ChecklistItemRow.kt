@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
@@ -30,7 +32,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -91,6 +95,9 @@ enum class DragState {
     LAST_CHILD,
 }
 
+internal fun resolveChecklistCursorColor(backgroundColor: Color): Color =
+    contentColorFor(backgroundColor)
+
 /** Composable replacing recycler_list_item.xml layout. */
 @Composable
 fun ChecklistItemRow(
@@ -142,7 +149,14 @@ fun ChecklistItemRow(
             }
         } else Modifier
 
-    val contentColor = contentColorFor(backgroundColor)
+    val contentColor = resolveChecklistCursorColor(backgroundColor)
+    val textSelectionColors =
+        remember(contentColor) {
+            TextSelectionColors(
+                handleColor = contentColor,
+                backgroundColor = contentColor.copy(alpha = 0.3f),
+            )
+        }
     Surface(
         modifier =
             modifier.fillMaxWidth().then(borderModifier).testTag(TestTags.CHECKLIST_ITEM_ROW),
@@ -151,7 +165,10 @@ fun ChecklistItemRow(
         color = backgroundColor,
         contentColor = contentColor,
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
+        CompositionLocalProvider(
+            LocalContentColor provides contentColor,
+            LocalTextSelectionColors provides textSelectionColors,
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth().then(swipeModifier).padding(vertical = 2.dp),
                 verticalAlignment = Alignment.Top,
@@ -199,6 +216,8 @@ fun ChecklistItemRow(
                                 if (isChecked) contentColor.copy(alpha = 0.75f) else contentColor,
                         )
 
+                    var allowNextNewline by remember { mutableStateOf(false) }
+
                     val textFieldModifier =
                         Modifier.fillMaxWidth()
                             .testTag(TestTags.CHECKLIST_ITEM_INPUT)
@@ -210,9 +229,15 @@ fun ChecklistItemRow(
                                 if (keyEvent.type != KeyEventType.KeyDown) {
                                     return@onPreviewKeyEvent false
                                 }
+                                val isEnterKey =
+                                    keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter
                                 when {
+                                    !readOnly && isEnterKey && keyEvent.isShiftPressed -> {
+                                        allowNextNewline = true
+                                        false
+                                    }
                                     !readOnly &&
-                                        keyEvent.key == Key.Enter &&
+                                        isEnterKey &&
                                         !keyEvent.isShiftPressed &&
                                         onEnterKey != null -> {
                                         onEnterKey()
@@ -253,13 +278,27 @@ fun ChecklistItemRow(
 
                     BasicTextField(
                         value = value,
-                        onValueChange = { if (!readOnly) onValueChange(it) },
+                        onValueChange = { newText ->
+                            if (!readOnly) {
+                                val singleNewlineTyped =
+                                    onEnterKey != null &&
+                                        newText.length == value.length + 1 &&
+                                        newText.count { it == '\n' } ==
+                                            value.count { it == '\n' } + 1
+                                if (singleNewlineTyped && !allowNextNewline) {
+                                    onEnterKey()
+                                } else {
+                                    allowNextNewline = false
+                                    onValueChange(newText)
+                                }
+                            }
+                        },
                         readOnly = readOnly,
                         modifier = textFieldModifier,
                         textStyle = textStyle,
                         singleLine = false,
                         visualTransformation = visualTransformation,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        cursorBrush = SolidColor(contentColor),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         keyboardActions = KeyboardActions(onNext = { onEnterKey?.invoke() }),
                         decorationBox = { innerTextField ->

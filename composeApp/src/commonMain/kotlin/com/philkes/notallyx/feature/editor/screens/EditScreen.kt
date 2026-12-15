@@ -19,6 +19,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -29,6 +31,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -352,193 +355,203 @@ internal fun EditScreen(
 ) {
     var fileToDelete by remember { mutableStateOf<FileAttachment?>(null) }
     val contentColor = contentColorFor(backgroundColor)
+    val textSelectionColors =
+        remember(contentColor) {
+            TextSelectionColors(
+                handleColor = contentColor,
+                backgroundColor = contentColor.copy(alpha = 0.3f),
+            )
+        }
     val headerHorizontalPadding =
         if (PlatformLayoutConfig.useCompactDesktopControls) 16.dp else 12.dp
     val highlightColors = rememberSearchHighlightColors()
 
-    EditScreenScaffold(
-        noteState = noteState,
-        preferences = preferences,
-        searchState = searchState,
-        scrollState = scrollState,
-        backgroundColor = backgroundColor,
-        contentColor = contentColor,
-        canUndo = canUndo,
-        canRedo = canRedo,
-        isFormattingMenuVisible = isFormattingMenuVisible,
-        formattingState = formattingState,
-        changeHandlers = changeHandlers,
-        clickHandlers = clickHandlers,
-        bottomLeftActions = bottomLeftActions,
-        modifier = modifier,
-    ) {
-        // Image Preview
-        if (noteState.images.isNotEmpty()) {
-            EditScreenImageSection(
-                images = noteState.images,
-                mediaRoot = noteState.mediaRoot,
-                onImageClick = { clickHandlers.onImageClick(it) },
-            )
-        }
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = headerHorizontalPadding),
+    CompositionLocalProvider(LocalTextSelectionColors provides textSelectionColors) {
+        EditScreenScaffold(
+            noteState = noteState,
+            preferences = preferences,
+            searchState = searchState,
+            scrollState = scrollState,
+            backgroundColor = backgroundColor,
+            contentColor = contentColor,
+            canUndo = canUndo,
+            canRedo = canRedo,
+            isFormattingMenuVisible = isFormattingMenuVisible,
+            formattingState = formattingState,
+            changeHandlers = changeHandlers,
+            clickHandlers = clickHandlers,
+            bottomLeftActions = bottomLeftActions,
+            modifier = modifier,
         ) {
-            val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
-            val titleFontSizeSp = (preferences.textSizeSp * 1.45f).coerceIn(16f, 44f).sp
-            val titleDesc = stringResource(Res.string.title)
-            val titleVisualTransformation =
-                remember(
-                    searchState.isActive,
-                    searchState.query,
-                    searchState.resultPos,
-                    highlightColors,
-                ) {
-                    if (searchState.isActive && searchState.query.isNotEmpty()) {
-                        SearchHighlightVisualTransformation(
-                            query = searchState.query,
-                            selectedIndex = searchState.resultPos,
-                            highlightColor = highlightColors.highlightBg,
-                            selectedHighlightColor = highlightColors.selectedBg,
-                            highlightTextColor = highlightColors.highlightFg,
-                            selectedTextColor = highlightColors.selectedFg,
-                        )
-                    } else {
-                        VisualTransformation.None
+            // Image Preview
+            if (noteState.images.isNotEmpty()) {
+                EditScreenImageSection(
+                    images = noteState.images,
+                    mediaRoot = noteState.mediaRoot,
+                    onImageClick = { clickHandlers.onImageClick(it) },
+                )
+            }
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(horizontal = headerHorizontalPadding),
+            ) {
+                val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
+                val titleFontSizeSp = (preferences.textSizeSp * 1.45f).coerceIn(16f, 44f).sp
+                val titleDesc = stringResource(Res.string.title)
+                val titleVisualTransformation =
+                    remember(
+                        searchState.isActive,
+                        searchState.query,
+                        searchState.resultPos,
+                        highlightColors,
+                    ) {
+                        if (searchState.isActive && searchState.query.isNotEmpty()) {
+                            SearchHighlightVisualTransformation(
+                                query = searchState.query,
+                                selectedIndex = searchState.resultPos,
+                                highlightColor = highlightColors.highlightBg,
+                                selectedHighlightColor = highlightColors.selectedBg,
+                                highlightTextColor = highlightColors.highlightFg,
+                                selectedTextColor = highlightColors.selectedFg,
+                            )
+                        } else {
+                            VisualTransformation.None
+                        }
                     }
-                }
-            BasicTextField(
-                value = noteState.title,
-                onValueChange = { if (!isReadOnly) changeHandlers.onTitleChange(it) },
-                readOnly = isReadOnly,
-                visualTransformation = titleVisualTransformation,
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .padding(top = 8.dp, bottom = 0.dp)
-                        .testTag(TestTags.NOTE_TITLE_INPUT)
-                        .semantics { contentDescription = titleDesc },
-                textStyle =
-                    MaterialTheme.typography.headlineSmall.copy(
-                        color = LocalContentColor.current,
-                        fontSize = titleFontSizeSp,
-                    ),
-                cursorBrush = SolidColor(LocalContentColor.current),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (noteState.title.isEmpty()) {
+                BasicTextField(
+                    value = noteState.title,
+                    onValueChange = { if (!isReadOnly) changeHandlers.onTitleChange(it) },
+                    readOnly = isReadOnly,
+                    visualTransformation = titleVisualTransformation,
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(top = 8.dp, bottom = 0.dp)
+                            .testTag(TestTags.NOTE_TITLE_INPUT)
+                            .semantics { contentDescription = titleDesc },
+                    textStyle =
+                        MaterialTheme.typography.headlineSmall.copy(
+                            color = LocalContentColor.current,
+                            fontSize = titleFontSizeSp,
+                        ),
+                    cursorBrush = SolidColor(LocalContentColor.current),
+                    decorationBox = { innerTextField ->
+                        Box {
+                            if (noteState.title.isEmpty()) {
+                                Text(
+                                    text = stringResource(Res.string.title),
+                                    style =
+                                        MaterialTheme.typography.headlineSmall.copy(
+                                            fontSize = titleFontSizeSp
+                                        ),
+                                    color = LocalContentColor.current.copy(alpha = 0.6f),
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+
+                val prefixRes =
+                    if (preferences.notesSortBy == NotesSortBy.CREATION_DATE)
+                        Res.string.creation_date
+                    else Res.string.modified_date
+                val prefixText = stringResource(prefixRes)
+
+                val targetTimestamp =
+                    when (preferences.notesSortBy) {
+                        NotesSortBy.CREATION_DATE ->
+                            noteState.createdTimestamp ?: noteState.modifiedTimestamp
+
+                        else -> noteState.modifiedTimestamp ?: noteState.createdTimestamp
+                    }
+                val formattedDateText =
+                    if (
+                        targetTimestamp != null &&
+                            (preferences.dateFormat != DateFormat.NONE ||
+                                preferences.timeFormat != TimeFormat.NONE)
+                    ) {
+                        val formatted =
+                            Date(targetTimestamp)
+                                .formatDate(preferences.dateFormat, preferences.timeFormat)
+                        if (formatted.isNotEmpty()) "$prefixText $formatted" else ""
+                    } else ""
+
+                if (formattedDateText.isNotEmpty() || noteState.reminders.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (formattedDateText.isNotEmpty()) {
                             Text(
-                                text = stringResource(Res.string.title),
-                                style =
-                                    MaterialTheme.typography.headlineSmall.copy(
-                                        fontSize = titleFontSizeSp
-                                    ),
-                                color = LocalContentColor.current.copy(alpha = 0.6f),
+                                text = formattedDateText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = LocalContentColor.current.copy(alpha = 0.7f),
                             )
                         }
-                        innerTextField()
+
+                        if (noteState.reminders.isNotEmpty()) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            ReminderChip(
+                                reminders = noteState.reminders,
+                                dateFormat = preferences.dateFormat,
+                                timeFormat = preferences.timeFormat,
+                                backgroundColor = backgroundColor,
+                                onClick = {
+                                    clickHandlers.onReminderClick(noteState.reminders.first())
+                                },
+                            )
+                        }
                     }
-                },
+                }
+
+                // Files Preview
+                if (noteState.files.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(
+                            noteState.files,
+                            key = { it.localName.ifEmpty { it.originalName } },
+                        ) { fileAttachment ->
+                            FileAttachmentPreviewChip(
+                                fileName = fileAttachment.originalName,
+                                onClick = { clickHandlers.onFileClick(fileAttachment) },
+                                onLongClick = { fileToDelete = fileAttachment },
+                            )
+                        }
+                    }
+                }
+
+                // Labels
+                if (noteState.labels.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(noteState.labels, key = { it }) { labelName ->
+                            LabelChip(text = labelName)
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
             )
+            Spacer(modifier = Modifier.height(4.dp))
 
-            val prefixRes =
-                if (preferences.notesSortBy == NotesSortBy.CREATION_DATE) Res.string.creation_date
-                else Res.string.modified_date
-            val prefixText = stringResource(prefixRes)
+            content()
 
-            val targetTimestamp =
-                when (preferences.notesSortBy) {
-                    NotesSortBy.CREATION_DATE ->
-                        noteState.createdTimestamp ?: noteState.modifiedTimestamp
-
-                    else -> noteState.modifiedTimestamp ?: noteState.createdTimestamp
-                }
-            val formattedDateText =
-                if (
-                    targetTimestamp != null &&
-                        (preferences.dateFormat != DateFormat.NONE ||
-                            preferences.timeFormat != TimeFormat.NONE)
-                ) {
-                    val formatted =
-                        Date(targetTimestamp)
-                            .formatDate(preferences.dateFormat, preferences.timeFormat)
-                    if (formatted.isNotEmpty()) "$prefixText $formatted" else ""
-                } else ""
-
-            if (formattedDateText.isNotEmpty() || noteState.reminders.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (formattedDateText.isNotEmpty()) {
-                        Text(
-                            text = formattedDateText,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LocalContentColor.current.copy(alpha = 0.7f),
-                        )
-                    }
-
-                    if (noteState.reminders.isNotEmpty()) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        ReminderChip(
-                            reminders = noteState.reminders,
-                            dateFormat = preferences.dateFormat,
-                            timeFormat = preferences.timeFormat,
-                            backgroundColor = backgroundColor,
-                            onClick = {
-                                clickHandlers.onReminderClick(noteState.reminders.first())
-                            },
-                        )
-                    }
-                }
+            // Audio Recordings Section
+            if (noteState.audios.isNotEmpty()) {
+                EditScreenAudioSection(
+                    audios = noteState.audios,
+                    onAudioClick = { clickHandlers.onAudioClick(it) },
+                )
             }
-
-            // Files Preview
-            if (noteState.files.isNotEmpty()) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(
-                        noteState.files,
-                        key = { it.localName.ifEmpty { it.originalName } },
-                    ) { fileAttachment ->
-                        FileAttachmentPreviewChip(
-                            fileName = fileAttachment.originalName,
-                            onClick = { clickHandlers.onFileClick(fileAttachment) },
-                            onLongClick = { fileToDelete = fileAttachment },
-                        )
-                    }
-                }
-            }
-
-            // Labels
-            if (noteState.labels.isNotEmpty()) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(noteState.labels, key = { it }) { labelName ->
-                        LabelChip(text = labelName)
-                    }
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-
-        content()
-
-        // Audio Recordings Section
-        if (noteState.audios.isNotEmpty()) {
-            EditScreenAudioSection(
-                audios = noteState.audios,
-                onAudioClick = { clickHandlers.onAudioClick(it) },
-            )
         }
     }
 

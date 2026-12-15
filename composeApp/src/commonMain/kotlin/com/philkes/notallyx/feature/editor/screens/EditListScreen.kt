@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -67,6 +68,12 @@ import com.philkes.notallyx.item
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+private data class ChecklistFocusTarget(
+    val itemId: Int,
+    val requestId: Long,
+    val scrollToItem: Boolean,
+)
+
 @Composable
 fun EditListScreen(
     noteState: EditNoteState,
@@ -81,21 +88,39 @@ fun EditListScreen(
     focusFirstItem: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
-    var itemToFocusId by remember { mutableStateOf<Int?>(null) }
+    var focusTarget by remember { mutableStateOf<ChecklistFocusTarget?>(null) }
+    var focusRequestCounter by remember { mutableStateOf(0L) }
     var hasFocusedOnce by rememberSaveable { mutableStateOf(false) }
-    var shouldFocusNewItem by remember { mutableStateOf(false) }
+    var pendingNewItemExistingIds by remember { mutableStateOf<Set<Int>?>(null) }
+
+    val latestItems by rememberUpdatedState(noteState.items)
+    val latestCheckedItems by rememberUpdatedState(noteState.checkedItems)
+    val listState = rememberLazyListState()
+    val isReadOnlyScreen = noteState.viewMode == NoteViewMode.READ_ONLY
+
+    fun requestItemFocus(itemId: Int, scrollToItem: Boolean = true) {
+        focusRequestCounter++
+        focusTarget =
+            ChecklistFocusTarget(
+                itemId = itemId,
+                requestId = focusRequestCounter,
+                scrollToItem = scrollToItem,
+            )
+    }
 
     val wrappedClickHandlers =
         remember(clickHandlers) {
             object : EditClickHandlers by clickHandlers {
                 override fun onAddItemClick() {
+                    pendingNewItemExistingIds =
+                        (latestItems.map { it.id } + latestCheckedItems.map { it.id }).toSet()
                     clickHandlers.onAddItemClick()
-                    shouldFocusNewItem = true
                 }
 
                 override fun onAddItemAfter(item: ListItem) {
+                    pendingNewItemExistingIds =
+                        (latestItems.map { it.id } + latestCheckedItems.map { it.id }).toSet()
                     clickHandlers.onAddItemAfter(item)
-                    shouldFocusNewItem = true
                 }
             }
         }
@@ -103,29 +128,68 @@ fun EditListScreen(
     LaunchedEffect(focusFirstItem, noteState.items) {
         if (focusFirstItem && !hasFocusedOnce && noteState.items.isNotEmpty()) {
             hasFocusedOnce = true
-            itemToFocusId = noteState.items.first().id
+            requestItemFocus(noteState.items.first().id, scrollToItem = false)
         }
     }
 
-    LaunchedEffect(shouldFocusNewItem, noteState.items) {
-        if (shouldFocusNewItem && noteState.items.isNotEmpty()) {
-            shouldFocusNewItem = false
-            itemToFocusId = noteState.items.maxByOrNull { it.id }?.id
-        }
+    LaunchedEffect(pendingNewItemExistingIds, noteState.items) {
+        val previousIds = pendingNewItemExistingIds ?: return@LaunchedEffect
+        val addedItem =
+            noteState.items.filter { it.id !in previousIds }.maxByOrNull { it.id }
+                ?: return@LaunchedEffect
+        pendingNewItemExistingIds = null
+        requestItemFocus(addedItem.id, scrollToItem = true)
     }
 
-    LaunchedEffect(itemToFocusId) {
-        val id = itemToFocusId
-        if (id != null) {
-            withFrameNanos {} // Ensures layout pass is ready before requesting focus
-            try {
+    LaunchedEffect(focusTarget) {
+        val target = focusTarget ?: return@LaunchedEffect
+        val activeIndex = noteState.items.indexOfFirst { it.id == target.itemId }
+        val checkedIndex =
+            if (activeIndex < 0) {
+                noteState.checkedItems.indexOfFirst { it.id == target.itemId }
+            } else {
+                -1
+            }
+        val lazyIndex =
+            when {
+                activeIndex >= 0 -> activeIndex
+                checkedIndex >= 0 -> {
+                    val addRowOffset = if (!isReadOnlyScreen) 1 else 0
+                    val dividerOffset = 1
+                    noteState.items.size + addRowOffset + dividerOffset + checkedIndex
+                }
+                else -> -1
+            }
+
+        if (target.scrollToItem && lazyIndex >= 0) {
+            // Wait one frame so LazyColumn's layoutInfo reflects the newly added item before
+            // checking whether it is already fully inside the viewport.
+            withFrameNanos {}
+            val viewportEnd = listState.layoutInfo.viewportEndOffset
+            val isFullyVisible =
+                viewportEnd > 0 &&
+                    listState.layoutInfo.visibleItemsInfo.any { info ->
+                        info.index == lazyIndex &&
+                            info.offset >= 0 &&
+                            (info.offset + info.size) <= viewportEnd
+                    }
+            if (!isFullyVisible) {
+                listState.animateScrollToItem(lazyIndex)
+            }
+        }
+
+        // Wait for LazyColumn composition & layout to attach the FocusRequester, retrying a few
+        // frames so focus is never silently dropped on newly composed or scrolled-in items.
+        repeat(6) {
+            withFrameNanos {}
+            val focused = runCatching {
                 focusRequester.requestFocus()
-            } catch (_: Exception) {}
+                true
+            }
+                .getOrDefault(false)
+            if (focused) return@LaunchedEffect
         }
     }
-
-    // Drag and Drop
-    val listState = rememberLazyListState()
 
     LaunchedEffect(
         searchState.isActive,
@@ -157,7 +221,6 @@ fun EditListScreen(
             changeHandlers.onItemMove(fromIndex, toIndex, originalItem)
         }
 
-    val isReadOnlyScreen = noteState.viewMode == NoteViewMode.READ_ONLY
     val keyboardShortcutModifier = Modifier.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         val primary = event.isCtrlPressed || event.isMetaPressed
@@ -283,7 +346,7 @@ fun EditListScreen(
                                         val prevItem =
                                             if (index > 0) noteState.items[index - 1] else null
                                         if (prevItem != null) {
-                                            itemToFocusId = prevItem.id
+                                            requestItemFocus(prevItem.id, scrollToItem = true)
                                         }
                                         changeHandlers.onItemDelete(item)
                                     }
@@ -291,11 +354,22 @@ fun EditListScreen(
                             onIndent = if (!isReadOnly) onSwipeRight else null,
                             onOutdent = if (!isReadOnly) onSwipeLeft else null,
                             onArrowUp =
-                                if (index > 0) ({ itemToFocusId = noteState.items[index - 1].id })
+                                if (index > 0)
+                                    ({
+                                        requestItemFocus(
+                                            noteState.items[index - 1].id,
+                                            scrollToItem = true,
+                                        )
+                                    })
                                 else null,
                             onArrowDown =
                                 if (index + 1 < noteState.items.size)
-                                    ({ itemToFocusId = noteState.items[index + 1].id })
+                                    ({
+                                        requestItemFocus(
+                                            noteState.items[index + 1].id,
+                                            scrollToItem = true,
+                                        )
+                                    })
                                 else null,
                             dragHandleModifier =
                                 if (!isReadOnly) {
@@ -309,7 +383,8 @@ fun EditListScreen(
                                     )
                                 } else Modifier,
                             onDelete = { changeHandlers.onItemDelete(item) },
-                            focusRequester = if (item.id == itemToFocusId) focusRequester else null,
+                            focusRequester =
+                                if (item.id == focusTarget?.itemId) focusRequester else null,
                             dragState = dragState,
                             backgroundColor = backgroundColor,
                             dragHandleContentDescription = stringResource(Res.string.drag_handle),
@@ -385,7 +460,7 @@ fun EditListScreen(
                                 textSizeSp = preferences.textSizeSp,
                                 visualTransformation = checkedVisualTransformation,
                                 focusRequester =
-                                    if (item.id == itemToFocusId) focusRequester else null,
+                                    if (item.id == focusTarget?.itemId) focusRequester else null,
                                 onEnterKey =
                                     if (!isReadOnly) ({ wrappedClickHandlers.onAddItemClick() })
                                     else null,

@@ -342,7 +342,7 @@ class EditListViewModel(
             is EditListAction.ItemMove ->
                 onItemMove(action.fromIndex, action.toIndex, action.originalItem)
             is EditListAction.AddItemClicked -> onAddItem()
-            is EditListAction.AddItemAfter -> onAddItem()
+            is EditListAction.AddItemAfter -> onAddItemAfter(action.item)
             is EditListAction.OpenAddSheetClicked -> {
                 activeBottomSheet.value = EditorBottomSheetState.Add
             }
@@ -839,6 +839,25 @@ class EditListViewModel(
                     id = maxId + 1,
                 )
             items.add(newItem)
+        }
+    }
+
+    private fun onAddItemAfter(item: ListItem) {
+        applyListChange {
+            val maxId = items.maxOfOrNull { it.id } ?: -1
+            val idx = items.indexOfFirst { it.id == item.id }
+            val insertIndex = if (idx >= 0) idx + 1 else items.size
+            val isChild = if (idx >= 0) items[idx].isChild else false
+            val newItem =
+                ListItem(
+                    body = "",
+                    checked = false,
+                    isChild = isChild,
+                    order = insertIndex,
+                    children = mutableListOf(),
+                    id = maxId + 1,
+                )
+            items.add(insertIndex, newItem)
         }
     }
 
