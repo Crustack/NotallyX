@@ -1,5 +1,7 @@
 package com.philkes.notallyx.desktop
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +29,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,18 +46,22 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.runtime.contains
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.result.LocalResultEventBus
 import androidx.navigation3.ui.NavDisplay
 import com.philkes.notallyx.Res
+import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.platform.AppInfo
 import com.philkes.notallyx.core.platform.DesktopPathProvider
+import com.philkes.notallyx.core.platform.FileStorage
 import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.Constants
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.ui.platform.DocsLinks
+import com.philkes.notallyx.core.ui.platform.FilePicker
 import com.philkes.notallyx.core.ui.platform.ShareHandler
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.data.model.Folder
@@ -63,6 +70,7 @@ import com.philkes.notallyx.data_cleared_done
 import com.philkes.notallyx.desktop.reminder.DesktopReminderAlertOverlay
 import com.philkes.notallyx.desktop.reminder.DesktopReminderController
 import com.philkes.notallyx.desktop.reminder.DesktopReminderNavigationTarget
+import com.philkes.notallyx.feature.editor.AttachmentStorageHelper
 import com.philkes.notallyx.feature.editor.EditListRoute
 import com.philkes.notallyx.feature.editor.EditNoteRoute
 import com.philkes.notallyx.feature.editor.EditorCommand
@@ -82,6 +90,7 @@ import com.philkes.notallyx.feature.main.routes.search.SearchRoute
 import com.philkes.notallyx.feature.media.audio.AudioPlayer
 import com.philkes.notallyx.feature.media.audio.CommonPlayAudioRoute
 import com.philkes.notallyx.feature.media.image.CommonViewImageRoute
+import com.philkes.notallyx.feature.migration.backup.PdfExporter
 import com.philkes.notallyx.feature.reminder.CommonNoteRemindersRoute
 import com.philkes.notallyx.feature.reminder.RemindersRoute
 import com.philkes.notallyx.feature.settings.SettingsRoute
@@ -184,9 +193,34 @@ fun DesktopNavDisplay(
     val editorCommandBus = remember { EditorCommandBus() }
     val overviewCommandBus = remember { OverviewCommandBus() }
     val pathProvider = remember { GlobalContext.getOrNull()?.getOrNull<PathProvider>() }
+    val pdfExporter = remember { GlobalContext.getOrNull()?.getOrNull<PdfExporter>() }
+    val filePicker = remember { GlobalContext.getOrNull()?.getOrNull<FilePicker>() }
+    val fileStorage = remember { GlobalContext.getOrNull()?.getOrNull<FileStorage>() }
+    val attachmentStorageHelper = remember {
+        GlobalContext.getOrNull()?.getOrNull<AttachmentStorageHelper>()
+    }
+    val shareHandler = remember { GlobalContext.getOrNull()?.getOrNull<ShareHandler>() }
     val imageRoot = remember(pathProvider) { pathProvider?.getMediaDirectory("Images") }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val openNote: (Long) -> Unit =
+        remember(navigator, noteDao, scope) {
+            { noteId ->
+                if (noteId > 0L && !Cache.hasPendingOrInFlight(noteId)) {
+                    Cache.prefetch(noteId, scope) { noteDao.get(noteId) }
+                }
+                navigator.navigate(NotallyNavKey.EditNote(noteId = noteId))
+            }
+        }
+    val openList: (Long) -> Unit =
+        remember(navigator, noteDao, scope) {
+            { noteId ->
+                if (noteId > 0L && !Cache.hasPendingOrInFlight(noteId)) {
+                    Cache.prefetch(noteId, scope) { noteDao.get(noteId) }
+                }
+                navigator.navigate(NotallyNavKey.EditList(noteId = noteId))
+            }
+        }
     val showMessage: (String) -> Unit =
         remember(scope, snackbarHostState) {
             { message -> scope.launch { snackbarHostState.showSnackbar(message) } }
@@ -387,553 +421,542 @@ fun DesktopNavDisplay(
     NotallyXTheme(theme = preferences.theme) {
         BoxWithConstraints(modifier = modifier.fillMaxSize().then(rootKeyModifier)) {
             val usePersistentSidebar = maxWidth >= PERSISTENT_SIDEBAR_BREAKPOINT
+            val preferencesState = rememberUpdatedState(preferences)
+            val displayConfigState = rememberUpdatedState(displayConfig)
+            val usePersistentSidebarState = rememberUpdatedState(usePersistentSidebar)
+
+            val entryProvider =
+                remember(
+                    navigator,
+                    noteDao,
+                    labelDao,
+                    commonDao,
+                    preferencesStore,
+                    windowStateStore,
+                    drawerState,
+                    scope,
+                    imageRoot,
+                    pathProvider,
+                    pdfExporter,
+                    filePicker,
+                    fileStorage,
+                    attachmentStorageHelper,
+                    shareHandler,
+                    openNote,
+                    openList,
+                    openExternalUrl,
+                    openLogsFolder,
+                    sendFeedback,
+                    showMessage,
+                    decodeImageDimensions,
+                    navigationState,
+                ) {
+                    entryProvider<NavKey> {
+                        entry<NotallyNavKey.Notes>(metadata = ListDetailScene.listPane()) {
+                            val prefs = preferencesState.value
+                            val persistentSidebar = usePersistentSidebarState.value
+                            NotesRoute(
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                isGrid = prefs.notesView == NotesView.GRID,
+                                notesSort = prefs.notesSort,
+                                imageRoot = imageRoot,
+                                showNavigationIcon = !persistentSidebar,
+                                userPreferences = prefs,
+                                onUpdatePreferences = { update ->
+                                    preferencesStore.updatePreferences(update)
+                                },
+                                onNotesSortChanged = { sort ->
+                                    preferencesStore.updatePreferences { it.copy(notesSort = sort) }
+                                },
+                                onToggleGrid = { isGrid ->
+                                    preferencesStore.updatePreferences {
+                                        it.copy(
+                                            notesView =
+                                                if (isGrid) NotesView.GRID else NotesView.LIST
+                                        )
+                                    }
+                                },
+                                onOpenNote = openNote,
+                                onOpenList = openList,
+                                onOpenDrawer = {
+                                    if (usePersistentSidebarState.value) {
+                                        windowStateStore.updateAndFlush {
+                                            it.copy(isSidebarCollapsed = !it.isSidebarCollapsed)
+                                        }
+                                    } else {
+                                        scope.launch { drawerState.open() }
+                                    }
+                                },
+                                onCreateNote = {
+                                    navigator.navigate(NotallyNavKey.EditNote(noteId = 0L))
+                                },
+                                onCreateList = {
+                                    navigator.navigate(NotallyNavKey.EditList(noteId = 0L))
+                                },
+                            )
+                        }
+
+                        entry<NotallyNavKey.Unlabeled>(metadata = ListDetailScene.listPane()) {
+                            val prefs = preferencesState.value
+                            val persistentSidebar = usePersistentSidebarState.value
+                            UnlabeledRoute(
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                isGrid = prefs.notesView == NotesView.GRID,
+                                onToggleGrid = { isGrid ->
+                                    preferencesStore.updatePreferences {
+                                        it.copy(
+                                            notesView =
+                                                if (isGrid) NotesView.GRID else NotesView.LIST
+                                        )
+                                    }
+                                },
+                                imageRoot = imageRoot,
+                                showNavigationIcon = !persistentSidebar,
+                                onOpenNote = openNote,
+                                onOpenList = openList,
+                                onOpenDrawer = {
+                                    if (usePersistentSidebarState.value) {
+                                        windowStateStore.updateAndFlush {
+                                            it.copy(isSidebarCollapsed = !it.isSidebarCollapsed)
+                                        }
+                                    } else {
+                                        scope.launch { drawerState.open() }
+                                    }
+                                },
+                            )
+                        }
+
+                        entry<NotallyNavKey.DisplayLabel>(
+                            metadata = ListDetailScene.listPane(isTopLevel = false)
+                        ) { key ->
+                            val prefs = preferencesState.value
+                            DisplayLabelRoute(
+                                label = key.label,
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                isGrid = prefs.notesView == NotesView.GRID,
+                                onToggleGrid = { isGrid ->
+                                    preferencesStore.updatePreferences {
+                                        it.copy(
+                                            notesView =
+                                                if (isGrid) NotesView.GRID else NotesView.LIST
+                                        )
+                                    }
+                                },
+                                imageRoot = imageRoot,
+                                onOpenNote = openNote,
+                                onOpenList = openList,
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.Search>(
+                            metadata = ListDetailScene.listPane(isTopLevel = false)
+                        ) { key ->
+                            val prefs = preferencesState.value
+                            SearchRoute(
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                isGrid = prefs.notesView == NotesView.GRID,
+                                onToggleGrid = { isGrid ->
+                                    preferencesStore.updatePreferences {
+                                        it.copy(
+                                            notesView =
+                                                if (isGrid) NotesView.GRID else NotesView.LIST
+                                        )
+                                    }
+                                },
+                                imageRoot = imageRoot,
+                                pathProvider = pathProvider,
+                                initialKeyword = key.initialLabel ?: "",
+                                initialFolder = key.initialFolder ?: Folder.NOTES,
+                                onOpenNote = openNote,
+                                onOpenList = openList,
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.Labels>(metadata = ListDetailScene.topLevel()) {
+                            LabelsRoute(
+                                labelDao = labelDao,
+                                commonDao = commonDao,
+                                hiddenLabels = preferencesState.value.labelsHiddenInNavigation,
+                                onToggleVisibility = { labelValue ->
+                                    preferencesStore.updatePreferences { prefs ->
+                                        val updated =
+                                            if (labelValue in prefs.labelsHiddenInNavigation) {
+                                                prefs.labelsHiddenInNavigation - labelValue
+                                            } else {
+                                                prefs.labelsHiddenInNavigation + labelValue
+                                            }
+                                        prefs.copy(labelsHiddenInNavigation = updated)
+                                    }
+                                },
+                                onBack = { navigator.goBack() },
+                                onLabelClick = { label ->
+                                    navigator.navigate(NotallyNavKey.DisplayLabel(label))
+                                },
+                                onOpenUrl = openExternalUrl,
+                            )
+                        }
+
+                        entry<NotallyNavKey.Reminders>(metadata = ListDetailScene.listPane()) {
+                            RemindersRoute(
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                imageRoot = imageRoot,
+                                showNavigationIcon = !usePersistentSidebarState.value,
+                                onOpenNote = openNote,
+                                onOpenList = openList,
+                                onOpenDrawer = {
+                                    if (usePersistentSidebarState.value) {
+                                        windowStateStore.updateAndFlush {
+                                            it.copy(isSidebarCollapsed = !it.isSidebarCollapsed)
+                                        }
+                                    } else {
+                                        scope.launch { drawerState.open() }
+                                    }
+                                },
+                                onOpenUrl = openExternalUrl,
+                            )
+                        }
+
+                        entry<NotallyNavKey.Archived>(metadata = ListDetailScene.listPane()) {
+                            val prefs = preferencesState.value
+                            ArchivedRoute(
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                isGrid = prefs.notesView == NotesView.GRID,
+                                onToggleGrid = { isGrid ->
+                                    preferencesStore.updatePreferences {
+                                        it.copy(
+                                            notesView =
+                                                if (isGrid) NotesView.GRID else NotesView.LIST
+                                        )
+                                    }
+                                },
+                                imageRoot = imageRoot,
+                                onOpenNote = openNote,
+                                onOpenList = openList,
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.Deleted>(metadata = ListDetailScene.listPane()) {
+                            val prefs = preferencesState.value
+                            DeletedRoute(
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                isGrid = prefs.notesView == NotesView.GRID,
+                                onToggleGrid = { isGrid ->
+                                    preferencesStore.updatePreferences {
+                                        it.copy(
+                                            notesView =
+                                                if (isGrid) NotesView.GRID else NotesView.LIST
+                                        )
+                                    }
+                                },
+                                imageRoot = imageRoot,
+                                pathProvider = pathProvider,
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.Settings>(metadata = ListDetailScene.topLevel()) {
+                            val resolvedFilePicker =
+                                filePicker ?: org.koin.mp.KoinPlatform.getKoin().get()
+                            val resolvedFileStorage =
+                                fileStorage ?: org.koin.mp.KoinPlatform.getKoin().get()
+                            val appInfo = remember {
+                                GlobalContext.getOrNull()?.getOrNull<AppInfo>()
+                            }
+                            val syncCoordinator = remember {
+                                GlobalContext.getOrNull()?.getOrNull<SyncCoordinator>()
+                            }
+                            val syncStatus = syncCoordinator?.status?.collectAsState()?.value
+                            val syncSubtitle = syncStatus?.let { syncStatusTitle(it) }
+                            SettingsRoute(
+                                database = database,
+                                initialPreferences = preferencesState.value,
+                                appVersion = appInfo?.versionName.orEmpty(),
+                                onPreferencesChanged = { updated ->
+                                    preferencesStore.setPreferences(updated)
+                                },
+                                onResetSettings = {
+                                    preferencesStore.resetToDefaults()
+                                    scope.launch {
+                                        showMessage(getString(Res.string.settings_reset_done))
+                                    }
+                                },
+                                onClearData = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            database.checkpoint()
+                                            Folder.entries.forEach { folder ->
+                                                noteDao.deleteFrom(folder)
+                                            }
+                                            labelDao.deleteAll()
+                                            listOf("Images", "Files", "Audios").forEach { dir ->
+                                                runCatching {
+                                                    pathProvider
+                                                        ?.getMediaDirectory(dir)
+                                                        ?.listFiles()
+                                                        ?.forEach { it.delete() }
+                                                }
+                                            }
+                                        }
+                                        showMessage(getString(Res.string.data_cleared_done))
+                                    }
+                                },
+                                onViewLogs = openLogsFolder,
+                                onSendFeedback = sendFeedback,
+                                onOpenSyncSettings = {
+                                    navigator.navigate(NotallyNavKey.SyncSettings)
+                                },
+                                syncStatusSubtitle = syncSubtitle,
+                                onOpenUrl = openExternalUrl,
+                                onExportSettings = {
+                                    scope.launch {
+                                        val uri =
+                                            resolvedFilePicker.createDocument(
+                                                "NotallyX_Settings.json",
+                                                "application/json",
+                                            ) ?: return@launch
+                                        withContext(Dispatchers.IO) {
+                                            resolvedFileStorage
+                                                .openOutputStream(uri)
+                                                ?.bufferedWriter()
+                                                ?.use { it.write(preferencesStore.exportToJson()) }
+                                        }
+                                    }
+                                },
+                                onImportSettings = {
+                                    scope.launch {
+                                        val uri =
+                                            resolvedFilePicker.pickFile(listOf("application/json"))
+                                                ?: return@launch
+                                        val jsonContent =
+                                            withContext(Dispatchers.IO) {
+                                                resolvedFileStorage
+                                                    .openInputStream(uri)
+                                                    ?.bufferedReader()
+                                                    ?.use { it.readText() }
+                                            } ?: return@launch
+                                        preferencesStore.importFromJson(jsonContent)
+                                    }
+                                },
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.SyncSettings>(metadata = ListDetailScene.topLevel()) {
+                            val koin = GlobalContext.get()
+                            val resolvedFilePicker = filePicker ?: koin.get()
+                            val resolvedFileStorage = fileStorage ?: koin.get()
+                            SyncSettingsRoute(
+                                syncCoordinator = koin.get(),
+                                securePreferencesStore = koin.get(),
+                                onBack = { navigator.goBack() },
+                                onPickLocalFolder = { onPicked ->
+                                    scope.launch {
+                                        val picked =
+                                            resolvedFilePicker.pickDirectory() ?: return@launch
+                                        onPicked(
+                                            picked.uriString,
+                                            resolvedFileStorage.toReadablePath(picked),
+                                        )
+                                    }
+                                },
+                                onOpenUrl = openExternalUrl,
+                            )
+                        }
+
+                        entry<NotallyNavKey.EditNote>(metadata = ListDetailScene.detailPane()) { key
+                            ->
+                            EditNoteRoute(
+                                key = key,
+                                noteDao = noteDao,
+                                labelDao = labelDao,
+                                pdfExporter = pdfExporter,
+                                filePicker = filePicker,
+                                fileStorage = fileStorage,
+                                pathProvider = pathProvider,
+                                attachmentStorageHelper = attachmentStorageHelper,
+                                shareHandler = shareHandler,
+                                userPreferences = preferencesState.value,
+                                onUpdatePreferences = { update ->
+                                    preferencesStore.updatePreferences(update)
+                                },
+                                onOpenViewImage = { targetNoteId, idx ->
+                                    navigator.navigate(
+                                        NotallyNavKey.ViewImage(
+                                            noteId = targetNoteId,
+                                            initialIndex = idx,
+                                        )
+                                    )
+                                },
+                                onOpenPlayAudio = { audio ->
+                                    navigator.navigate(
+                                        NotallyNavKey.PlayAudio(
+                                            audioName = audio.name,
+                                            duration = audio.duration,
+                                            timestamp = audio.timestamp,
+                                        )
+                                    )
+                                },
+                                onOpenReminders = { targetNoteId ->
+                                    navigator.navigate(NotallyNavKey.NoteReminders(targetNoteId))
+                                },
+                                onPickNote = { excludeId ->
+                                    navigator.navigate(
+                                        NotallyNavKey.PickNote(excludeNoteId = excludeId)
+                                    )
+                                },
+                                onOpenLinkedNote = { targetNoteId, targetType ->
+                                    if (targetType == Type.LIST) {
+                                        openList(targetNoteId)
+                                    } else {
+                                        openNote(targetNoteId)
+                                    }
+                                },
+                                onRegisterFlush = DesktopAppLifecycle::registerPendingFlush,
+                                decodeImageDimensions = decodeImageDimensions,
+                                onShowMessage = showMessage,
+                                resultEventBus = navigationState.resultEventBus,
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.EditList>(metadata = ListDetailScene.detailPane()) { key
+                            ->
+                            EditListRoute(
+                                key = key,
+                                noteDao = noteDao,
+                                labelDao = labelDao,
+                                pdfExporter = pdfExporter,
+                                filePicker = filePicker,
+                                fileStorage = fileStorage,
+                                pathProvider = pathProvider,
+                                attachmentStorageHelper = attachmentStorageHelper,
+                                shareHandler = shareHandler,
+                                userPreferences = preferencesState.value,
+                                onUpdatePreferences = { update ->
+                                    preferencesStore.updatePreferences(update)
+                                },
+                                onOpenViewImage = { targetNoteId, idx ->
+                                    navigator.navigate(
+                                        NotallyNavKey.ViewImage(
+                                            noteId = targetNoteId,
+                                            initialIndex = idx,
+                                        )
+                                    )
+                                },
+                                onOpenPlayAudio = { audio ->
+                                    navigator.navigate(
+                                        NotallyNavKey.PlayAudio(
+                                            audioName = audio.name,
+                                            duration = audio.duration,
+                                            timestamp = audio.timestamp,
+                                        )
+                                    )
+                                },
+                                onOpenReminders = { targetNoteId ->
+                                    navigator.navigate(NotallyNavKey.NoteReminders(targetNoteId))
+                                },
+                                onRegisterFlush = DesktopAppLifecycle::registerPendingFlush,
+                                decodeImageDimensions = decodeImageDimensions,
+                                onShowMessage = showMessage,
+                                resultEventBus = navigationState.resultEventBus,
+                                onBack = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.ViewImage>(metadata = ListDetailScene.detailPane()) {
+                            key ->
+                            val koin = org.koin.mp.KoinPlatform.getKoin()
+                            val resultBus = LocalResultEventBus.current
+                            CommonViewImageRoute(
+                                key = key,
+                                noteDao = noteDao,
+                                pathProvider = pathProvider ?: koin.get(),
+                                attachmentStorageHelper = attachmentStorageHelper ?: koin.get(),
+                                filePicker = filePicker ?: koin.get(),
+                                shareHandler = shareHandler ?: koin.get(),
+                                onDeletedImages = { deleted ->
+                                    resultBus.sendResult(ImagesDeletedResult(deleted))
+                                },
+                                onBackClick = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.PlayAudio>(metadata = ListDetailScene.detailPane()) {
+                            key ->
+                            val koin = org.koin.mp.KoinPlatform.getKoin()
+                            val resultBus = LocalResultEventBus.current
+                            val audioPlayer = remember(key) { koin.get<AudioPlayer>() }
+                            CommonPlayAudioRoute(
+                                key = key,
+                                audioPlayer = audioPlayer,
+                                pathProvider = pathProvider ?: koin.get(),
+                                attachmentStorageHelper = attachmentStorageHelper ?: koin.get(),
+                                filePicker = filePicker ?: koin.get(),
+                                shareHandler = shareHandler ?: koin.get(),
+                                onAudioDeleted = { audioName ->
+                                    resultBus.sendResult(AudioDeletedResult(audioName))
+                                },
+                                onBackClick = { navigator.goBack() },
+                            )
+                        }
+
+                        entry<NotallyNavKey.NoteReminders>(
+                            metadata = ListDetailScene.detailPane()
+                        ) { key ->
+                            val resultBus = LocalResultEventBus.current
+                            val prefs = preferencesState.value
+                            CommonNoteRemindersRoute(
+                                noteId = key.noteId,
+                                noteDao = noteDao,
+                                dateFormat = prefs.dateFormatNoteView,
+                                timeFormat = prefs.timeFormatNoteView,
+                                onRemindersUpdated = { updatedNoteId ->
+                                    resultBus.sendResult(RemindersUpdatedResult(updatedNoteId))
+                                },
+                                onBackClick = { navigator.goBack() },
+                                onOpenUrl = openExternalUrl,
+                            )
+                        }
+
+                        entry<NotallyNavKey.PickNote>(metadata = ListDetailScene.detailPane()) { key
+                            ->
+                            val resultBus = LocalResultEventBus.current
+                            CommonPickNoteRoute(
+                                excludeNoteId = key.excludeNoteId,
+                                noteDao = noteDao,
+                                displayConfig = displayConfigState.value,
+                                imageRoot = imageRoot,
+                                onNotePicked = { pickedNote ->
+                                    resultBus.sendResult(
+                                        PickedNoteResult(
+                                            noteId = pickedNote.id,
+                                            noteTitle = pickedNote.title,
+                                            noteType = pickedNote.type,
+                                        )
+                                    )
+                                    navigator.goBack()
+                                },
+                                onBackClick = { navigator.goBack() },
+                            )
+                        }
+                    }
+                }
 
             val mainContent: @Composable () -> Unit = {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    val entryProvider =
-                        entryProvider<NavKey> {
-                            entry<NotallyNavKey.Notes>(metadata = ListDetailScene.listPane()) {
-                                NotesRoute(
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    isGrid = preferences.notesView == NotesView.GRID,
-                                    notesSort = preferences.notesSort,
-                                    imageRoot = imageRoot,
-                                    showNavigationIcon = !usePersistentSidebar,
-                                    userPreferences = preferences,
-                                    onUpdatePreferences = { update ->
-                                        preferencesStore.updatePreferences(update)
-                                    },
-                                    onNotesSortChanged = { sort ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(notesSort = sort)
-                                        }
-                                    },
-                                    onToggleGrid = { isGrid ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(
-                                                notesView =
-                                                    if (isGrid) NotesView.GRID else NotesView.LIST
-                                            )
-                                        }
-                                    },
-                                    onOpenNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = it))
-                                    },
-                                    onOpenList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = it))
-                                    },
-                                    onOpenDrawer = {
-                                        if (usePersistentSidebar) {
-                                            windowStateStore.updateAndFlush {
-                                                it.copy(isSidebarCollapsed = !it.isSidebarCollapsed)
-                                            }
-                                        } else {
-                                            scope.launch { drawerState.open() }
-                                        }
-                                    },
-                                    onCreateNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = 0L))
-                                    },
-                                    onCreateList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = 0L))
-                                    },
-                                )
-                            }
-
-                            entry<NotallyNavKey.Unlabeled>(metadata = ListDetailScene.listPane()) {
-                                UnlabeledRoute(
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    isGrid = preferences.notesView == NotesView.GRID,
-                                    onToggleGrid = { isGrid ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(
-                                                notesView =
-                                                    if (isGrid) NotesView.GRID else NotesView.LIST
-                                            )
-                                        }
-                                    },
-                                    imageRoot = imageRoot,
-                                    showNavigationIcon = !usePersistentSidebar,
-                                    onOpenNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = it))
-                                    },
-                                    onOpenList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = it))
-                                    },
-                                    onOpenDrawer = {
-                                        if (usePersistentSidebar) {
-                                            windowStateStore.updateAndFlush {
-                                                it.copy(isSidebarCollapsed = !it.isSidebarCollapsed)
-                                            }
-                                        } else {
-                                            scope.launch { drawerState.open() }
-                                        }
-                                    },
-                                )
-                            }
-
-                            entry<NotallyNavKey.DisplayLabel>(
-                                metadata = ListDetailScene.listPane(isTopLevel = false)
-                            ) { key ->
-                                DisplayLabelRoute(
-                                    label = key.label,
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    isGrid = preferences.notesView == NotesView.GRID,
-                                    onToggleGrid = { isGrid ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(
-                                                notesView =
-                                                    if (isGrid) NotesView.GRID else NotesView.LIST
-                                            )
-                                        }
-                                    },
-                                    imageRoot = imageRoot,
-                                    onOpenNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = it))
-                                    },
-                                    onOpenList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = it))
-                                    },
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.Search>(
-                                metadata = ListDetailScene.listPane(isTopLevel = false)
-                            ) { key ->
-                                SearchRoute(
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    isGrid = preferences.notesView == NotesView.GRID,
-                                    onToggleGrid = { isGrid ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(
-                                                notesView =
-                                                    if (isGrid) NotesView.GRID else NotesView.LIST
-                                            )
-                                        }
-                                    },
-                                    imageRoot = imageRoot,
-                                    pathProvider = pathProvider,
-                                    initialKeyword = key.initialLabel ?: "",
-                                    initialFolder = key.initialFolder ?: Folder.NOTES,
-                                    onOpenNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = it))
-                                    },
-                                    onOpenList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = it))
-                                    },
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.Labels>(metadata = ListDetailScene.topLevel()) {
-                                LabelsRoute(
-                                    labelDao = labelDao,
-                                    commonDao = commonDao,
-                                    hiddenLabels = preferences.labelsHiddenInNavigation,
-                                    onToggleVisibility = { labelValue ->
-                                        preferencesStore.updatePreferences { prefs ->
-                                            val updated =
-                                                if (labelValue in prefs.labelsHiddenInNavigation) {
-                                                    prefs.labelsHiddenInNavigation - labelValue
-                                                } else {
-                                                    prefs.labelsHiddenInNavigation + labelValue
-                                                }
-                                            prefs.copy(labelsHiddenInNavigation = updated)
-                                        }
-                                    },
-                                    onBack = { navigator.goBack() },
-                                    onLabelClick = { label ->
-                                        navigator.navigate(NotallyNavKey.DisplayLabel(label))
-                                    },
-                                    onOpenUrl = openExternalUrl,
-                                )
-                            }
-
-                            entry<NotallyNavKey.Reminders>(metadata = ListDetailScene.listPane()) {
-                                RemindersRoute(
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    imageRoot = imageRoot,
-                                    showNavigationIcon = !usePersistentSidebar,
-                                    onOpenNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = it))
-                                    },
-                                    onOpenList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = it))
-                                    },
-                                    onOpenDrawer = {
-                                        if (usePersistentSidebar) {
-                                            windowStateStore.updateAndFlush {
-                                                it.copy(isSidebarCollapsed = !it.isSidebarCollapsed)
-                                            }
-                                        } else {
-                                            scope.launch { drawerState.open() }
-                                        }
-                                    },
-                                    onOpenUrl = openExternalUrl,
-                                )
-                            }
-
-                            entry<NotallyNavKey.Archived>(metadata = ListDetailScene.listPane()) {
-                                ArchivedRoute(
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    isGrid = preferences.notesView == NotesView.GRID,
-                                    onToggleGrid = { isGrid ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(
-                                                notesView =
-                                                    if (isGrid) NotesView.GRID else NotesView.LIST
-                                            )
-                                        }
-                                    },
-                                    imageRoot = imageRoot,
-                                    onOpenNote = {
-                                        navigator.navigate(NotallyNavKey.EditNote(noteId = it))
-                                    },
-                                    onOpenList = {
-                                        navigator.navigate(NotallyNavKey.EditList(noteId = it))
-                                    },
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.Deleted>(metadata = ListDetailScene.listPane()) {
-                                DeletedRoute(
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    isGrid = preferences.notesView == NotesView.GRID,
-                                    onToggleGrid = { isGrid ->
-                                        preferencesStore.updatePreferences {
-                                            it.copy(
-                                                notesView =
-                                                    if (isGrid) NotesView.GRID else NotesView.LIST
-                                            )
-                                        }
-                                    },
-                                    imageRoot = imageRoot,
-                                    pathProvider = pathProvider,
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.Settings>(metadata = ListDetailScene.topLevel()) {
-                                val filePicker: com.philkes.notallyx.core.ui.platform.FilePicker =
-                                    org.koin.mp.KoinPlatform.getKoin().get()
-                                val fileStorage: com.philkes.notallyx.core.platform.FileStorage =
-                                    org.koin.mp.KoinPlatform.getKoin().get()
-                                val appInfo = remember {
-                                    GlobalContext.getOrNull()?.getOrNull<AppInfo>()
-                                }
-                                val syncCoordinator = remember {
-                                    GlobalContext.getOrNull()?.getOrNull<SyncCoordinator>()
-                                }
-                                val syncStatus = syncCoordinator?.status?.collectAsState()?.value
-                                val syncSubtitle = syncStatus?.let { syncStatusTitle(it) }
-                                SettingsRoute(
-                                    database = database,
-                                    initialPreferences = preferences,
-                                    appVersion = appInfo?.versionName.orEmpty(),
-                                    onPreferencesChanged = { updated ->
-                                        preferencesStore.setPreferences(updated)
-                                    },
-                                    onResetSettings = {
-                                        preferencesStore.resetToDefaults()
-                                        scope.launch {
-                                            showMessage(getString(Res.string.settings_reset_done))
-                                        }
-                                    },
-                                    onClearData = {
-                                        scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                database.checkpoint()
-                                                Folder.entries.forEach { folder ->
-                                                    noteDao.deleteFrom(folder)
-                                                }
-                                                labelDao.deleteAll()
-                                                listOf("Images", "Files", "Audios").forEach { dir ->
-                                                    runCatching {
-                                                        pathProvider
-                                                            ?.getMediaDirectory(dir)
-                                                            ?.listFiles()
-                                                            ?.forEach { it.delete() }
-                                                    }
-                                                }
-                                            }
-                                            showMessage(getString(Res.string.data_cleared_done))
-                                        }
-                                    },
-                                    onViewLogs = openLogsFolder,
-                                    onSendFeedback = sendFeedback,
-                                    onOpenSyncSettings = {
-                                        navigator.navigate(NotallyNavKey.SyncSettings)
-                                    },
-                                    syncStatusSubtitle = syncSubtitle,
-                                    onOpenUrl = openExternalUrl,
-                                    onExportSettings = {
-                                        scope.launch {
-                                            val uri =
-                                                filePicker.createDocument(
-                                                    "NotallyX_Settings.json",
-                                                    "application/json",
-                                                ) ?: return@launch
-                                            withContext(Dispatchers.IO) {
-                                                fileStorage
-                                                    .openOutputStream(uri)
-                                                    ?.bufferedWriter()
-                                                    ?.use {
-                                                        it.write(preferencesStore.exportToJson())
-                                                    }
-                                            }
-                                        }
-                                    },
-                                    onImportSettings = {
-                                        scope.launch {
-                                            val uri =
-                                                filePicker.pickFile(listOf("application/json"))
-                                                    ?: return@launch
-                                            val jsonContent =
-                                                withContext(Dispatchers.IO) {
-                                                    fileStorage
-                                                        .openInputStream(uri)
-                                                        ?.bufferedReader()
-                                                        ?.use { it.readText() }
-                                                } ?: return@launch
-                                            preferencesStore.importFromJson(jsonContent)
-                                        }
-                                    },
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.SyncSettings>(
-                                metadata = ListDetailScene.topLevel()
-                            ) {
-                                val koin = GlobalContext.get()
-                                val filePicker: com.philkes.notallyx.core.ui.platform.FilePicker =
-                                    koin.get()
-                                val fileStorage: com.philkes.notallyx.core.platform.FileStorage =
-                                    koin.get()
-                                SyncSettingsRoute(
-                                    syncCoordinator = koin.get(),
-                                    securePreferencesStore = koin.get(),
-                                    onBack = { navigator.goBack() },
-                                    onPickLocalFolder = { onPicked ->
-                                        scope.launch {
-                                            val picked = filePicker.pickDirectory() ?: return@launch
-                                            onPicked(
-                                                picked.uriString,
-                                                fileStorage.toReadablePath(picked),
-                                            )
-                                        }
-                                    },
-                                    onOpenUrl = openExternalUrl,
-                                )
-                            }
-
-                            entry<NotallyNavKey.EditNote>(
-                                metadata = ListDetailScene.detailPane()
-                            ) { key ->
-                                val koin = org.koin.mp.KoinPlatform.getKoin()
-                                EditNoteRoute(
-                                    key = key,
-                                    noteDao = noteDao,
-                                    labelDao = labelDao,
-                                    pdfExporter = koin.get(),
-                                    filePicker = koin.get(),
-                                    fileStorage = koin.get(),
-                                    pathProvider = koin.get(),
-                                    attachmentStorageHelper = koin.get(),
-                                    shareHandler = koin.get(),
-                                    userPreferences = preferences,
-                                    onUpdatePreferences = { update ->
-                                        preferencesStore.updatePreferences(update)
-                                    },
-                                    onOpenViewImage = { targetNoteId, idx ->
-                                        navigator.navigate(
-                                            NotallyNavKey.ViewImage(
-                                                noteId = targetNoteId,
-                                                initialIndex = idx,
-                                            )
-                                        )
-                                    },
-                                    onOpenPlayAudio = { audio ->
-                                        navigator.navigate(
-                                            NotallyNavKey.PlayAudio(
-                                                audioName = audio.name,
-                                                duration = audio.duration,
-                                                timestamp = audio.timestamp,
-                                            )
-                                        )
-                                    },
-                                    onOpenReminders = { targetNoteId ->
-                                        navigator.navigate(
-                                            NotallyNavKey.NoteReminders(targetNoteId)
-                                        )
-                                    },
-                                    onPickNote = { excludeId ->
-                                        navigator.navigate(
-                                            NotallyNavKey.PickNote(excludeNoteId = excludeId)
-                                        )
-                                    },
-                                    onOpenLinkedNote = { targetNoteId, targetType ->
-                                        val dest =
-                                            if (targetType == Type.LIST) {
-                                                NotallyNavKey.EditList(noteId = targetNoteId)
-                                            } else {
-                                                NotallyNavKey.EditNote(noteId = targetNoteId)
-                                            }
-                                        navigator.navigate(dest)
-                                    },
-                                    onRegisterFlush = DesktopAppLifecycle::registerPendingFlush,
-                                    decodeImageDimensions = decodeImageDimensions,
-                                    onShowMessage = showMessage,
-                                    resultEventBus = navigationState.resultEventBus,
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.EditList>(
-                                metadata = ListDetailScene.detailPane()
-                            ) { key ->
-                                val koin = org.koin.mp.KoinPlatform.getKoin()
-                                EditListRoute(
-                                    key = key,
-                                    noteDao = noteDao,
-                                    labelDao = labelDao,
-                                    pdfExporter = koin.get(),
-                                    filePicker = koin.get(),
-                                    fileStorage = koin.get(),
-                                    pathProvider = koin.get(),
-                                    attachmentStorageHelper = koin.get(),
-                                    shareHandler = koin.get(),
-                                    userPreferences = preferences,
-                                    onUpdatePreferences = { update ->
-                                        preferencesStore.updatePreferences(update)
-                                    },
-                                    onOpenViewImage = { targetNoteId, idx ->
-                                        navigator.navigate(
-                                            NotallyNavKey.ViewImage(
-                                                noteId = targetNoteId,
-                                                initialIndex = idx,
-                                            )
-                                        )
-                                    },
-                                    onOpenPlayAudio = { audio ->
-                                        navigator.navigate(
-                                            NotallyNavKey.PlayAudio(
-                                                audioName = audio.name,
-                                                duration = audio.duration,
-                                                timestamp = audio.timestamp,
-                                            )
-                                        )
-                                    },
-                                    onOpenReminders = { targetNoteId ->
-                                        navigator.navigate(
-                                            NotallyNavKey.NoteReminders(targetNoteId)
-                                        )
-                                    },
-                                    onRegisterFlush = DesktopAppLifecycle::registerPendingFlush,
-                                    decodeImageDimensions = decodeImageDimensions,
-                                    onShowMessage = showMessage,
-                                    resultEventBus = navigationState.resultEventBus,
-                                    onBack = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.ViewImage>(
-                                metadata = ListDetailScene.detailPane()
-                            ) { key ->
-                                val koin = org.koin.mp.KoinPlatform.getKoin()
-                                val resultBus = LocalResultEventBus.current
-                                CommonViewImageRoute(
-                                    key = key,
-                                    noteDao = noteDao,
-                                    pathProvider = koin.get(),
-                                    attachmentStorageHelper = koin.get(),
-                                    filePicker = koin.get(),
-                                    shareHandler = koin.get(),
-                                    onDeletedImages = { deleted ->
-                                        resultBus.sendResult(ImagesDeletedResult(deleted))
-                                    },
-                                    onBackClick = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.PlayAudio>(
-                                metadata = ListDetailScene.detailPane()
-                            ) { key ->
-                                val koin = org.koin.mp.KoinPlatform.getKoin()
-                                val resultBus = LocalResultEventBus.current
-                                val audioPlayer = remember(key) { koin.get<AudioPlayer>() }
-                                CommonPlayAudioRoute(
-                                    key = key,
-                                    audioPlayer = audioPlayer,
-                                    pathProvider = koin.get(),
-                                    attachmentStorageHelper = koin.get(),
-                                    filePicker = koin.get(),
-                                    shareHandler = koin.get(),
-                                    onAudioDeleted = { audioName ->
-                                        resultBus.sendResult(AudioDeletedResult(audioName))
-                                    },
-                                    onBackClick = { navigator.goBack() },
-                                )
-                            }
-
-                            entry<NotallyNavKey.NoteReminders>(
-                                metadata = ListDetailScene.detailPane()
-                            ) { key ->
-                                val resultBus = LocalResultEventBus.current
-                                CommonNoteRemindersRoute(
-                                    noteId = key.noteId,
-                                    noteDao = noteDao,
-                                    dateFormat = preferences.dateFormatNoteView,
-                                    timeFormat = preferences.timeFormatNoteView,
-                                    onRemindersUpdated = { updatedNoteId ->
-                                        resultBus.sendResult(RemindersUpdatedResult(updatedNoteId))
-                                    },
-                                    onBackClick = { navigator.goBack() },
-                                    onOpenUrl = openExternalUrl,
-                                )
-                            }
-
-                            entry<NotallyNavKey.PickNote>(
-                                metadata = ListDetailScene.detailPane()
-                            ) { key ->
-                                val resultBus = LocalResultEventBus.current
-                                val imageRoot = remember {
-                                    GlobalContext.getOrNull()
-                                        ?.getOrNull<PathProvider>()
-                                        ?.getMediaDirectory("Images")
-                                }
-                                CommonPickNoteRoute(
-                                    excludeNoteId = key.excludeNoteId,
-                                    noteDao = noteDao,
-                                    displayConfig = displayConfig,
-                                    imageRoot = imageRoot,
-                                    onNotePicked = { pickedNote ->
-                                        resultBus.sendResult(
-                                            PickedNoteResult(
-                                                noteId = pickedNote.id,
-                                                noteTitle = pickedNote.title,
-                                                noteType = pickedNote.type,
-                                            )
-                                        )
-                                        navigator.goBack()
-                                    },
-                                    onBackClick = { navigator.goBack() },
-                                )
-                            }
-                        }
-
                     CompositionLocalProvider(
                         LocalNavigator provides navigator,
                         LocalResultEventBus provides navigationState.resultEventBus,
@@ -947,16 +970,43 @@ fun DesktopNavDisplay(
                                 entries = navigationState.toDecoratedEntries(entryProvider),
                                 sceneStrategies = listOf(listDetailStrategy),
                                 transitionSpec = {
-                                    fadeIn(animationSpec = tween(120)) togetherWith
-                                        fadeOut(animationSpec = tween(120))
+                                    val fromTopLevel =
+                                        initialState.entries
+                                            .lastOrNull()
+                                            ?.metadata
+                                            ?.contains(ListDetailScene.TopLevelKey) == true
+                                    val toTopLevel =
+                                        targetState.entries
+                                            .lastOrNull()
+                                            ?.metadata
+                                            ?.contains(ListDetailScene.TopLevelKey) == true
+                                    if (fromTopLevel && toTopLevel) {
+                                        fadeIn(animationSpec = tween(100)) togetherWith
+                                            fadeOut(animationSpec = tween(100))
+                                    } else {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    }
                                 },
                                 popTransitionSpec = {
-                                    fadeIn(animationSpec = tween(120)) togetherWith
-                                        fadeOut(animationSpec = tween(120))
+                                    val fromTopLevel =
+                                        initialState.entries
+                                            .lastOrNull()
+                                            ?.metadata
+                                            ?.contains(ListDetailScene.TopLevelKey) == true
+                                    val toTopLevel =
+                                        targetState.entries
+                                            .lastOrNull()
+                                            ?.metadata
+                                            ?.contains(ListDetailScene.TopLevelKey) == true
+                                    if (fromTopLevel && toTopLevel) {
+                                        fadeIn(animationSpec = tween(100)) togetherWith
+                                            fadeOut(animationSpec = tween(100))
+                                    } else {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    }
                                 },
                                 predictivePopTransitionSpec = { _ ->
-                                    fadeIn(animationSpec = tween(120)) togetherWith
-                                        fadeOut(animationSpec = tween(120))
+                                    EnterTransition.None togetherWith ExitTransition.None
                                 },
                                 onBack = { navigator.goBack() },
                                 modifier = Modifier.fillMaxSize(),

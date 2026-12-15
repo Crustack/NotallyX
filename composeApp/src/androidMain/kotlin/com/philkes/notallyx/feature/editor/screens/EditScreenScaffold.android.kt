@@ -80,7 +80,7 @@ internal actual fun EditScreenScaffold(
     val isLightBackground = backgroundColor.luminance() > 0.5f
     val defaultLightSystemBars = MaterialTheme.colorScheme.background.luminance() > 0.5f
     val isFullScreenEditor = LocalBackButtonVisibility.current
-    if (!view.isInEditMode && isFullScreenEditor) {
+    if (!view.isInEditMode && isFullScreenEditor && isLightBackground != defaultLightSystemBars) {
         DisposableEffect(view, isLightBackground, defaultLightSystemBars) {
             val window = (view.context as? Activity)?.window
             window?.setLightStatusAndNavBar(isLightBackground, view)

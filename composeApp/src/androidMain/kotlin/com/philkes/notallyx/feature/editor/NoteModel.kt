@@ -325,9 +325,38 @@ open class NoteModel(
         labels.addAll(list)
     }
 
+    private class PreparedBaseNote(
+        val baseNote: BaseNote,
+        val originalCopy: BaseNote,
+        val bodyValue: TextFieldValue,
+        val initializedItems: List<ListItem>,
+    )
+
+    private fun prepareLoadedBaseNote(baseNote: BaseNote): PreparedBaseNote {
+        val originalCopy = baseNote.deepCopy()
+        val annotated = baseNote.body.toAnnotatedString(baseNote.spans)
+        val bodyValue =
+            TextFieldValue(
+                annotatedString = annotated,
+                selection = TextRange(annotated.text.length),
+            )
+        val initializedItems = if (baseNote.items.isEmpty()) emptyList() else baseNote.items.init()
+        return PreparedBaseNote(
+            baseNote = baseNote,
+            originalCopy = originalCopy,
+            bodyValue = bodyValue,
+            initializedItems = initializedItems,
+        )
+    }
+
     protected fun applyLoadedBaseNote(baseNote: BaseNote) {
+        applyPreparedBaseNote(prepareLoadedBaseNote(baseNote))
+    }
+
+    private fun applyPreparedBaseNote(prepared: PreparedBaseNote) {
+        val baseNote = prepared.baseNote
         isNewNote = false
-        originalNote = baseNote.deepCopy()
+        originalNote = prepared.originalCopy
 
         this.id = baseNote.id
         folder = baseNote.folder
@@ -339,16 +368,10 @@ open class NoteModel(
         modifiedTimestamp = baseNote.modifiedTimestamp
 
         setLabels(baseNote.labels)
-
-        val annotated = baseNote.body.toAnnotatedString(baseNote.spans)
-        body =
-            TextFieldValue(
-                annotatedString = annotated,
-                selection = TextRange(annotated.text.length),
-            )
+        body = prepared.bodyValue
 
         items.clear()
-        items.addAll(baseNote.items.init())
+        items.addAll(prepared.initializedItems)
 
         images.value = baseNote.images
         files.value = baseNote.files
@@ -381,12 +404,14 @@ open class NoteModel(
         if (id != 0L) {
             isNewNote = false
 
-            val cachedNote = Cache.consumePending(id)
-            val baseNote =
-                cachedNote ?: withContext(Dispatchers.IO) { resolveBaseNoteDao().get(id) }
+            val prepared =
+                withContext(Dispatchers.IO) {
+                    val baseNote = Cache.awaitPending(id) ?: resolveBaseNoteDao().get(id)
+                    baseNote?.let { prepareLoadedBaseNote(it) }
+                }
 
-            if (baseNote != null) {
-                applyLoadedBaseNote(baseNote)
+            if (prepared != null) {
+                applyPreparedBaseNote(prepared)
                 return true
             } else {
                 app.showToast(R.string.cant_find_note)

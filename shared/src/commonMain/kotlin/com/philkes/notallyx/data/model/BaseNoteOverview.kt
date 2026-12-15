@@ -79,6 +79,13 @@ data class BaseNoteOverview(
             )
         }
 
+    /**
+     * Returns the canonical full [BaseNote] if this overview row was NOT truncated in SQLite
+     * (`!hasMoreBody`), or `null` if the caller must load the full body from Room
+     * (`BaseNoteDao.get`).
+     */
+    fun toCanonicalBaseNoteOrNull(): BaseNote? = if (!hasMoreBody) previewBaseNote else null
+
     companion object {
         /** Max body characters loaded in overview queries (~20+ lines of card preview). */
         const val OVERVIEW_BODY_PREVIEW_LIMIT = 1_200

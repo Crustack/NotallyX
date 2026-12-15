@@ -266,6 +266,9 @@ fun EditListScreen(
         bottomLeftActions = {},
         content = {
             val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
+            val dragHandleDesc = stringResource(Res.string.drag_handle)
+            val itemPlaceholder = stringResource(Res.string.item)
+            val deleteDesc = stringResource(Res.string.delete)
             PlatformVerticalScrollContainer(
                 listState = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -387,9 +390,9 @@ fun EditListScreen(
                                 if (item.id == focusTarget?.itemId) focusRequester else null,
                             dragState = dragState,
                             backgroundColor = backgroundColor,
-                            dragHandleContentDescription = stringResource(Res.string.drag_handle),
-                            placeholderText = stringResource(Res.string.item),
-                            deleteContentDescription = stringResource(Res.string.delete),
+                            dragHandleContentDescription = dragHandleDesc,
+                            placeholderText = itemPlaceholder,
+                            deleteContentDescription = deleteDesc,
                         )
                     }
 
@@ -469,10 +472,9 @@ fun EditListScreen(
                                     else null,
                                 onDelete = { changeHandlers.onItemDelete(item) },
                                 backgroundColor = backgroundColor,
-                                dragHandleContentDescription =
-                                    stringResource(Res.string.drag_handle),
-                                placeholderText = stringResource(Res.string.item),
-                                deleteContentDescription = stringResource(Res.string.delete),
+                                dragHandleContentDescription = dragHandleDesc,
+                                placeholderText = itemPlaceholder,
+                                deleteContentDescription = deleteDesc,
                             )
                         }
                     }

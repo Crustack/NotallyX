@@ -35,7 +35,9 @@ import androidx.navigation3.runtime.result.ResultEffect
 import androidx.navigation3.scene.DialogSceneStrategy
 import androidx.navigation3.ui.NavDisplay
 import com.philkes.notallyx.R
+import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.common.extensions.shareNote
+import com.philkes.notallyx.core.database.NotallyDatabase
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
 import com.philkes.notallyx.core.ui.dialog.ConfirmDialog
@@ -282,17 +284,29 @@ fun NotallyApp(
             )
 
         val displayConfig =
-            NoteCardDisplayConfig(
-                dateFormat = dateFormatOverview,
-                timeFormat = timeFormatOverview,
-                sortBy = notesSorting.sortedBy,
-                textSize = textSizeOverview,
-                maxTitleLines = maxTitle,
-                maxLines = maxLines,
-                maxItems = maxItems,
-                hideLabels = labelTagsHiddenInOverview,
-                hideImages = imagesHiddenInOverview,
-            )
+            remember(
+                dateFormatOverview,
+                timeFormatOverview,
+                notesSorting.sortedBy,
+                textSizeOverview,
+                maxTitle,
+                maxLines,
+                maxItems,
+                labelTagsHiddenInOverview,
+                imagesHiddenInOverview,
+            ) {
+                NoteCardDisplayConfig(
+                    dateFormat = dateFormatOverview,
+                    timeFormat = timeFormatOverview,
+                    sortBy = notesSorting.sortedBy,
+                    textSize = textSizeOverview,
+                    maxTitleLines = maxTitle,
+                    maxLines = maxLines,
+                    maxItems = maxItems,
+                    hideLabels = labelTagsHiddenInOverview,
+                    hideImages = imagesHiddenInOverview,
+                )
+            }
 
         CompositionLocalProvider(
             LocalNavigator provides navigator,
@@ -484,12 +498,21 @@ fun NotallyApp(
                     }
                 }
 
+            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+            val drawerScope = rememberCoroutineScope()
+
             val handleNoteClick: (BaseNote, Int) -> Unit =
-                remember(navigator, notallyRouteModel) {
+                remember(navigator, notallyRouteModel, drawerScope) {
                     { note, pos ->
                         if (notallyRouteModel.actionMode.isEnabled()) {
                             onNoteClickState.value(note, pos)
                         } else {
+                            if (!Cache.hasPendingOrInFlight(note.id)) {
+                                val noteDao = NotallyDatabase.instance.value?.getBaseNoteDao()
+                                if (noteDao != null) {
+                                    Cache.prefetch(note.id, drawerScope) { noteDao.get(note.id) }
+                                }
+                            }
                             val targetKey =
                                 if (note.type == Type.NOTE) {
                                     NotallyNavKey.EditNote(noteId = note.id)
@@ -515,9 +538,6 @@ fun NotallyApp(
                         }
                     }
                 }
-
-            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-            val drawerScope = rememberCoroutineScope()
 
             val onToggleDrawer: () -> Unit =
                 remember(drawerState, drawerScope) {

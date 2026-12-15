@@ -48,6 +48,7 @@ import com.philkes.notallyx.all
 import com.philkes.notallyx.archived
 import com.philkes.notallyx.cancel
 import com.philkes.notallyx.close
+import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.preference.DateFormat
 import com.philkes.notallyx.core.preference.TimeFormat
 import com.philkes.notallyx.core.ui.components.BaseNoteCard
@@ -276,7 +277,20 @@ fun NotesGridScreen(
                                             imageRoot = imageRoot,
                                             isSelected = isSelected,
                                             isSelectionMode = isSelectionMode,
-                                            onClick = { onNoteClick(note, index) },
+                                            onClick = {
+                                                if (!isSelectionMode) {
+                                                    val canonical =
+                                                        when (item) {
+                                                            is BaseNote -> item
+                                                            is BaseNoteOverview ->
+                                                                item.toCanonicalBaseNoteOrNull()
+                                                        }
+                                                    if (canonical != null) {
+                                                        Cache.putPending(canonical)
+                                                    }
+                                                }
+                                                onNoteClick(note, index)
+                                            },
                                             onLongClick = { onNoteLongClick(note, index, items) },
                                             onToggleSelect =
                                                 onNoteToggleSelect?.let { { it(note) } },
@@ -376,7 +390,18 @@ fun NotesGridScreen(
                                                 nextNotificationText = nextText,
                                                 remindersCountText = note.reminders.size.toString(),
                                                 onClick = { onReminderClick(note, index) },
-                                                onOpenNote = { onNoteClick(note, index) },
+                                                onOpenNote = {
+                                                    val canonical =
+                                                        when (item) {
+                                                            is BaseNote -> item
+                                                            is BaseNoteOverview ->
+                                                                item.toCanonicalBaseNoteOrNull()
+                                                        }
+                                                    if (canonical != null) {
+                                                        Cache.putPending(canonical)
+                                                    }
+                                                    onNoteClick(note, index)
+                                                },
                                             )
                                         } else {
                                             BaseNoteCard(
@@ -386,7 +411,20 @@ fun NotesGridScreen(
                                                 imageRoot = imageRoot,
                                                 isSelected = isSelected,
                                                 isSelectionMode = isSelectionMode,
-                                                onClick = { onNoteClick(note, index) },
+                                                onClick = {
+                                                    if (!isSelectionMode) {
+                                                        val canonical =
+                                                            when (item) {
+                                                                is BaseNote -> item
+                                                                is BaseNoteOverview ->
+                                                                    item.toCanonicalBaseNoteOrNull()
+                                                            }
+                                                        if (canonical != null) {
+                                                            Cache.putPending(canonical)
+                                                        }
+                                                    }
+                                                    onNoteClick(note, index)
+                                                },
                                                 onLongClick = {
                                                     onNoteLongClick(note, index, items)
                                                 },

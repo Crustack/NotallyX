@@ -152,3 +152,50 @@
 **Remaining Structural Floor:** The residual `+118 ms` (Android debug) / `+181 ms` (Desktop) difference between a short note and a 20 KB / 78-span note is inside Compose's single-`BasicTextField` `MultiParagraph` (re-shaping and painting all 52 paragraphs / ~400 lines on every text edit inside an unbounded `verticalScroll`). Breaking below that floor would require a virtualized block/paragraph editor architecture.
 
 **Next Bottleneck to Tackle:** Bottleneck #4 (`BaseNoteCard` overview scroll jank: `96.7%` janky frames, `P50 = 133.0 ms` on Android debug) or Bottleneck #3 (note open Compose mount latency).
+
+---
+
+### 2026-12-15 — Bottleneck #3 Resolved (Frame-1 Cache/Prefetch Note Open, Desktop Dual-Scene Transition Removal, Off-Main Note Prep, ViewModel & List Mount Optimizations)
+
+**Root Causes Found:**
+1. **Desktop `NavDisplay` 120 ms cross-fade on every note open & close** (`DesktopNavDisplay.kt`): unlike Android (`EnterTransition.None` for detail panes), Desktop ran `fadeIn(tween(120)) togetherWith fadeOut(tween(120))` on every editor open/close — rendering both the 1,000-note overview and the 2-pane `ListDetailScene` simultaneously for 120 ms — and rebuilt `entryProvider` + resolved 6 Koin singletons un-remembered on every recomposition.
+2. **Two-pass empty-mount + async Room round-trip on every note open**:
+   - After Bottleneck #1 switched overview queries to `BaseNoteOverview`, clicking any note stopped priming `Cache.putPending`, forcing both Android (`EditNoteViewModel` / `EditListViewModel`) and Desktop (`EditNoteRoute` / `EditListRoute`) to mount an empty loading frame before hopping to `Dispatchers.IO` and re-querying Room.
+   - Yet `BaseNoteOverview.hasMoreBody == false` guarantees the overview row is 100% canonical (all short/medium notes, media notes <= 1,200 chars, and 100% of checklists including 80-item lists), while truncated 20 KB notes (`hasMoreBody == true`) can be prefetched on `Dispatchers.IO` the instant the card is tapped (overlapping the `0.4–1.6 ms` SQLite read with Navigation 3 frame scheduling).
+3. **Main-thread load preparation & redundant ViewModel/UI work**:
+   - `NoteModel.setState` ran `deepCopy()`, `toAnnotatedString(spans)`, and `items.init()` on the main thread instead of `Dispatchers.IO`.
+   - `EditNoteViewModel.init` / `EditListViewModel.init` emitted a redundant `buildUiState(loading = true)` on cold init; `EditListViewModel.buildUiState` re-cloned & re-split all 80 checklist items on every non-item `combine` emission.
+   - `EditScreenScaffold.android.kt` made redundant `setLightStatusAndNavBar` WindowManager Binder IPC calls even when `isLightBackground == defaultLightSystemBars`.
+   - `EditListScreen.kt` called `stringResource(...)` 3× inside every composed `ChecklistItemRow` instead of hoisting once outside `LazyColumn`.
+
+**Changes Made:**
+1. **Safe Canonical Cache + IO Prefetch** (`BaseNoteOverview.kt`, `Cache.kt`, `NotesGridScreen.kt`, `NotallyApp.kt`, `DesktopNavDisplay.kt`):
+   - Added `BaseNoteOverview.toCanonicalBaseNoteOrNull()` (returns `previewBaseNote` only when `!hasMoreBody`, never truncated notes).
+   - Extended `Cache` with `prefetch(id, scope, loader)`, `hasPendingOrInFlight(id)`, non-blocking `consumePending(id)` (harvesting completed prefetches synchronously), `awaitPending(id)` (joining in-flight loads without duplicate queries), and `clearPending(id)`.
+   - `NotesGridScreen` primes `Cache.putPending(canonical)` for non-truncated notes on click; `NotallyApp` and `DesktopNavDisplay` kick off `Cache.prefetch` for truncated long notes before `navigator.navigate(...)`.
+2. **Frame-1 Mount & Off-Main Prep** (`NoteModel.kt`, `EditNoteViewModel.kt`, `EditListViewModel.kt`, `EditNoteRoute.kt`, `EditListRoute.kt`):
+   - Desktop `EditNoteRoute` & `EditListRoute` consume `Cache.consumePending(noteId)` synchronously on frame 1 and fall back to `Cache.awaitPending(noteId) ?: noteDao.get(noteId)` with `toAnnotatedString` / item prep on `Dispatchers.IO`.
+   - Android `NoteModel.setState` runs `Cache.awaitPending` + `deepCopy()` + `toAnnotatedString` + `items.init()` on `Dispatchers.IO`; `EditListViewModel` caches split `(activeItems, checkedItems)` by `(itemsVersion, listItemSort)`; both ViewModels skip redundant cold `loading = true` emissions.
+3. **Navigation, Scaffold & Checklist Chrome** (`DesktopNavDisplay.kt`, `NotallyApp.kt`, `EditScreenScaffold.android.kt`, `EditListScreen.kt`):
+   - Matched Desktop `NavDisplay` transitions to Android (`EnterTransition.None` for detail/editor open & close; 100 ms fade only between top-level destinations), remembered `entryProvider` and Koin singletons.
+   - Memoized `displayConfig` in `NotallyApp.kt`, skipped no-op `setLightStatusAndNavBar` IPC calls, and hoisted `stringResource` lookups outside `EditListScreen`'s `LazyColumn`.
+
+**Measured Before / After (1,000 Notes, `P50`, `N=3`):**
+
+| Metric | Desktop Post-B2 -> Post-B3 (Delta) | Android Debug Post-B2 -> Post-B3 (Delta) |
+|---|---|---|
+| **`short_note__open_to_visible`** | `222.2 ms` (`WARN`) -> **`145.0 ms`** (`PASS`, **`-34.8%`**) | `445.3 ms` -> **`366.1 ms`** (**`-17.8%`**) |
+| **`short_note__open_to_editable`** | `276.4 ms` -> **`203.7 ms`** (`PASS`, **`-26.3%`**) | `828.9 ms` -> **`735.4 ms`** (**`-11.3%`**) |
+| **`short_note__exit_to_overview`** | `248.0 ms` -> **`156.0 ms`** (`PASS`, **`-37.1%`**) | `498.8 ms` -> `498.4 ms` |
+| **`long_note_20kb__open_to_visible`** | `271.8 ms` -> **`186.7 ms`** (`PASS`, **`-31.3%`**) | `446.1 ms` (`WARN`) -> **`387.9 ms`** (`PASS`, **`-13.0%`**) |
+| **`long_note_20kb__open_to_editable`** | `501.4 ms` (`WARN`) -> **`438.1 ms`** (`PASS`, **`-12.6%`**) | `971.0 ms` -> **`906.9 ms`** (**`-6.6%`**) |
+| **`long_note_20kb__exit_to_overview`** | `259.0 ms` -> **`165.8 ms`** (`PASS`, **`-36.0%`**) | `482.5 ms` -> `482.0 ms` (`PASS`) |
+| **`media_note_6img_4files__open_to_visible`** | `299.9 ms` -> **`204.0 ms`** (`PASS`, **`-32.0%`**) | `401.7 ms` (`WARN`) -> **`368.4 ms`** (`PASS`, **`-8.3%`**) |
+| **`media_note_6img_4files__open_to_editable`** | `605.3 ms` (`WARN`) -> **`506.8 ms`** (`PASS`, **`-16.3%`**) | `886.2 ms` (`WARN`) -> **`835.5 ms`** (`PASS`, **`-5.7%`**) |
+| **`media_note_6img_4files__exit_to_overview`** | `282.2 ms` -> **`156.4 ms`** (`PASS`, **`-44.6%`**) | `449.9 ms` -> `466.4 ms` (`PASS`) |
+| **`large_list_80items__open_to_visible`** | `236.1 ms` -> **`180.7 ms`** (`PASS`, **`-23.4%`**) | `516.8 ms` -> **`484.0 ms`** (**`-6.3%`**) |
+| **`large_list_80items__open_to_editable`** | `320.7 ms` -> **`271.9 ms`** (`PASS`, **`-15.2%`**) | `870.2 ms` -> `899.5 ms` |
+| **`large_list_80items__exit_to_overview`** | `234.5 ms` -> **`158.7 ms`** (`PASS`, **`-32.3%`**) | `450.2 ms` -> `449.2 ms` (`PASS`) |
+| **`WARN` count** | `5` -> **`3`** (**12/12 open/editable/exit `PASS`**) | `13` -> **`10`** (3 more metrics flipped to `PASS`) |
+
+**Next Bottleneck to Tackle:** Bottleneck #4 (`BaseNoteCard` overview scroll jank: `87.5%` janky frames, `P50 = 150.0 ms` on Android debug).

@@ -645,7 +645,8 @@ class EditNoteViewModel(
         initJob = viewModelScope.launch {
             val restoredId =
                 key.noteId?.takeIf { it > 0L } ?: savedStateHandle.get<Long>(KEY_NOTE_ID) ?: 0L
-            if (isInitialized) {
+            val wasInitialized = isInitialized
+            if (wasInitialized) {
                 if (restoredId == 0L || restoredId == id) {
                     return@launch
                 }
@@ -656,10 +657,12 @@ class EditNoteViewModel(
                 }
             }
             isInitialized = true
-            val loadingVersion = ++syncVersion
-            _isLoading.value = true
-            _syncVersion.value = loadingVersion
-            _uiState.value = buildUiState(loading = true)
+            if (wasInitialized || !_isLoading.value) {
+                val loadingVersion = ++syncVersion
+                _isLoading.value = true
+                _syncVersion.value = loadingVersion
+                _uiState.value = buildUiState(loading = true)
+            }
             ++syncVersion
             type = Type.NOTE
             changeHistory.reset()

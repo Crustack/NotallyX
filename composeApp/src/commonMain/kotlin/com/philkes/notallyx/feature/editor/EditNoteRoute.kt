@@ -19,6 +19,7 @@ import androidx.navigation3.runtime.result.ResultEventBus
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.cant_open_link
 import com.philkes.notallyx.copied_to_clipboard
+import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.common.result.FileError
 import com.philkes.notallyx.core.platform.FileStorage
 import com.philkes.notallyx.core.platform.PathProvider
@@ -46,7 +47,6 @@ import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.FileType
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.NoteViewMode
-import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.extensions.createNoteUrl
 import com.philkes.notallyx.data.model.extensions.getNoteIdFromUrl
@@ -125,19 +125,48 @@ fun EditNoteRoute(
     resultEventBus: ResultEventBus? = null,
 ) {
     val scope = rememberCoroutineScope()
-    var existingNote by remember(noteId) { mutableStateOf<BaseNote?>(null) }
-    var isLoaded by remember(noteId) { mutableStateOf(noteId <= 0L) }
-    var title by remember(noteId) { mutableStateOf("") }
-    val bodyValueState = remember(noteId) { mutableStateOf(TextFieldValue("")) }
+    val initialCachedNote =
+        remember(noteId) { if (noteId > 0L) Cache.consumePending(noteId) else null }
+    var existingNote by remember(noteId) { mutableStateOf(initialCachedNote) }
+    var isLoaded by remember(noteId) { mutableStateOf(noteId <= 0L || initialCachedNote != null) }
+    var title by remember(noteId) { mutableStateOf(initialCachedNote?.title ?: "") }
+    val bodyValueState =
+        remember(noteId) {
+            mutableStateOf(
+                if (initialCachedNote != null) {
+                    TextFieldValue(
+                        initialCachedNote.body.toAnnotatedString(initialCachedNote.spans)
+                    )
+                } else {
+                    TextFieldValue("")
+                }
+            )
+        }
     var bodyValue by bodyValueState
-    var color by remember(noteId) { mutableStateOf(userPreferences.defaultNoteColor) }
-    var pinned by remember(noteId) { mutableStateOf(false) }
-    var viewMode by remember(noteId) { mutableStateOf(NoteViewMode.EDIT) }
-    var labels by remember(noteId) { mutableStateOf(emptyList<String>()) }
-    var images by remember(noteId) { mutableStateOf(emptyList<FileAttachment>()) }
-    var files by remember(noteId) { mutableStateOf(emptyList<FileAttachment>()) }
-    var audios by remember(noteId) { mutableStateOf(emptyList<Audio>()) }
-    var reminders by remember(noteId) { mutableStateOf(emptyList<Reminder>()) }
+    var color by
+        remember(noteId) {
+            mutableStateOf(initialCachedNote?.color ?: userPreferences.defaultNoteColor)
+        }
+    var pinned by remember(noteId) { mutableStateOf(initialCachedNote?.pinned ?: false) }
+    var viewMode by
+        remember(noteId) {
+            mutableStateOf(
+                if (initialCachedNote != null) {
+                    EditorRouteHelpers.resolveInitialViewMode(
+                        initialCachedNote,
+                        userPreferences.defaultListNoteViewMode,
+                    )
+                } else {
+                    NoteViewMode.EDIT
+                }
+            )
+        }
+    var labels by remember(noteId) { mutableStateOf(initialCachedNote?.labels ?: emptyList()) }
+    var images by remember(noteId) { mutableStateOf(initialCachedNote?.images ?: emptyList()) }
+    var files by remember(noteId) { mutableStateOf(initialCachedNote?.files ?: emptyList()) }
+    var audios by remember(noteId) { mutableStateOf(initialCachedNote?.audios ?: emptyList()) }
+    var reminders by
+        remember(noteId) { mutableStateOf(initialCachedNote?.reminders ?: emptyList()) }
     var isFormattingMenuVisible by
         remember(noteId) { mutableStateOf(PlatformLayoutConfig.useCompactDesktopControls) }
     var activeDialog by remember(noteId) { mutableStateOf<EditorDialogState?>(null) }
@@ -234,12 +263,17 @@ fun EditNoteRoute(
     }
 
     LaunchedEffect(noteId) {
-        if (noteId > 0L) {
-            val note = withContext(Dispatchers.IO) { noteDao.get(noteId) }
-            if (note != null) {
+        if (noteId > 0L && initialCachedNote == null) {
+            val loaded =
+                withContext(Dispatchers.IO) {
+                    val note = Cache.awaitPending(noteId) ?: noteDao.get(noteId)
+                    note?.let { it to TextFieldValue(it.body.toAnnotatedString(it.spans)) }
+                }
+            if (loaded != null) {
+                val (note, loadedBody) = loaded
                 existingNote = note
                 title = note.title
-                bodyValue = TextFieldValue(note.body.toAnnotatedString(note.spans))
+                bodyValue = loadedBody
                 color = note.color
                 pinned = note.pinned
                 viewMode =

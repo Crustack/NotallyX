@@ -199,6 +199,7 @@ class EditListViewModel(
                         buildUiState(
                             noteId = core.noteId,
                             title = core.title,
+                            itemsVersion = core.itemsVersion,
                             labels = core.labels,
                             color = core.color,
                             pinned = core.pinned,
@@ -227,9 +228,43 @@ class EditListViewModel(
         }
     }
 
+    private var cachedSplitItemsVersion: Int = -1
+    private var cachedSplitSort: ListItemSort? = null
+    private var cachedSplitLists: Pair<List<ListItem>, List<ListItem>> =
+        Pair(emptyList(), emptyList())
+
+    private fun getOrComputeSplitItems(
+        itemsVersion: Int,
+        listItemSort: ListItemSort,
+    ): Pair<List<ListItem>, List<ListItem>> {
+        if (cachedSplitItemsVersion == itemsVersion && cachedSplitSort == listItemSort) {
+            return cachedSplitLists
+        }
+        val clonedItems = items.cloneList()
+        val split =
+            when (listItemSort) {
+                ListItemSort.NO_AUTO_SORT -> {
+                    Pair(clonedItems, emptyList())
+                }
+                ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP -> {
+                    val (checked, active) = clonedItems.splitByChecked()
+                    Pair(active, checked.sortedByDescending { it.checkedTimestamp ?: 0L })
+                }
+                else -> {
+                    val (checked, active) = clonedItems.splitByChecked()
+                    Pair(active, checked)
+                }
+            }
+        cachedSplitItemsVersion = itemsVersion
+        cachedSplitSort = listItemSort
+        cachedSplitLists = split
+        return split
+    }
+
     private fun buildUiState(
         noteId: Long = _noteId.value,
         title: String = _title.value,
+        itemsVersion: Int = _itemsVersion.value,
         labels: List<String> = _labels.value,
         color: ColorString = _color.value,
         pinned: Boolean = _pinned.value,
@@ -250,21 +285,7 @@ class EditListViewModel(
         loading: Boolean = _isLoading.value,
     ): EditListUiState {
         val listItemSort = preferences.listItemSorting.value
-        val clonedItems = items.cloneList()
-        val (activeItemsList, checkedItemsList) =
-            when (listItemSort) {
-                ListItemSort.NO_AUTO_SORT -> {
-                    Pair(clonedItems, emptyList())
-                }
-                ListItemSort.AUTO_SORT_BY_CHECKED_TIMESTAMP -> {
-                    val (checked, active) = clonedItems.splitByChecked()
-                    Pair(active, checked.sortedByDescending { it.checkedTimestamp ?: 0L })
-                }
-                else -> {
-                    val (checked, active) = clonedItems.splitByChecked()
-                    Pair(active, checked)
-                }
-            }
+        val (activeItemsList, checkedItemsList) = getOrComputeSplitItems(itemsVersion, listItemSort)
 
         val prefs =
             EditNotePreferences(
@@ -625,7 +646,8 @@ class EditListViewModel(
         initJob = viewModelScope.launch {
             val restoredId =
                 key.noteId?.takeIf { it > 0L } ?: savedStateHandle.get<Long>(KEY_NOTE_ID) ?: 0L
-            if (isInitialized) {
+            val wasInitialized = isInitialized
+            if (wasInitialized) {
                 if (restoredId == 0L || restoredId == id) {
                     return@launch
                 }
@@ -635,10 +657,12 @@ class EditListViewModel(
                 }
             }
             isInitialized = true
-            val loadingVersion = ++syncVersion
-            _isLoading.value = true
-            _syncVersion.value = loadingVersion
-            _uiState.value = buildUiState(loading = true)
+            if (wasInitialized || !_isLoading.value) {
+                val loadingVersion = ++syncVersion
+                _isLoading.value = true
+                _syncVersion.value = loadingVersion
+                _uiState.value = buildUiState(loading = true)
+            }
             ++syncVersion
             type = Type.LIST
             changeHistory.reset()
