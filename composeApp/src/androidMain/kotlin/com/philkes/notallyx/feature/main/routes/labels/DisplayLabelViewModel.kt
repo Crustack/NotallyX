@@ -7,7 +7,7 @@ import com.philkes.notallyx.core.common.extensions.ActionMode
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.ui.components.toDisplayConfig
-import com.philkes.notallyx.core.ui.extensions.createItemsFromNotes
+import com.philkes.notallyx.core.ui.extensions.createItemsFromOverviews
 import com.philkes.notallyx.data.model.Item
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -39,24 +40,24 @@ class DisplayLabelViewModel(
     val sideEffects: Flow<DisplayLabelSideEffect> = _sideEffects.receiveAsFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val notesByLabelFlow: Flow<List<Item>> =
-        combine(
-                databaseStateFlow,
-                preferences.userPreferencesFlow,
-                _label,
-            ) { database, userPrefs, label ->
-                Triple(database, userPrefs, label)
-            }
-            .flatMapLatest { (database, userPrefs, label) ->
+    private val rawNotesByLabelFlow =
+        combine(databaseStateFlow, _label) { database, label -> Pair(database, label) }
+            .flatMapLatest { (database, label) ->
                 if (label.isEmpty()) {
                     flowOf(emptyList())
                 } else {
-                    database
-                        ?.getBaseNoteDao()
-                        ?.getByLabel(label)
-                        ?.map { list -> app.createItemsFromNotes(list, userPrefs.notesSorting) }
-                        ?.catch { emit(emptyList()) } ?: flowOf(emptyList())
+                    database?.getBaseNoteDao()?.getOverviewByLabel(label)?.catch {
+                        emit(emptyList())
+                    } ?: flowOf(emptyList())
                 }
+            }
+
+    private val sortingFlow =
+        preferences.userPreferencesFlow.map { it.notesSorting }.distinctUntilChanged()
+
+    val notesByLabelFlow: Flow<List<Item>> =
+        combine(rawNotesByLabelFlow, sortingFlow) { list, notesSorting ->
+                app.createItemsFromOverviews(list, notesSorting)
             }
             .onStart { emit(emptyList()) }
             .flowOn(Dispatchers.IO)

@@ -406,4 +406,56 @@ class BaseNoteDaoCommonTest {
         assertNull(labelDao.getMaxOrder())
         assertFalse(labelDao.exists("Bravo"))
     }
+
+    @Test
+    fun getOverviewByFolder_truncatesLongBodyAndClampsSpansWhilePreservingFullDbRow() = runTest {
+        val longBody = "A".repeat(2_500)
+        val spans =
+            listOf(
+                SpanRepresentation(start = 0, end = 20, bold = true),
+                SpanRepresentation(start = 1_190, end = 1_250, italic = true),
+                SpanRepresentation(start = 1_500, end = 1_600, monospace = true),
+            )
+        val id =
+            baseNoteDao.insert(
+                note(
+                    title = "Long Overview Note",
+                    body = longBody,
+                    spans = spans,
+                    labels = listOf("Work", "Urgent"),
+                )
+            )
+        baseNoteDao.insert(
+            note(title = "Unlabeled Note", body = "Short body", labels = emptyList())
+        )
+
+        val overviews = baseNoteDao.getOverviewByFolder(Folder.NOTES).first()
+        assertEquals(2, overviews.size)
+
+        val longOverview = overviews.first { it.id == id }
+        assertTrue(longOverview.hasMoreBody)
+        assertEquals(1_200, longOverview.bodyPreview.length)
+        assertEquals(listOf("Work", "Urgent"), longOverview.labels)
+
+        val preview = longOverview.previewBaseNote
+        assertEquals(1_200, preview.body.length)
+        assertEquals(2, preview.spans.size)
+        assertEquals(SpanRepresentation(start = 0, end = 20, bold = true), preview.spans[0])
+        assertEquals(
+            SpanRepresentation(start = 1_190, end = 1_200, italic = true),
+            preview.spans[1],
+        )
+
+        // Verify canonical full note in Room is completely untouched
+        val full = baseNoteDao.get(id)!!
+        assertEquals(2_500, full.body.length)
+        assertEquals(3, full.spans.size)
+
+        // Verify unlabeled and label overview queries
+        val unlabeled = baseNoteDao.getOverviewWithoutLabel(Folder.NOTES).first()
+        assertEquals(listOf("Unlabeled Note"), unlabeled.map { it.title })
+
+        val labeled = baseNoteDao.getOverviewByLabel("Work").first()
+        assertEquals(listOf("Long Overview Note"), labeled.map { it.title })
+    }
 }

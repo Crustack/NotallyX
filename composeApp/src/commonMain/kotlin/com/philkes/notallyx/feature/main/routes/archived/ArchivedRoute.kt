@@ -74,7 +74,7 @@ fun ArchivedRoute(
 ) {
     val scope = rememberCoroutineScope()
     val notes by
-        remember(noteDao) { noteDao.getByFolder(Folder.ARCHIVED) }
+        remember(noteDao) { noteDao.getOverviewByFolder(Folder.ARCHIVED) }
             .collectAsState(initial = emptyList())
     var localIsGrid by remember(isGrid) { mutableStateOf(isGrid) }
     var selection by remember { mutableStateOf(DesktopSelectionState()) }

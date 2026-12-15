@@ -11,6 +11,7 @@ import com.philkes.notallyx.core.common.extensions.charLimit
 import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.BaseNoteOverview
 import com.philkes.notallyx.data.model.FileAttachment
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.LabelsInBaseNote
@@ -74,6 +75,28 @@ interface BaseNoteDao {
 
     @Query("SELECT * FROM BaseNote WHERE folder = :folder ORDER BY pinned DESC, timestamp DESC")
     fun getByFolder(folder: Folder): Flow<List<BaseNote>>
+
+    @Query(
+        """
+        SELECT
+            id, type, folder, color, title, pinned, timestamp, modifiedTimestamp,
+            labels AS labelsJson,
+            CASE WHEN length(body) > 1200 THEN substr(body, 1, 1200) ELSE body END AS bodyPreview,
+            length(body) > 1200 AS hasMoreBody,
+            spans AS spansJson,
+            items AS itemsJson,
+            images AS imagesJson,
+            files AS filesJson,
+            audios AS audiosJson,
+            reminders AS remindersJson,
+            viewMode,
+            isPinnedToStatus
+        FROM BaseNote
+        WHERE folder = :folder
+        ORDER BY pinned DESC, timestamp DESC
+        """
+    )
+    fun getOverviewByFolder(folder: Folder): Flow<List<BaseNoteOverview>>
 
     @Query("SELECT * FROM BaseNote WHERE folder = 'NOTES' ORDER BY pinned DESC, timestamp DESC")
     suspend fun getAllNotes(): List<BaseNote>
@@ -245,6 +268,55 @@ interface BaseNoteDao {
         "SELECT * FROM BaseNote WHERE folder = :folder AND labels == '[]' ORDER BY pinned DESC, timestamp DESC"
     )
     fun getWithoutLabel(folder: Folder): Flow<List<BaseNote>>
+
+    @Query(
+        """
+        SELECT
+            id, type, folder, color, title, pinned, timestamp, modifiedTimestamp,
+            labels AS labelsJson,
+            CASE WHEN length(body) > 1200 THEN substr(body, 1, 1200) ELSE body END AS bodyPreview,
+            length(body) > 1200 AS hasMoreBody,
+            spans AS spansJson,
+            items AS itemsJson,
+            images AS imagesJson,
+            files AS filesJson,
+            audios AS audiosJson,
+            reminders AS remindersJson,
+            viewMode,
+            isPinnedToStatus
+        FROM BaseNote
+        WHERE folder = :folder AND labels == '[]'
+        ORDER BY pinned DESC, timestamp DESC
+        """
+    )
+    fun getOverviewWithoutLabel(folder: Folder): Flow<List<BaseNoteOverview>>
+
+    fun getOverviewByLabel(label: String): Flow<List<BaseNoteOverview>> {
+        val result = getOverviewByLabel(label, setOf(Folder.NOTES, Folder.ARCHIVED))
+        return result.map { list -> list.filter { overview -> overview.labels.contains(label) } }
+    }
+
+    @Query(
+        """
+        SELECT
+            id, type, folder, color, title, pinned, timestamp, modifiedTimestamp,
+            labels AS labelsJson,
+            CASE WHEN length(body) > 1200 THEN substr(body, 1, 1200) ELSE body END AS bodyPreview,
+            length(body) > 1200 AS hasMoreBody,
+            spans AS spansJson,
+            items AS itemsJson,
+            images AS imagesJson,
+            files AS filesJson,
+            audios AS audiosJson,
+            reminders AS remindersJson,
+            viewMode,
+            isPinnedToStatus
+        FROM BaseNote
+        WHERE folder IN (:folders) AND labels LIKE '%' || :label || '%'
+        ORDER BY folder DESC, pinned DESC, timestamp DESC
+        """
+    )
+    fun getOverviewByLabel(label: String, folders: Collection<Folder>): Flow<List<BaseNoteOverview>>
 
     suspend fun getListByLabel(label: String): List<BaseNote> {
         val result = getListByLabelImpl(label)

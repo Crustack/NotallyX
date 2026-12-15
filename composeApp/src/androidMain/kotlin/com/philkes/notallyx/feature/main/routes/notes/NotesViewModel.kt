@@ -7,7 +7,7 @@ import com.philkes.notallyx.core.common.extensions.ActionMode
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.ui.components.toDisplayConfig
-import com.philkes.notallyx.core.ui.extensions.createItemsFromNotes
+import com.philkes.notallyx.core.ui.extensions.createItemsFromOverviews
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Item
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -37,24 +38,25 @@ class NotesViewModel(
     val sideEffects: Flow<NotesSideEffect> = _sideEffects.receiveAsFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    private val rawNotesFlow = databaseStateFlow.flatMapLatest { database ->
+        database?.getBaseNoteDao()?.getOverviewByFolder(Folder.NOTES)?.catch { emit(emptyList()) }
+            ?: flowOf(emptyList())
+    }
+
+    private val listPreferencesFlow =
+        preferences.userPreferencesFlow
+            .map { Pair(it.labelsHidden, it.notesSorting) }
+            .distinctUntilChanged()
+
     val baseNotesFlow: Flow<List<Item>> =
-        combine(
-                databaseStateFlow,
-                preferences.userPreferencesFlow,
-            ) { database, userPrefs ->
-                Pair(database, userPrefs)
-            }
-            .flatMapLatest { (database, userPrefs) ->
-                database
-                    ?.getBaseNoteDao()
-                    ?.getByFolder(Folder.NOTES)
-                    ?.map { list ->
-                        val filtered = list.filter { baseNote ->
-                            baseNote.labels.none { userPrefs.labelsHidden.contains(it) }
+        combine(rawNotesFlow, listPreferencesFlow) { list, (labelsHidden, notesSorting) ->
+                val filtered =
+                    if (labelsHidden.isEmpty()) list
+                    else
+                        list.filter { overview ->
+                            overview.labels.none { labelsHidden.contains(it) }
                         }
-                        app.createItemsFromNotes(filtered, userPrefs.notesSorting)
-                    }
-                    ?.catch { emit(emptyList()) } ?: flowOf(emptyList())
+                app.createItemsFromOverviews(filtered, notesSorting)
             }
             .onStart { emit(emptyList()) }
             .flowOn(Dispatchers.IO)

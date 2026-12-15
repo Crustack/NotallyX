@@ -59,7 +59,9 @@ import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.BaseNoteOverview
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.data.model.Item
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.duplicate
@@ -73,6 +75,7 @@ import com.philkes.notallyx.feature.main.routes.NotesGridScreen
 import com.philkes.notallyx.feature.main.routes.OverviewCommand
 import com.philkes.notallyx.feature.main.routes.buildNoteContextMenuItems
 import com.philkes.notallyx.feature.main.routes.buildPinnedAndOthersItems
+import com.philkes.notallyx.feature.main.routes.buildPinnedAndOthersOverviewItems
 import com.philkes.notallyx.feature.main.routes.duplicateNoteToDb
 import com.philkes.notallyx.feature.main.routes.overviewKeyboardShortcuts
 import com.philkes.notallyx.feature.main.routes.rememberNoteContextMenuStrings
@@ -118,30 +121,25 @@ fun NotesRoute(
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val searchFocusRequester = remember { FocusRequester() }
-    val notes by
-        remember(noteDao) { noteDao.getByFolder(Folder.NOTES) }
-            .collectAsState(initial = emptyList())
     var searchQuery by remember { mutableStateOf("") }
+    val overviewNotes by
+        remember(noteDao) { noteDao.getOverviewByFolder(Folder.NOTES) }
+            .collectAsState(initial = emptyList())
+    val searchMatchedNotes by
+        remember(noteDao, searchQuery) {
+                if (searchQuery.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
+                else noteDao.getByKeyword(searchQuery, Folder.NOTES, "")
+            }
+            .collectAsState(initial = emptyList())
     var localIsGrid by remember(isGrid) { mutableStateOf(isGrid) }
     var localNotesSort by remember(notesSort) { mutableStateOf(notesSort) }
     var showSortDialog by remember { mutableStateOf(false) }
     var selection by remember { mutableStateOf(DesktopSelectionState()) }
     var activeDialog by remember { mutableStateOf<EditorDialogState?>(null) }
 
-    val filteredNotes =
-        remember(notes, searchQuery, localNotesSort) {
-            val matching =
-                if (searchQuery.isBlank()) {
-                    notes
-                } else {
-                    notes.filter { note ->
-                        note.title.contains(searchQuery, ignoreCase = true) ||
-                            note.body.contains(searchQuery, ignoreCase = true) ||
-                            note.items.any { it.body.contains(searchQuery, ignoreCase = true) } ||
-                            note.labels.any { it.contains(searchQuery, ignoreCase = true) }
-                    }
-                }
-            val baseComparator: Comparator<BaseNote> =
+    val sortedOverviewNotes =
+        remember(overviewNotes, localNotesSort) {
+            val baseComparator: Comparator<BaseNoteOverview> =
                 when (localNotesSort.sortedBy) {
                     NotesSortBy.CREATION_DATE -> compareBy { it.timestamp }
                     NotesSortBy.MODIFIED_DATE -> compareBy { it.modifiedTimestamp }
@@ -155,18 +153,49 @@ fun NotesRoute(
                     baseComparator
                 }
             val pinnedFirstComparator =
-                compareByDescending<BaseNote> { it.pinned }.then(directionalComparator)
-            matching.sortedWith(pinnedFirstComparator)
+                compareByDescending<BaseNoteOverview> { it.pinned }.then(directionalComparator)
+            overviewNotes.sortedWith(pinnedFirstComparator)
         }
 
-    val orderedIds = remember(filteredNotes) { filteredNotes.map { it.id } }
+    val sortedSearchNotes =
+        remember(searchMatchedNotes, localNotesSort) {
+            if (searchMatchedNotes.isEmpty()) emptyList()
+            else {
+                val baseComparator: Comparator<BaseNote> =
+                    when (localNotesSort.sortedBy) {
+                        NotesSortBy.CREATION_DATE -> compareBy { it.timestamp }
+                        NotesSortBy.MODIFIED_DATE -> compareBy { it.modifiedTimestamp }
+                        NotesSortBy.TITLE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        NotesSortBy.COLOR -> compareBy { it.color }
+                    }
+                val directionalComparator =
+                    if (localNotesSort.sortDirection == SortDirection.DESC) {
+                        baseComparator.reversed()
+                    } else {
+                        baseComparator
+                    }
+                val pinnedFirstComparator =
+                    compareByDescending<BaseNote> { it.pinned }.then(directionalComparator)
+                searchMatchedNotes.sortedWith(pinnedFirstComparator)
+            }
+        }
+
+    val isSearching = searchQuery.isNotBlank()
+    val orderedIds =
+        remember(isSearching, sortedOverviewNotes, sortedSearchNotes) {
+            if (isSearching) sortedSearchNotes.map { it.id } else sortedOverviewNotes.map { it.id }
+        }
     LaunchedEffect(orderedIds) { selection = selection.prune(orderedIds.toSet()) }
 
     val pinnedHeader = stringResource(Res.string.pinned)
     val othersHeader = stringResource(Res.string.others)
-    val displayItems =
-        remember(filteredNotes, pinnedHeader, othersHeader) {
-            buildPinnedAndOthersItems(filteredNotes, pinnedHeader, othersHeader)
+    val displayItems: List<Item> =
+        remember(isSearching, sortedOverviewNotes, sortedSearchNotes, pinnedHeader, othersHeader) {
+            if (isSearching) {
+                buildPinnedAndOthersItems(sortedSearchNotes, pinnedHeader, othersHeader)
+            } else {
+                buildPinnedAndOthersOverviewItems(sortedOverviewNotes, pinnedHeader, othersHeader)
+            }
         }
     val menuStrings = rememberNoteContextMenuStrings()
 
@@ -189,9 +218,14 @@ fun NotesRoute(
     }
 
     val allSelectedPinned =
-        remember(selection.selectedIds, filteredNotes) {
-            selection.isActive &&
-                filteredNotes.filter { it.id in selection.selectedIds }.all { it.pinned }
+        remember(selection.selectedIds, isSearching, sortedOverviewNotes, sortedSearchNotes) {
+            if (!selection.isActive) {
+                false
+            } else if (isSearching) {
+                sortedSearchNotes.filter { it.id in selection.selectedIds }.all { it.pinned }
+            } else {
+                sortedOverviewNotes.filter { it.id in selection.selectedIds }.all { it.pinned }
+            }
         }
 
     Scaffold(
@@ -260,12 +294,11 @@ fun NotesRoute(
                         PlatformTooltip(text = stringResource(Res.string.duplicate)) {
                             IconButton(
                                 onClick = {
-                                    val notesToDuplicate = filteredNotes.filter {
-                                        it.id in selection.selectedIds
-                                    }
+                                    val idsToDuplicate = selection.selectedIds.toLongArray()
                                     selection = selection.clear()
                                     scope.launch(Dispatchers.IO) {
-                                        notesToDuplicate.forEach { duplicateNoteToDb(it, noteDao) }
+                                        val fullNotes = noteDao.getByIds(idsToDuplicate)
+                                        fullNotes.forEach { duplicateNoteToDb(it, noteDao) }
                                     }
                                 },
                                 modifier = Modifier.clickableHoverIcon(),
@@ -489,9 +522,15 @@ fun NotesRoute(
                 searchFocusRequester = searchFocusRequester,
                 onSearchEscape = { focusManager.clearFocus() },
                 onSearchSubmit = {
-                    val first = filteredNotes.firstOrNull()
-                    if (first != null) {
-                        if (first.type == Type.LIST) onOpenList(first.id) else onOpenNote(first.id)
+                    val firstIdAndType =
+                        if (isSearching) {
+                            sortedSearchNotes.firstOrNull()?.let { it.id to it.type }
+                        } else {
+                            sortedOverviewNotes.firstOrNull()?.let { it.id to it.type }
+                        }
+                    if (firstIdAndType != null) {
+                        val (id, type) = firstIdAndType
+                        if (type == Type.LIST) onOpenList(id) else onOpenNote(id)
                     }
                 },
                 selectedNoteIds = selection.selectedIds,

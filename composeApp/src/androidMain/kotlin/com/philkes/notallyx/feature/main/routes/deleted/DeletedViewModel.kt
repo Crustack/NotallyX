@@ -9,7 +9,7 @@ import com.philkes.notallyx.core.database.Converters
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.ui.components.toDisplayConfig
-import com.philkes.notallyx.core.ui.extensions.createItemsFromNotes
+import com.philkes.notallyx.core.ui.extensions.createItemsFromOverviews
 import com.philkes.notallyx.data.model.Attachment
 import com.philkes.notallyx.data.model.Audio
 import com.philkes.notallyx.data.model.FileAttachment
@@ -71,10 +71,11 @@ class DeletedViewModel(
     val deletedNotesFlow: Flow<List<Item>> =
         databaseStateFlow
             .flatMapLatest { database ->
-                database?.getBaseNoteDao()?.getByFolder(Folder.DELETED)?.catch { emit(emptyList()) }
-                    ?: flowOf(emptyList())
+                database?.getBaseNoteDao()?.getOverviewByFolder(Folder.DELETED)?.catch {
+                    emit(emptyList())
+                } ?: flowOf(emptyList())
             }
-            .map { list -> app.createItemsFromNotes(list) }
+            .map { list -> app.createItemsFromOverviews(list) }
             .onStart { emit(emptyList()) }
             .flowOn(Dispatchers.IO)
 

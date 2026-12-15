@@ -216,4 +216,42 @@ class ConvertersTest {
         val jsonArray = Json.parseToJsonElement(json)
         assertTrue(jsonArray.toString().contains("\"dateTime\":1743253506957"))
     }
+
+    @Test
+    fun `empty and blank JSON inputs hit fast-path cleanly for all converters`() {
+        listOf("[]", "", "   ").forEach { input ->
+            assertTrue(Converters.jsonToLabels(input).isEmpty())
+            assertTrue(Converters.jsonToFiles(input).isEmpty())
+            assertTrue(Converters.jsonToAudios(input).isEmpty())
+            assertTrue(Converters.jsonToSpans(input).isEmpty())
+            assertTrue(Converters.jsonToItems(input).isEmpty())
+            assertTrue(Converters.jsonToReminders(input).isEmpty())
+        }
+
+        assertEquals("[]", Converters.labelsToJson(emptyList()))
+        assertEquals("[]", Converters.filesToJson(emptyList()))
+        assertEquals("[]", Converters.audiosToJson(emptyList()))
+        assertEquals("[]", Converters.spansToJson(emptyList()))
+        assertEquals("[]", Converters.itemsToJson(emptyList()))
+        assertEquals("[]", Converters.remindersToJson(emptyList()))
+    }
+
+    @Test
+    fun `streaming decoders handle unknown keys and reject null label elements`() {
+        // Unknown keys in spans/items/files are ignored cleanly
+        val spansWithExtra = """[{"start":1,"end":4,"bold":true,"futureField":"ignored"}]"""
+        assertEquals(
+            listOf(SpanRepresentation(1, 4, bold = true)),
+            Converters.jsonToSpans(spansWithExtra),
+        )
+
+        val itemsWithExtra = """[{"body":"Milk","checked":true,"isChild":false,"extra":123}]"""
+        val parsedItems = Converters.jsonToItems(itemsWithExtra)
+        assertEquals(1, parsedItems.size)
+        assertEquals("Milk", parsedItems[0].body)
+        assertEquals(true, parsedItems[0].checked)
+
+        // Null inside labels array triggers error fallback cleanly
+        assertTrue(Converters.jsonToLabels("""["Work", null]""").isEmpty())
+    }
 }

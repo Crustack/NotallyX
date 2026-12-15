@@ -61,6 +61,7 @@ import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.BaseNoteOverview
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Header
 import com.philkes.notallyx.data.model.Item
@@ -238,6 +239,7 @@ fun NotesGridScreen(
                                     when (item) {
                                         is Header -> "header_${item.label}_$index"
                                         is BaseNote -> item.id
+                                        is BaseNoteOverview -> item.id
                                     }
                                 },
                                 span = { _, item ->
@@ -250,7 +252,8 @@ fun NotesGridScreen(
                                 contentType = { _, item ->
                                     when (item) {
                                         is Header -> "header"
-                                        is BaseNote -> "note"
+                                        is BaseNote,
+                                        is BaseNoteOverview -> "note"
                                     }
                                 },
                             ) { index, item ->
@@ -258,24 +261,30 @@ fun NotesGridScreen(
                                     is Header -> {
                                         SectionHeaderItem(title = item.label)
                                     }
-                                    is BaseNote -> {
-                                        val isSelected = selectedNoteIds.contains(item.id)
+                                    is BaseNote,
+                                    is BaseNoteOverview -> {
+                                        val note =
+                                            when (item) {
+                                                is BaseNote -> item
+                                                is BaseNoteOverview -> item.previewBaseNote
+                                            }
+                                        val isSelected = selectedNoteIds.contains(note.id)
                                         BaseNoteCard(
-                                            baseNote = item,
+                                            baseNote = note,
                                             isGrid = true,
                                             config = displayConfig,
                                             imageRoot = imageRoot,
                                             isSelected = isSelected,
                                             isSelectionMode = isSelectionMode,
-                                            onClick = { onNoteClick(item, index) },
-                                            onLongClick = { onNoteLongClick(item, index, items) },
+                                            onClick = { onNoteClick(note, index) },
+                                            onLongClick = { onNoteLongClick(note, index, items) },
                                             onToggleSelect =
-                                                onNoteToggleSelect?.let { { it(item) } },
-                                            onCtrlClick = onNoteCtrlClick?.let { { it(item) } },
-                                            onShiftClick = onNoteShiftClick?.let { { it(item) } },
+                                                onNoteToggleSelect?.let { { it(note) } },
+                                            onCtrlClick = onNoteCtrlClick?.let { { it(note) } },
+                                            onShiftClick = onNoteShiftClick?.let { { it(note) } },
                                             contextMenuItems =
-                                                noteContextMenuItems?.invoke(item) ?: emptyList(),
-                                            onReminderClick = { onReminderClick(item, index) },
+                                                noteContextMenuItems?.invoke(note) ?: emptyList(),
+                                            onReminderClick = { onReminderClick(note, index) },
                                             modifier = Modifier.testTag(TestTags.NOTE_CARD),
                                         )
                                     }
@@ -310,12 +319,14 @@ fun NotesGridScreen(
                                 when (item) {
                                     is Header -> "header_${item.label}_$index"
                                     is BaseNote -> item.id
+                                    is BaseNoteOverview -> item.id
                                 }
                             },
                             contentType = { _, item ->
                                 when (item) {
                                     is Header -> "header"
-                                    is BaseNote -> "note"
+                                    is BaseNote,
+                                    is BaseNoteOverview -> "note"
                                 }
                             },
                         ) { index, item ->
@@ -330,16 +341,22 @@ fun NotesGridScreen(
                                     is Header -> {
                                         SectionHeaderItem(title = item.label)
                                     }
-                                    is BaseNote -> {
-                                        val isSelected = selectedNoteIds.contains(item.id)
+                                    is BaseNote,
+                                    is BaseNoteOverview -> {
+                                        val note =
+                                            when (item) {
+                                                is BaseNote -> item
+                                                is BaseNoteOverview -> item.previewBaseNote
+                                            }
+                                        val isSelected = selectedNoteIds.contains(note.id)
                                         if (selectedFilterOption != null) {
                                             val now = System.currentTimeMillis()
                                             val nextDate =
-                                                item.reminders
+                                                note.reminders
                                                     .map { it.dateTime }
                                                     .filter { it.time >= now }
                                                     .minOrNull()
-                                                    ?: item.reminders
+                                                    ?: note.reminders
                                                         .map { it.dateTime }
                                                         .maxOrNull()
                                             val nextText =
@@ -353,35 +370,35 @@ fun NotesGridScreen(
                                                 ) ?: ""
                                             ReminderRow(
                                                 title =
-                                                    item.title.ifEmpty {
+                                                    note.title.ifEmpty {
                                                         stringResource(Res.string.note)
                                                     },
                                                 nextNotificationText = nextText,
-                                                remindersCountText = item.reminders.size.toString(),
-                                                onClick = { onReminderClick(item, index) },
-                                                onOpenNote = { onNoteClick(item, index) },
+                                                remindersCountText = note.reminders.size.toString(),
+                                                onClick = { onReminderClick(note, index) },
+                                                onOpenNote = { onNoteClick(note, index) },
                                             )
                                         } else {
                                             BaseNoteCard(
-                                                baseNote = item,
+                                                baseNote = note,
                                                 isGrid = false,
                                                 config = displayConfig,
                                                 imageRoot = imageRoot,
                                                 isSelected = isSelected,
                                                 isSelectionMode = isSelectionMode,
-                                                onClick = { onNoteClick(item, index) },
+                                                onClick = { onNoteClick(note, index) },
                                                 onLongClick = {
-                                                    onNoteLongClick(item, index, items)
+                                                    onNoteLongClick(note, index, items)
                                                 },
                                                 onToggleSelect =
-                                                    onNoteToggleSelect?.let { { it(item) } },
-                                                onCtrlClick = onNoteCtrlClick?.let { { it(item) } },
+                                                    onNoteToggleSelect?.let { { it(note) } },
+                                                onCtrlClick = onNoteCtrlClick?.let { { it(note) } },
                                                 onShiftClick =
-                                                    onNoteShiftClick?.let { { it(item) } },
+                                                    onNoteShiftClick?.let { { it(note) } },
                                                 contextMenuItems =
-                                                    noteContextMenuItems?.invoke(item)
+                                                    noteContextMenuItems?.invoke(note)
                                                         ?: emptyList(),
-                                                onReminderClick = { onReminderClick(item, index) },
+                                                onReminderClick = { onReminderClick(note, index) },
                                                 modifier = Modifier.testTag(TestTags.NOTE_CARD),
                                             )
                                         }

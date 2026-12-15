@@ -7,7 +7,7 @@ import com.philkes.notallyx.core.common.extensions.ActionMode
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.preference.NotesView
 import com.philkes.notallyx.core.ui.components.toDisplayConfig
-import com.philkes.notallyx.core.ui.extensions.createItemsFromNotes
+import com.philkes.notallyx.core.ui.extensions.createItemsFromOverviews
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Item
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -37,19 +38,18 @@ class UnlabeledViewModel(
     val sideEffects: Flow<UnlabeledSideEffect> = _sideEffects.receiveAsFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class)
+    private val rawUnlabeledNotesFlow = databaseStateFlow.flatMapLatest { database ->
+        database?.getBaseNoteDao()?.getOverviewWithoutLabel(Folder.NOTES)?.catch {
+            emit(emptyList())
+        } ?: flowOf(emptyList())
+    }
+
+    private val sortingFlow =
+        preferences.userPreferencesFlow.map { it.notesSorting }.distinctUntilChanged()
+
     val unlabeledNotesFlow: Flow<List<Item>> =
-        combine(
-                databaseStateFlow,
-                preferences.userPreferencesFlow,
-            ) { database, userPrefs ->
-                Pair(database, userPrefs)
-            }
-            .flatMapLatest { (database, userPrefs) ->
-                database
-                    ?.getBaseNoteDao()
-                    ?.getWithoutLabel(Folder.NOTES)
-                    ?.map { list -> app.createItemsFromNotes(list, userPrefs.notesSorting) }
-                    ?.catch { emit(emptyList()) } ?: flowOf(emptyList())
+        combine(rawUnlabeledNotesFlow, sortingFlow) { list, notesSorting ->
+                app.createItemsFromOverviews(list, notesSorting)
             }
             .onStart { emit(emptyList()) }
             .flowOn(Dispatchers.IO)

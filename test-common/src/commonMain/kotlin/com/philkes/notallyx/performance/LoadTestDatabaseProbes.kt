@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 object LoadTestDatabaseProbes {
 
     const val METRIC_DB_OVERVIEW_QUERY = "db_overview_query_active_notes"
+    const val METRIC_DB_FULL_QUERY = "db_full_query_active_notes"
     const val METRIC_DB_GET_LONG_NOTE = "db_get_single_long_note"
     const val METRIC_DB_GET_LARGE_LIST = "db_get_single_large_list"
     const val METRIC_DB_UPDATE_LONG_NOTE = "db_update_single_long_note"
@@ -30,8 +31,13 @@ object LoadTestDatabaseProbes {
         repeat(count) { i ->
             // 1. Exact overview query run on app startup and re-triggered on every note save
             val overviewStart = System.nanoTime()
-            dao.getByFolder(Folder.NOTES).first()
+            dao.getOverviewByFolder(Folder.NOTES).first()
             metrics.record(METRIC_DB_OVERVIEW_QUERY, elapsedMs(overviewStart))
+
+            // 1b. Legacy full SELECT * query for direct comparison
+            val fullStart = System.nanoTime()
+            dao.getByFolder(Folder.NOTES).first()
+            metrics.record(METRIC_DB_FULL_QUERY, elapsedMs(fullStart))
 
             // 2. Single 20KB rich-text note read + JSON span deserialization
             if (longNote != null) {

@@ -35,7 +35,6 @@ import androidx.navigation3.runtime.result.ResultEffect
 import androidx.navigation3.scene.DialogSceneStrategy
 import androidx.navigation3.ui.NavDisplay
 import com.philkes.notallyx.R
-import com.philkes.notallyx.core.common.Cache
 import com.philkes.notallyx.core.common.extensions.shareNote
 import com.philkes.notallyx.core.preference.NotallyXPreferences
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
@@ -447,9 +446,8 @@ fun NotallyApp(
                         }
 
                         override fun onShare() {
-                            if (!notallyRouteModel.actionMode.isEmpty()) {
-                                val baseNote = notallyRouteModel.actionMode.getFirstNote()
-                                activity.shareNote(baseNote)
+                            notallyRouteModel.shareSelectedNote { fullNote ->
+                                activity.shareNote(fullNote)
                             }
                         }
 
@@ -504,7 +502,6 @@ fun NotallyApp(
                             ) {
                                 navigator.currentStack.removeLastOrNull()
                             }
-                            Cache.putPending(note)
                             navigator.navigate(targetKey)
                         }
                     }

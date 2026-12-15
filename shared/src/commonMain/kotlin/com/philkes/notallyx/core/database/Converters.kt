@@ -8,7 +8,6 @@ import com.philkes.notallyx.data.model.Reminder
 import com.philkes.notallyx.data.model.Repetition
 import com.philkes.notallyx.data.model.RepetitionTimeUnit
 import com.philkes.notallyx.data.model.SpanRepresentation
-import java.util.Calendar
 import java.util.Date
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -30,26 +29,30 @@ class ConverterException(message: String, cause: Throwable) : RuntimeException(m
 object Converters {
 
     @ColumnTypeConverter
-    fun labelsToJson(labels: List<String>): String =
-        try {
-            buildJsonArray { labels.forEach { add(JsonPrimitive(it)) } }.toString()
+    fun labelsToJson(labels: List<String>): String {
+        if (labels.isEmpty()) return "[]"
+        return try {
+            ConverterStreamingCodec.encodeLabels(labels)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert Labels to JSON", e)
             )
             "[]"
         }
+    }
 
     @ColumnTypeConverter
-    fun jsonToLabels(json: String): List<String> =
-        try {
-            jsonToLabels(Json.parseToJsonElement(json).jsonArray)
+    fun jsonToLabels(json: String): List<String> {
+        if (json == "[]" || json.isBlank()) return emptyList()
+        return try {
+            ConverterStreamingCodec.decodeLabels(json)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert JSON to Labels", e)
             )
             emptyList()
         }
+    }
 
     fun jsonToLabels(jsonArray: JsonArray): List<String> = jsonArray.map { element ->
         val primitive = element.jsonPrimitive
@@ -58,37 +61,34 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun filesToJson(files: List<FileAttachment>): String =
-        try {
-            buildJsonArray {
-                files.forEach { file ->
-                    add(
-                        buildJsonObject {
-                            put("localName", file.localName)
-                            put("originalName", file.originalName)
-                            put("mimeType", file.mimeType)
-                        }
-                    )
-                }
-            }
-                .toString()
+    fun filesToJson(files: List<FileAttachment>): String {
+        if (files.isEmpty()) return "[]"
+        return try {
+            ConverterStreamingCodec.encodeFiles(files)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert Files attachments to JSON", e)
             )
             "[]"
         }
+    }
 
     @ColumnTypeConverter
-    fun jsonToFiles(json: String): List<FileAttachment> =
-        try {
-            jsonToFiles(Json.parseToJsonElement(json).jsonArray)
-        } catch (e: Exception) {
-            ConverterErrorReporter.reportError(
-                ConverterException("Failed to convert JSON to Files attachments", e)
-            )
-            emptyList()
+    fun jsonToFiles(json: String): List<FileAttachment> {
+        if (json == "[]" || json.isBlank()) return emptyList()
+        return try {
+            ConverterStreamingCodec.decodeFiles(json)
+        } catch (_: Exception) {
+            try {
+                jsonToFiles(Json.parseToJsonElement(json).jsonArray)
+            } catch (e: Exception) {
+                ConverterErrorReporter.reportError(
+                    ConverterException("Failed to convert JSON to Files attachments", e)
+                )
+                emptyList()
+            }
         }
+    }
 
     fun jsonToFiles(jsonArray: JsonArray): List<FileAttachment> = jsonArray.map { element ->
         val jsonObject = element.jsonObject
@@ -99,39 +99,36 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun audiosToJson(audios: List<Audio>): String =
-        try {
-            buildJsonArray {
-                audios.forEach { audio ->
-                    add(
-                        buildJsonObject {
-                            put("name", audio.name)
-                            audio.duration?.let { put("duration", it) }
-                            put("timestamp", audio.timestamp)
-                        }
-                    )
-                }
-            }
-                .toString()
+    fun audiosToJson(audios: List<Audio>): String {
+        if (audios.isEmpty()) return "[]"
+        return try {
+            ConverterStreamingCodec.encodeAudios(audios)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert Audios attachments to JSON", e)
             )
             "[]"
         }
+    }
 
     @ColumnTypeConverter
-    fun jsonToAudios(json: String): List<Audio> =
-        try {
-            jsonToAudios(Json.parseToJsonElement(json).jsonArray)
-        } catch (e: Exception) {
-            ConverterErrorReporter.reportError(
-                ConverterException("Failed to convert JSON to Audios attachments", e)
-            )
-            emptyList()
+    fun jsonToAudios(json: String): List<Audio> {
+        if (json == "[]" || json.isBlank()) return emptyList()
+        return try {
+            ConverterStreamingCodec.decodeAudios(json)
+        } catch (_: Exception) {
+            try {
+                jsonToAudios(Json.parseToJsonElement(json).jsonArray)
+            } catch (e: Exception) {
+                ConverterErrorReporter.reportError(
+                    ConverterException("Failed to convert JSON to Audios attachments", e)
+                )
+                emptyList()
+            }
         }
+    }
 
-    fun jsonToAudios(json: JsonArray): List<Audio> = json.map { element ->
+    fun jsonToAudios(jsonArray: JsonArray): List<Audio> = jsonArray.map { element ->
         val jsonObject = element.jsonObject
         val name = jsonObject.getRequiredString("name")
         val duration = jsonObject.getSafeLong("duration")
@@ -140,15 +137,21 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun jsonToSpans(json: String): List<SpanRepresentation> =
-        try {
-            jsonToSpans(Json.parseToJsonElement(json).jsonArray)
-        } catch (e: Exception) {
-            ConverterErrorReporter.reportError(
-                ConverterException("Failed to convert JSON to Spans", e)
-            )
-            emptyList()
+    fun jsonToSpans(json: String): List<SpanRepresentation> {
+        if (json == "[]" || json.isBlank()) return emptyList()
+        return try {
+            ConverterStreamingCodec.decodeSpans(json)
+        } catch (_: Exception) {
+            try {
+                jsonToSpans(Json.parseToJsonElement(json).jsonArray)
+            } catch (e: Exception) {
+                ConverterErrorReporter.reportError(
+                    ConverterException("Failed to convert JSON to Spans", e)
+                )
+                emptyList()
+            }
         }
+    }
 
     fun jsonToSpans(jsonArray: JsonArray): List<SpanRepresentation> =
         jsonArray.mapNotNull { element ->
@@ -178,15 +181,17 @@ object Converters {
         }
 
     @ColumnTypeConverter
-    fun spansToJson(list: List<SpanRepresentation>): String =
-        try {
-            spansToJSONArray(list).toString()
+    fun spansToJson(list: List<SpanRepresentation>): String {
+        if (list.isEmpty()) return "[]"
+        return try {
+            ConverterStreamingCodec.encodeSpans(list)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert Spans to JSON", e)
             )
             "[]"
         }
+    }
 
     fun spansToJSONArray(list: List<SpanRepresentation>): JsonArray = buildJsonArray {
         list.forEach { representation ->
@@ -206,17 +211,23 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun jsonToItems(json: String): List<ListItem> =
-        try {
-            jsonToItems(Json.parseToJsonElement(json).jsonArray)
-        } catch (e: Exception) {
-            ConverterErrorReporter.reportError(
-                ConverterException("Failed to convert JSON to List Items", e)
-            )
-            emptyList()
+    fun jsonToItems(json: String): List<ListItem> {
+        if (json == "[]" || json.isBlank()) return emptyList()
+        return try {
+            ConverterStreamingCodec.decodeItems(json)
+        } catch (_: Exception) {
+            try {
+                jsonToItems(Json.parseToJsonElement(json).jsonArray)
+            } catch (e: Exception) {
+                ConverterErrorReporter.reportError(
+                    ConverterException("Failed to convert JSON to List Items", e)
+                )
+                emptyList()
+            }
         }
+    }
 
-    fun jsonToItems(json: JsonArray): List<ListItem> = json.map { element ->
+    fun jsonToItems(jsonArray: JsonArray): List<ListItem> = jsonArray.map { element ->
         val jsonObject = element.jsonObject
         val body = jsonObject.getSafeString("body") ?: ""
         val checked = jsonObject.getSafeBoolean("checked")
@@ -234,15 +245,17 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun itemsToJson(list: List<ListItem>): String =
-        try {
-            itemsToJSONArray(list).toString()
+    fun itemsToJson(list: List<ListItem>): String {
+        if (list.isEmpty()) return "[]"
+        return try {
+            ConverterStreamingCodec.encodeItems(list)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert List Items to JSON", e)
             )
             "[]"
         }
+    }
 
     fun itemsToJSONArray(list: List<ListItem>): JsonArray = buildJsonArray {
         list.forEach { item ->
@@ -259,15 +272,17 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun remindersToJson(reminders: List<Reminder>): String =
-        try {
-            remindersToJSONArray(reminders).toString()
+    fun remindersToJson(reminders: List<Reminder>): String {
+        if (reminders.isEmpty()) return "[]"
+        return try {
+            ConverterStreamingCodec.encodeReminders(reminders)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert Reminders to JSON", e)
             )
             "[]"
         }
+    }
 
     fun remindersToJSONArray(reminders: List<Reminder>): JsonArray = buildJsonArray {
         reminders.forEach { reminder ->
@@ -283,15 +298,21 @@ object Converters {
     }
 
     @ColumnTypeConverter
-    fun jsonToReminders(json: String): List<Reminder> =
-        try {
-            jsonToReminders(Json.parseToJsonElement(json).jsonArray)
-        } catch (e: Exception) {
-            ConverterErrorReporter.reportError(
-                ConverterException("Failed to convert JSON to Reminders", e)
-            )
-            emptyList()
+    fun jsonToReminders(json: String): List<Reminder> {
+        if (json == "[]" || json.isBlank()) return emptyList()
+        return try {
+            ConverterStreamingCodec.decodeReminders(json)
+        } catch (_: Exception) {
+            try {
+                jsonToReminders(Json.parseToJsonElement(json).jsonArray)
+            } catch (e: Exception) {
+                ConverterErrorReporter.reportError(
+                    ConverterException("Failed to convert JSON to Reminders", e)
+                )
+                emptyList()
+            }
         }
+    }
 
     fun jsonToReminders(jsonArray: JsonArray): List<Reminder> = jsonArray.map { element ->
         val jsonObject = element.jsonObject
@@ -317,7 +338,7 @@ object Converters {
     @ColumnTypeConverter
     fun repetitionToJson(repetition: Repetition): String =
         try {
-            repetitionToJsonObject(repetition).toString()
+            ConverterStreamingCodec.encodeRepetition(repetition)
         } catch (e: Exception) {
             ConverterErrorReporter.reportError(
                 ConverterException("Failed to convert Reminder Repetition to JSON", e)
@@ -335,13 +356,17 @@ object Converters {
     @ColumnTypeConverter
     fun jsonToRepetition(json: String): Repetition =
         try {
-            val jsonObject = Json.parseToJsonElement(json).jsonObject
-            jsonObjectToRepetition(jsonObject)
-        } catch (e: Exception) {
-            ConverterErrorReporter.reportError(
-                ConverterException("Failed to convert JSON to Reminder Repetition", e)
-            )
-            Repetition(1, RepetitionTimeUnit.DAYS)
+            ConverterStreamingCodec.decodeRepetition(json)
+        } catch (_: Exception) {
+            try {
+                val jsonObject = Json.parseToJsonElement(json).jsonObject
+                jsonObjectToRepetition(jsonObject)
+            } catch (e: Exception) {
+                ConverterErrorReporter.reportError(
+                    ConverterException("Failed to convert JSON to Reminder Repetition", e)
+                )
+                Repetition(1, RepetitionTimeUnit.DAYS)
+            }
         }
 
     private fun jsonObjectToRepetition(jsonObject: JsonObject): Repetition {
@@ -351,19 +376,11 @@ object Converters {
         return Repetition(value, unit, occurrence, dayOfWeek)
     }
 
-    private fun getSafeRepetitionCustomization(jsonObject: JsonObject): Pair<Int?, Int?> {
-        val occurrence = jsonObject.getSafeInt("occurrence")
-        val dayOfWeek = jsonObject.getSafeInt("dayOfWeek")
-        if (
-            occurrence != null &&
-                dayOfWeek != null &&
-                occurrence in setOf(-1, 1, 2, 3, 4) &&
-                dayOfWeek in Calendar.SUNDAY..Calendar.SATURDAY
-        ) {
-            return Pair(occurrence, dayOfWeek)
-        }
-        return Pair(null, null)
-    }
+    private fun getSafeRepetitionCustomization(jsonObject: JsonObject): Pair<Int?, Int?> =
+        ConverterStreamingCodec.validateRepetitionCustomization(
+            occurrence = jsonObject.getSafeInt("occurrence"),
+            dayOfWeek = jsonObject.getSafeInt("dayOfWeek"),
+        )
 
     private fun getSafeLocalName(jsonObject: JsonObject): String =
         jsonObject.getSafeString("localName") ?: jsonObject.getRequiredString("name")

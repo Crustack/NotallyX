@@ -203,11 +203,24 @@ class NotesRouteViewModel(
 
     fun duplicateSelectedBaseNotes() {
         if (actionMode.isEmpty()) return
-        val selected = actionMode.selectedNotes.values.toList()
+        val ids = actionMode.selectedIds.toLongArray()
+        val fallback = actionMode.selectedNotes.values.toList()
         viewModelScope.launch {
-            duplicateNotes(selected)
+            val fullNotes =
+                withContext(Dispatchers.IO) { baseNoteDao?.getByIds(ids) }
+                    ?.takeIf { it.isNotEmpty() } ?: fallback
+            duplicateNotes(fullNotes)
             actionMode.close(true)
-            app.showToast(app.getQuantityString(R.plurals.duplicates, selected.size))
+            app.showToast(app.getQuantityString(R.plurals.duplicates, fullNotes.size))
+        }
+    }
+
+    fun shareSelectedNote(onLoaded: (BaseNote) -> Unit) {
+        if (actionMode.isEmpty()) return
+        val selected = actionMode.getFirstNote()
+        viewModelScope.launch {
+            val fullNote = withContext(Dispatchers.IO) { baseNoteDao?.get(selected.id) } ?: selected
+            onLoaded(fullNote)
         }
     }
 
@@ -226,12 +239,13 @@ class NotesRouteViewModel(
             app.showToast(R.string.something_went_wrong)
         }
         viewModelScope.launch(exceptionHandler) {
+            val fullNote = withContext(Dispatchers.IO) { baseNoteDao?.get(note.id) } ?: note
             when (selectedExportMimeType) {
                 ExportMimeType.PDF -> {
                     val pdfExporter =
                         com.philkes.notallyx.feature.migration.backup.AndroidPdfExporter(app)
                     val html =
-                        note.toHtml(
+                        fullNote.toHtml(
                             preferences.showDateCreated(),
                             app.getCurrentImagesDirectory(),
                         )
@@ -261,7 +275,7 @@ class NotesRouteViewModel(
                 else -> {
                     exportPlainTextFile(
                         app,
-                        note,
+                        fullNote,
                         DocumentFile.fromSingleUri(app, fileUri)!!,
                         selectedExportMimeType,
                     )
@@ -285,15 +299,19 @@ class NotesRouteViewModel(
             app.showToast(R.string.something_went_wrong)
         }
         viewModelScope.launch(exceptionHandler) {
+            val ids = notes.map { it.id }.toLongArray()
+            val fullNotes =
+                withContext(Dispatchers.IO) { baseNoteDao?.getByIds(ids) }
+                    ?.takeIf { it.isNotEmpty() } ?: notes
             val counter = AtomicInteger(0)
-            progress.value = ExportNotesProgress(total = notes.size)
+            progress.value = ExportNotesProgress(total = fullNotes.size)
             when (selectedExportMimeType) {
                 ExportMimeType.PDF -> {
                     val folder = DocumentFile.fromTreeUri(app, folderUri)!!
                     val pdfExporter =
                         com.philkes.notallyx.feature.migration.backup.AndroidPdfExporter(app)
                     var failedCount = 0
-                    for (note in notes) {
+                    for (note in fullNotes) {
                         val res =
                             com.philkes.notallyx.feature.migration.backup
                                 .exportPdfFileFolderSuspend(app, note, folder, pdfExporter)
@@ -301,7 +319,7 @@ class NotesRouteViewModel(
                             progress.value =
                                 ExportNotesProgress(
                                     current = counter.incrementAndGet(),
-                                    total = notes.size,
+                                    total = fullNotes.size,
                                 )
                         } else {
                             failedCount++
@@ -319,7 +337,7 @@ class NotesRouteViewModel(
                     }
                 }
                 else -> {
-                    for (note in notes) {
+                    for (note in fullNotes) {
                         exportPlainTextFileFolder(
                             app,
                             note,
@@ -327,7 +345,7 @@ class NotesRouteViewModel(
                             DocumentFile.fromTreeUri(app, folderUri)!!,
                             progress = progress,
                             counter = counter,
-                            total = notes.size,
+                            total = fullNotes.size,
                         )
                     }
                     actionMode.close(true)

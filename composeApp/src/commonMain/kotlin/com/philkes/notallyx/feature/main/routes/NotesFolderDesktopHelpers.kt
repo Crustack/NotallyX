@@ -17,6 +17,7 @@ import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.core.ui.platform.ContextualActionItem
 import com.philkes.notallyx.data.dao.BaseNoteDao
 import com.philkes.notallyx.data.model.BaseNote
+import com.philkes.notallyx.data.model.BaseNoteOverview
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.data.model.Header
 import com.philkes.notallyx.data.model.Item
@@ -58,6 +59,23 @@ object NoteContextMenuStrings
 
 fun buildPinnedAndOthersItems(
     notes: List<BaseNote>,
+    pinnedHeader: String,
+    othersHeader: String,
+): List<Item> {
+    if (notes.isEmpty()) return emptyList()
+    val pinned = notes.filter { it.pinned }
+    val others = notes.filterNot { it.pinned }
+    if (pinned.isEmpty() || others.isEmpty()) return notes
+    return buildList(notes.size + 2) {
+        add(Header(pinnedHeader))
+        addAll(pinned)
+        add(Header(othersHeader))
+        addAll(others)
+    }
+}
+
+fun buildPinnedAndOthersOverviewItems(
+    notes: List<BaseNoteOverview>,
     pinnedHeader: String,
     othersHeader: String,
 ): List<Item> {
@@ -202,9 +220,10 @@ fun buildNoteContextMenuItems(
 }
 
 suspend fun duplicateNoteToDb(note: BaseNote, noteDao: BaseNoteDao): Long {
+    val fullNote = noteDao.get(note.id) ?: note
     val now = System.currentTimeMillis()
     val duplicated =
-        note.copy(
+        fullNote.copy(
             id = 0L,
             folder = Folder.NOTES,
             pinned = false,

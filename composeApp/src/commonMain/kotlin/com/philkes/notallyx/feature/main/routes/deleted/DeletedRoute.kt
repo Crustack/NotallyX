@@ -40,7 +40,6 @@ import com.philkes.notallyx.core.ui.platform.PlatformTooltip
 import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.data.dao.BaseNoteDao
-import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Folder
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.delete_all
@@ -79,7 +78,7 @@ fun DeletedRoute(
 ) {
     val scope = rememberCoroutineScope()
     val notes by
-        remember(noteDao) { noteDao.getByFolder(Folder.DELETED) }
+        remember(noteDao) { noteDao.getOverviewByFolder(Folder.DELETED) }
             .collectAsState(initial = emptyList())
     var localIsGrid by remember(isGrid) { mutableStateOf(isGrid) }
     var selection by remember { mutableStateOf(DesktopSelectionState()) }
@@ -89,20 +88,20 @@ fun DeletedRoute(
     LaunchedEffect(orderedIds) { selection = selection.prune(orderedIds.toSet()) }
     val menuStrings = rememberNoteContextMenuStrings()
 
-    fun permanentlyDeleteNotes(targets: List<BaseNote>) {
-        if (targets.isEmpty()) return
-        val ids = targets.map { it.id }.toLongArray()
+    fun permanentlyDeleteNoteIds(ids: LongArray) {
+        if (ids.isEmpty()) return
         scope.launch(Dispatchers.IO) {
-            targets.forEach { deleteNoteLocalAttachments(it, pathProvider) }
+            val fullNotes = noteDao.getByIds(ids)
+            fullNotes.forEach { deleteNoteLocalAttachments(it, pathProvider) }
             noteDao.delete(ids)
         }
     }
 
     fun deleteSelectedForever() {
-        val selected = notes.filter { it.id in selection.selectedIds }
-        if (selected.isEmpty()) return
+        val ids = selection.selectedIds.toLongArray()
+        if (ids.isEmpty()) return
         selection = selection.clear()
-        permanentlyDeleteNotes(selected)
+        permanentlyDeleteNoteIds(ids)
     }
 
     val overviewBus = LocalOverviewCommandBus.current
@@ -285,7 +284,7 @@ fun DeletedRoute(
                                 noteDao.move(longArrayOf(note.id), Folder.NOTES)
                             }
                         },
-                        onDeleteForever = { permanentlyDeleteNotes(listOf(note)) },
+                        onDeleteForever = { permanentlyDeleteNoteIds(longArrayOf(note.id)) },
                     )
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -298,7 +297,7 @@ fun DeletedRoute(
                         positiveButtonText = stringResource(Res.string.delete),
                         onDismissRequest = { activeDialog = null },
                         onConfirm = {
-                            permanentlyDeleteNotes(notes)
+                            permanentlyDeleteNoteIds(notes.map { it.id }.toLongArray())
                             activeDialog = null
                         },
                     )
