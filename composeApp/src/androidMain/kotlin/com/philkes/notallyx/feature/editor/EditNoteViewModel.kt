@@ -31,7 +31,7 @@ import com.philkes.notallyx.core.ui.extensions.addOrUpdateLink
 import com.philkes.notallyx.core.ui.extensions.broadcastNotesModified
 import com.philkes.notallyx.core.ui.extensions.clearFormatting
 import com.philkes.notallyx.core.ui.extensions.getQuantityString
-import com.philkes.notallyx.core.ui.extensions.preserveStylesFrom
+import com.philkes.notallyx.core.ui.extensions.preserveStylesWithDiffFrom
 import com.philkes.notallyx.core.ui.extensions.removeLink
 import com.philkes.notallyx.core.ui.extensions.showSnackbar
 import com.philkes.notallyx.core.ui.extensions.showToast
@@ -56,10 +56,12 @@ import com.philkes.notallyx.data.model.extensions.getNoteIdFromUrl
 import com.philkes.notallyx.data.model.extensions.getNoteTypeFromUrl
 import com.philkes.notallyx.data.model.extensions.isNoteUrl
 import com.philkes.notallyx.data.model.extensions.toHtml
+import com.philkes.notallyx.feature.editor.formatting.TextFormattingState
 import com.philkes.notallyx.feature.editor.formatting.getFormattingState
 import com.philkes.notallyx.feature.editor.history.ChangeHistory
 import com.philkes.notallyx.feature.editor.history.changes.NoteBodyDeltaChange
 import com.philkes.notallyx.feature.editor.history.computeBodyDelta
+import com.philkes.notallyx.feature.editor.history.computeBodyDeltaFromDiff
 import com.philkes.notallyx.feature.editor.screens.EditNotePreferences
 import com.philkes.notallyx.feature.editor.screens.SearchState
 import com.philkes.notallyx.feature.migration.ExportMimeType
@@ -107,6 +109,8 @@ class EditNoteViewModel(
     private val _isLoading = MutableStateFlow(true)
     private val _title = MutableStateFlow("")
     private val _bodyValue = MutableStateFlow(TextFieldValue())
+    val bodyValueState: StateFlow<TextFieldValue> = _bodyValue.asStateFlow()
+    private val _formattingState = MutableStateFlow(TextFormattingState())
     private val _labels = MutableStateFlow<List<String>>(emptyList())
     private val _color = MutableStateFlow(color)
     private val _pinned = MutableStateFlow(false)
@@ -126,7 +130,7 @@ class EditNoteViewModel(
     private data class CoreTextState(
         val noteId: Long,
         val title: String,
-        val body: TextFieldValue,
+        val formattingState: TextFormattingState,
         val labels: List<String>,
         val color: ColorString,
         val pinned: Boolean,
@@ -151,7 +155,7 @@ class EditNoteViewModel(
                     combine(
                         _noteId,
                         _title,
-                        _bodyValue,
+                        _formattingState,
                         _labels,
                         _color,
                         _pinned,
@@ -163,7 +167,7 @@ class EditNoteViewModel(
                         CoreTextState(
                             noteId = args[0] as Long,
                             title = args[1] as String,
-                            body = args[2] as TextFieldValue,
+                            formattingState = args[2] as TextFormattingState,
                             labels = args[3] as List<String>,
                             color = args[4] as ColorString,
                             pinned = args[5] as Boolean,
@@ -207,7 +211,8 @@ class EditNoteViewModel(
                         buildUiState(
                             noteId = core.noteId,
                             title = core.title,
-                            body = core.body,
+                            body = _uiState.value.bodyValue,
+                            formatting = core.formattingState,
                             labels = core.labels,
                             color = core.color,
                             pinned = core.pinned,
@@ -236,10 +241,26 @@ class EditNoteViewModel(
         }
     }
 
+    private fun computeFormattingState(bodyValue: TextFieldValue): TextFormattingState {
+        val selection = bodyValue.selection
+        return if (selection.min == selection.max) {
+            TextFormattingState()
+        } else {
+            bodyValue.annotatedString.getFormattingState(selection.min, selection.max)
+        }
+    }
+
+    private fun updateBodyState(newBody: TextFieldValue) {
+        _bodyValue.value = newBody
+        body = newBody
+        _formattingState.value = computeFormattingState(newBody)
+    }
+
     private fun buildUiState(
         noteId: Long = _noteId.value,
         title: String = _title.value,
         body: TextFieldValue = _bodyValue.value,
+        formatting: TextFormattingState = computeFormattingState(body),
         labels: List<String> = _labels.value,
         color: ColorString = _color.value,
         pinned: Boolean = _pinned.value,
@@ -259,8 +280,6 @@ class EditNoteViewModel(
         bs: EditorBottomSheetState? = activeBottomSheet.value,
         loading: Boolean = _isLoading.value,
     ): EditNoteUiState {
-        val selection = body.selection
-        val formatting = body.annotatedString.getFormattingState(selection.min, selection.max)
         val prefs =
             EditNotePreferences(
                 notesSortBy = preferences.notesSorting.value.sortedBy,
@@ -302,16 +321,18 @@ class EditNoteViewModel(
 
     private fun publishCurrentStateAtomically(loading: Boolean = false) {
         val version = ++syncVersion
+        val formatting = computeFormattingState(body)
         _noteId.value = id
         _title.value = title
         _bodyValue.value = body
+        _formattingState.value = formatting
         _labels.value = labels.toList()
         _color.value = color
         _pinned.value = pinned
         _isPinnedToStatus.value = isPinnedToStatus
         _isLoading.value = loading
         _syncVersion.value = version
-        _uiState.value = buildUiState(loading = loading)
+        _uiState.value = buildUiState(body = body, formatting = formatting, loading = loading)
     }
 
     fun onAction(action: EditNoteAction) {
@@ -561,16 +582,18 @@ class EditNoteViewModel(
                 val version = ++syncVersion
                 applyLoadedBaseNote(cachedNote)
                 savedStateHandle[KEY_NOTE_ID] = id
+                val formatting = computeFormattingState(body)
                 _noteId.value = id
                 _title.value = title
                 _bodyValue.value = body
+                _formattingState.value = formatting
                 _labels.value = labels.toList()
                 _color.value = color
                 _pinned.value = pinned
                 _isPinnedToStatus.value = isPinnedToStatus
                 _isLoading.value = false
                 _syncVersion.value = version
-                _uiState.value = buildUiState(loading = false)
+                _uiState.value = buildUiState(body = body, formatting = formatting, loading = false)
                 return
             }
             init(key)
@@ -765,27 +788,47 @@ class EditNoteViewModel(
     }
 
     private fun onBodyValueChange(newBody: TextFieldValue) {
-        val newText = newBody.text
-        val oldText = body.text
-        if (newText != oldText) {
+        val oldBody = _bodyValue.value
+        val preserved = newBody.preserveStylesWithDiffFrom(oldBody)
+        val updatedValue = preserved.value
+        if (updatedValue.selection.min != updatedValue.selection.max) {
+            _isFormattingMenuVisible.value = true
+        }
+        updateBodyState(updatedValue)
+        if (preserved.textChanged) {
             if (_searchState.value.isActive) {
                 updateSearchResults(_searchState.value.query)
             }
             resetIdleTimer()
-        }
-        if (newBody.selection.min != newBody.selection.max) {
-            _isFormattingMenuVisible.value = true
-        }
-        val updatedValue = newBody.preserveStylesFrom(_bodyValue.value)
-        if (updatedValue.annotatedString != _bodyValue.value.annotatedString) {
+            val delta =
+                computeBodyDeltaFromDiff(
+                    oldValue = oldBody,
+                    newValue = updatedValue,
+                    oldEditStart = preserved.oldEditStart,
+                    oldEditEnd = preserved.oldEditEnd,
+                    newEditEnd = preserved.newEditEnd,
+                    notallyModel = this,
+                    onBodyUpdated = { restored ->
+                        updateBodyState(restored)
+                        if (_searchState.value.isActive) {
+                            updateSearchResults(_searchState.value.query)
+                        }
+                        resetIdleTimer()
+                    },
+                )
+            pushBodyChange(delta)
+        } else if (
+            preserved.spansChanged &&
+                updatedValue.annotatedString !== oldBody.annotatedString &&
+                updatedValue.annotatedString != oldBody.annotatedString
+        ) {
             val delta =
                 computeBodyDelta(
-                    oldValue = _bodyValue.value,
+                    oldValue = oldBody,
                     newValue = updatedValue,
                     notallyModel = this,
                     onBodyUpdated = { restored ->
-                        _bodyValue.value = restored
-                        body = restored
+                        updateBodyState(restored)
                         if (_searchState.value.isActive) {
                             updateSearchResults(_searchState.value.query)
                         }
@@ -796,21 +839,22 @@ class EditNoteViewModel(
                 pushBodyChange(delta)
             }
         }
-        _bodyValue.value = updatedValue
-        body = updatedValue
     }
 
     private fun applyBodyChange(newBody: TextFieldValue) {
         val oldBody = _bodyValue.value
-        if (newBody.annotatedString != oldBody.annotatedString) {
+        updateBodyState(newBody)
+        if (
+            newBody.annotatedString !== oldBody.annotatedString &&
+                newBody.annotatedString != oldBody.annotatedString
+        ) {
             val delta =
                 computeBodyDelta(
                     oldValue = oldBody,
                     newValue = newBody,
                     notallyModel = this,
                     onBodyUpdated = { restored ->
-                        _bodyValue.value = restored
-                        body = restored
+                        updateBodyState(restored)
                         if (_searchState.value.isActive) {
                             updateSearchResults(_searchState.value.query)
                         }
@@ -821,8 +865,6 @@ class EditNoteViewModel(
                 pushBodyChange(delta)
             }
         }
-        _bodyValue.value = newBody
-        body = newBody
         resetIdleTimer()
     }
 

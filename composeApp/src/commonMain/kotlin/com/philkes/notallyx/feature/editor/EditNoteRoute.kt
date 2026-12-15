@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +26,7 @@ import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.ui.extensions.addOrUpdateLink
 import com.philkes.notallyx.core.ui.extensions.clearFormatting
+import com.philkes.notallyx.core.ui.extensions.preserveStylesWithDiffFrom
 import com.philkes.notallyx.core.ui.extensions.removeLink
 import com.philkes.notallyx.core.ui.extensions.toAnnotatedString
 import com.philkes.notallyx.core.ui.extensions.toSpanRepresentations
@@ -55,6 +57,7 @@ import com.philkes.notallyx.data.model.extensions.toMarkdown
 import com.philkes.notallyx.data.model.extensions.toTxt
 import com.philkes.notallyx.delete
 import com.philkes.notallyx.feature.editor.bottomsheet.ActionItem
+import com.philkes.notallyx.feature.editor.formatting.TextFormattingState
 import com.philkes.notallyx.feature.editor.formatting.getFormattingState
 import com.philkes.notallyx.feature.editor.history.ChangeHistory
 import com.philkes.notallyx.feature.editor.history.CoalescingHistoryController
@@ -82,12 +85,19 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
+
+private class TextRangeHolder(var value: TextRange = TextRange.Zero)
+
+private val EMPTY_ROUTE_BODY_VALUE = TextFieldValue()
 
 @Composable
 fun EditNoteRoute(
@@ -118,7 +128,8 @@ fun EditNoteRoute(
     var existingNote by remember(noteId) { mutableStateOf<BaseNote?>(null) }
     var isLoaded by remember(noteId) { mutableStateOf(noteId <= 0L) }
     var title by remember(noteId) { mutableStateOf("") }
-    var bodyValue by remember(noteId) { mutableStateOf(TextFieldValue("")) }
+    val bodyValueState = remember(noteId) { mutableStateOf(TextFieldValue("")) }
+    var bodyValue by bodyValueState
     var color by remember(noteId) { mutableStateOf(userPreferences.defaultNoteColor) }
     var pinned by remember(noteId) { mutableStateOf(false) }
     var viewMode by remember(noteId) { mutableStateOf(NoteViewMode.EDIT) }
@@ -133,7 +144,16 @@ fun EditNoteRoute(
     var activeBottomSheet by remember(noteId) { mutableStateOf<EditorBottomSheetState?>(null) }
     var skipAutoSaveOnDispose by remember(noteId) { mutableStateOf(false) }
     var pendingNoteLinkRange by remember(noteId) { mutableStateOf<TextRange?>(null) }
-    var editVersion by remember(noteId) { mutableStateOf(0) }
+    val autoSaveTrigger =
+        remember(noteId) {
+            MutableSharedFlow<Unit>(
+                extraBufferCapacity = 1,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST,
+            )
+        }
+    fun markEdited() {
+        autoSaveTrigger.tryEmit(Unit)
+    }
 
     val swapActionTitle = stringResource(Res.string.swap_action)
     val savedMsg = stringResource(Res.string.saved)
@@ -145,13 +165,13 @@ fun EditNoteRoute(
             ) { (restoredTitle, restoredBody) ->
                 title = restoredTitle
                 bodyValue = restoredBody
-                editVersion++
+                markEdited()
             }
         }
     val canUndo by historyController.canUndo.collectAsState()
     val canRedo by historyController.canRedo.collectAsState()
 
-    var lastSelection by remember(noteId) { mutableStateOf(TextRange.Zero) }
+    val lastSelectionHolder = remember(noteId) { TextRangeHolder() }
     var searchState by remember(noteId) { mutableStateOf(SearchState()) }
 
     val copiedMsg = stringResource(Res.string.copied_to_clipboard)
@@ -169,29 +189,48 @@ fun EditNoteRoute(
             pathProvider?.getMediaDirectory(AttachmentStorageHelper.SUBFOLDER_FILES)
         }
 
-    fun onBodyChange(newVal: TextFieldValue, breakBoundary: Boolean = false) {
-        if (newVal.selection.min < newVal.selection.max) {
-            lastSelection = newVal.selection
+    fun onBodyChange(
+        newVal: TextFieldValue,
+        breakBoundary: Boolean = false,
+        preserveStyles: Boolean = false,
+    ) {
+        val currentBody = bodyValue
+        val effectiveNewVal: TextFieldValue
+        val textChanged: Boolean
+        val spansChanged: Boolean
+        if (preserveStyles) {
+            val preserved = newVal.preserveStylesWithDiffFrom(currentBody)
+            effectiveNewVal = preserved.value
+            textChanged = preserved.textChanged
+            spansChanged = preserved.spansChanged
+        } else {
+            effectiveNewVal = newVal
+            textChanged = currentBody.text != newVal.text
+            spansChanged =
+                currentBody.annotatedString !== newVal.annotatedString &&
+                    currentBody.annotatedString != newVal.annotatedString
         }
-        val textChanged = bodyValue.text != newVal.text
-        val spansChanged = bodyValue.annotatedString != newVal.annotatedString
+        if (effectiveNewVal.selection.min < effectiveNewVal.selection.max) {
+            lastSelectionHolder.value = effectiveNewVal.selection
+        }
         if (textChanged || spansChanged) {
-            val deltaLen = kotlin.math.abs(newVal.text.length - bodyValue.text.length)
+            val deltaLen = kotlin.math.abs(effectiveNewVal.text.length - currentBody.text.length)
             val isWordBreak =
                 breakBoundary ||
                     (!textChanged && spansChanged) ||
                     deltaLen > 1 ||
-                    (newVal.text.length > bodyValue.text.length &&
-                        newVal.text.lastOrNull()?.isWhitespace() == true)
+                    (effectiveNewVal.text.length > currentBody.text.length &&
+                        effectiveNewVal.text.lastOrNull()?.isWhitespace() == true)
             historyController.record(
-                before = title to bodyValue,
-                after = title to newVal,
+                before = title to currentBody,
+                after = title to effectiveNewVal,
                 coalescingKey = "body",
                 breakBoundary = isWordBreak,
+                skipEqualityCheck = true,
             )
-            editVersion++
+            markEdited()
         }
-        bodyValue = newVal
+        bodyValue = effectiveNewVal
     }
 
     LaunchedEffect(noteId) {
@@ -276,11 +315,13 @@ fun EditNoteRoute(
 
     // Idle auto-save without disturbing typing, selection, or undo/redo
     val idleSeconds = userPreferences.autoSaveAfterIdleTime
-    LaunchedEffect(editVersion, idleSeconds, isLoaded) {
-        if (!isLoaded || editVersion == 0 || idleSeconds <= 0) return@LaunchedEffect
-        delay(idleSeconds * 1000L)
-        if (!skipAutoSaveOnDispose) {
-            saveNoteSuspend()
+    LaunchedEffect(noteId, idleSeconds, isLoaded) {
+        if (!isLoaded || idleSeconds <= 0) return@LaunchedEffect
+        autoSaveTrigger.collectLatest {
+            delay(idleSeconds * 1000L)
+            if (!skipAutoSaveOnDispose) {
+                saveNoteSuspend()
+            }
         }
     }
 
@@ -314,7 +355,7 @@ fun EditNoteRoute(
             if (result.deletedImages.isNotEmpty()) {
                 val removedSet = result.deletedImages.toSet()
                 images = images.filterNot { it.localName in removedSet }
-                editVersion++
+                markEdited()
                 scope.launch {
                     saveNoteSuspend()
                     result.deletedImages.forEach { localName ->
@@ -329,7 +370,7 @@ fun EditNoteRoute(
 
         ResultEffect<AudioDeletedResult>(resultEventBus) { result ->
             audios = audios.filterNot { it.name == result.audioName }
-            editVersion++
+            markEdited()
             scope.launch {
                 saveNoteSuspend()
                 attachmentStorageHelper?.deleteFileIfUnreferenced(
@@ -362,20 +403,24 @@ fun EditNoteRoute(
             } else {
                 val sel =
                     if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                    else lastSelection
+                    else lastSelectionHolder.value
                 val res = bodyValue.copy(selection = sel).addOrUpdateLink(targetUrl, displayText)
-                lastSelection = res.selection
+                lastSelectionHolder.value = res.selection
                 onBodyChange(res)
             }
         }
     }
 
-    val formattingState =
-        remember(bodyValue) {
-            bodyValue.annotatedString.getFormattingState(
-                bodyValue.selection.min,
-                bodyValue.selection.max,
-            )
+    val formattingState by
+        remember(noteId) {
+            derivedStateOf {
+                val bv = bodyValueState.value
+                if (bv.selection.min == bv.selection.max) {
+                    TextFormattingState()
+                } else {
+                    bv.annotatedString.getFormattingState(bv.selection.min, bv.selection.max)
+                }
+            }
         }
 
     val preferences =
@@ -397,7 +442,7 @@ fun EditNoteRoute(
         EditNoteUiState(
             noteId = existingNote?.id ?: noteId,
             title = title,
-            bodyValue = bodyValue,
+            bodyValue = EMPTY_ROUTE_BODY_VALUE,
             createdTimestamp = existingNote?.timestamp,
             modifiedTimestamp = existingNote?.modifiedTimestamp,
             images = images,
@@ -467,700 +512,662 @@ fun EditNoteRoute(
         }
     }
 
-    EditNoteScreen(
-        state = uiState,
-        onAction = { action ->
-            when (action) {
-                is EditNoteAction.TitleChanged -> {
-                    val before = title
-                    if (before != action.title) {
-                        historyController.record(
-                            before = before to bodyValue,
-                            after = action.title to bodyValue,
-                            coalescingKey = "title",
-                            breakBoundary = action.title.lastOrNull()?.isWhitespace() == true,
+    fun handleAction(action: EditNoteAction) {
+        when (action) {
+            is EditNoteAction.TitleChanged -> {
+                val before = title
+                if (before != action.title) {
+                    historyController.record(
+                        before = before to bodyValue,
+                        after = action.title to bodyValue,
+                        coalescingKey = "title",
+                        breakBoundary = action.title.lastOrNull()?.isWhitespace() == true,
+                    )
+                    title = action.title
+                    markEdited()
+                }
+            }
+            is EditNoteAction.BodyChanged -> {
+                onBodyChange(action.bodyValue, preserveStyles = true)
+            }
+            is EditNoteAction.AddItemClicked -> {
+                activeBottomSheet = EditorBottomSheetState.AddNote
+            }
+            is EditNoteAction.AddImages -> {
+                activeBottomSheet = null
+                val picker = filePicker ?: return@handleAction
+                val helper = attachmentStorageHelper ?: return@handleAction
+                scope.launch {
+                    val picked =
+                        picker.pickMultipleFiles(
+                            listOf("image/png", "image/jpeg", "image/webp", "image/gif")
                         )
-                        title = action.title
-                        editVersion++
+                    if (picked.isEmpty()) return@launch
+                    val results = helper.importImages(picked)
+                    val added =
+                        results
+                            .filterIsInstance<AttachmentImportResult.Success<FileAttachment>>()
+                            .map { it.attachment }
+                    val errors =
+                        results.filterIsInstance<AttachmentImportResult.Failure>().map {
+                            FileError(it.fileName, it.reason, FileType.IMAGE)
+                        }
+                    if (added.isNotEmpty()) {
+                        images = images + added
+                        markEdited()
+                        saveNoteSuspend()
+                    }
+                    if (errors.isNotEmpty()) {
+                        activeDialog = EditorDialogState.FileErrors(errors)
                     }
                 }
-                is EditNoteAction.BodyChanged -> {
-                    onBodyChange(action.bodyValue)
-                }
-                is EditNoteAction.AddItemClicked -> {
-                    activeBottomSheet = EditorBottomSheetState.AddNote
-                }
-                is EditNoteAction.AddImages -> {
-                    activeBottomSheet = null
-                    val picker = filePicker ?: return@EditNoteScreen
-                    val helper = attachmentStorageHelper ?: return@EditNoteScreen
-                    scope.launch {
-                        val picked =
-                            picker.pickMultipleFiles(
-                                listOf("image/png", "image/jpeg", "image/webp", "image/gif")
-                            )
-                        if (picked.isEmpty()) return@launch
-                        val results = helper.importImages(picked)
-                        val added =
-                            results
-                                .filterIsInstance<AttachmentImportResult.Success<FileAttachment>>()
-                                .map { it.attachment }
-                        val errors =
-                            results.filterIsInstance<AttachmentImportResult.Failure>().map {
-                                FileError(it.fileName, it.reason, FileType.IMAGE)
-                            }
-                        if (added.isNotEmpty()) {
-                            images = images + added
-                            editVersion++
-                            saveNoteSuspend()
+            }
+            is EditNoteAction.AttachFiles -> {
+                activeBottomSheet = null
+                val picker = filePicker ?: return@handleAction
+                val helper = attachmentStorageHelper ?: return@handleAction
+                scope.launch {
+                    val picked = picker.pickMultipleFiles(listOf("*/*"))
+                    if (picked.isEmpty()) return@launch
+                    val results = helper.importFiles(picked)
+                    val added =
+                        results
+                            .filterIsInstance<AttachmentImportResult.Success<FileAttachment>>()
+                            .map { it.attachment }
+                    val errors =
+                        results.filterIsInstance<AttachmentImportResult.Failure>().map {
+                            FileError(it.fileName, it.reason, FileType.ANY)
                         }
-                        if (errors.isNotEmpty()) {
-                            activeDialog = EditorDialogState.FileErrors(errors)
-                        }
+                    if (added.isNotEmpty()) {
+                        files = files + added
+                        markEdited()
+                        saveNoteSuspend()
+                    }
+                    if (errors.isNotEmpty()) {
+                        activeDialog = EditorDialogState.FileErrors(errors)
                     }
                 }
-                is EditNoteAction.AttachFiles -> {
-                    activeBottomSheet = null
-                    val picker = filePicker ?: return@EditNoteScreen
-                    val helper = attachmentStorageHelper ?: return@EditNoteScreen
-                    scope.launch {
-                        val picked = picker.pickMultipleFiles(listOf("*/*"))
-                        if (picked.isEmpty()) return@launch
-                        val results = helper.importFiles(picked)
-                        val added =
-                            results
-                                .filterIsInstance<AttachmentImportResult.Success<FileAttachment>>()
-                                .map { it.attachment }
-                        val errors =
-                            results.filterIsInstance<AttachmentImportResult.Failure>().map {
-                                FileError(it.fileName, it.reason, FileType.ANY)
-                            }
-                        if (added.isNotEmpty()) {
-                            files = files + added
-                            editVersion++
-                            saveNoteSuspend()
+            }
+            is EditNoteAction.AttachAudio -> {
+                activeBottomSheet = null
+                val picker = filePicker ?: return@handleAction
+                val helper = attachmentStorageHelper ?: return@handleAction
+                scope.launch {
+                    val picked =
+                        picker.pickMultipleFiles(
+                            listOf("audio/mp4", "audio/mpeg", "audio/wav", "audio/*")
+                        )
+                    if (picked.isEmpty()) return@launch
+                    val results = helper.importAudios(picked)
+                    val added =
+                        results.filterIsInstance<AttachmentImportResult.Success<Audio>>().map {
+                            it.attachment
                         }
-                        if (errors.isNotEmpty()) {
-                            activeDialog = EditorDialogState.FileErrors(errors)
+                    val errors =
+                        results.filterIsInstance<AttachmentImportResult.Failure>().map {
+                            FileError(it.fileName, it.reason, FileType.ANY)
                         }
+                    if (added.isNotEmpty()) {
+                        audios = audios + added
+                        markEdited()
+                        saveNoteSuspend()
+                    }
+                    if (errors.isNotEmpty()) {
+                        activeDialog = EditorDialogState.FileErrors(errors)
                     }
                 }
-                is EditNoteAction.AttachAudio -> {
-                    activeBottomSheet = null
-                    val picker = filePicker ?: return@EditNoteScreen
-                    val helper = attachmentStorageHelper ?: return@EditNoteScreen
-                    scope.launch {
-                        val picked =
-                            picker.pickMultipleFiles(
-                                listOf("audio/mp4", "audio/mpeg", "audio/wav", "audio/*")
-                            )
-                        if (picked.isEmpty()) return@launch
-                        val results = helper.importAudios(picked)
-                        val added =
-                            results.filterIsInstance<AttachmentImportResult.Success<Audio>>().map {
-                                it.attachment
-                            }
-                        val errors =
-                            results.filterIsInstance<AttachmentImportResult.Failure>().map {
-                                FileError(it.fileName, it.reason, FileType.ANY)
-                            }
-                        if (added.isNotEmpty()) {
-                            audios = audios + added
-                            editVersion++
-                            saveNoteSuspend()
-                        }
-                        if (errors.isNotEmpty()) {
-                            activeDialog = EditorDialogState.FileErrors(errors)
-                        }
+            }
+            is EditNoteAction.ImageClicked -> {
+                val idx =
+                    images.indexOfFirst { it.localName == action.image.localName }.coerceAtLeast(0)
+                scope.launch {
+                    val savedId = saveNoteSuspend()
+                    if (savedId > 0L) {
+                        onOpenViewImage?.invoke(savedId, idx)
                     }
                 }
-                is EditNoteAction.ImageClicked -> {
-                    val idx =
-                        images
-                            .indexOfFirst { it.localName == action.image.localName }
-                            .coerceAtLeast(0)
-                    scope.launch {
-                        val savedId = saveNoteSuspend()
-                        if (savedId > 0L) {
-                            onOpenViewImage?.invoke(savedId, idx)
-                        }
-                    }
-                }
-                is EditNoteAction.FileClicked -> {
-                    val attachment = action.file
-                    val localFile = filesRoot?.let { File(it, attachment.localName) }
-                    if (localFile == null || !localFile.exists()) {
-                        activeDialog = EditorDialogState.Error(message = missingAttachmentMsg)
-                    } else {
-                        activeBottomSheet =
-                            EditorBottomSheetState.Custom(
-                                title = attachment.originalName,
-                                actions =
-                                    listOf(
-                                        ActionItem(
-                                            labelRes = Res.string.open_externally,
-                                            drawableRes = Res.drawable.text_file,
-                                        ) {
-                                            activeBottomSheet = null
-                                            shareHandler?.openFileExternally(
-                                                PlatformUri.fromFile(localFile),
-                                                attachment.mimeType,
+            }
+            is EditNoteAction.FileClicked -> {
+                val attachment = action.file
+                val localFile = filesRoot?.let { File(it, attachment.localName) }
+                if (localFile == null || !localFile.exists()) {
+                    activeDialog = EditorDialogState.Error(message = missingAttachmentMsg)
+                } else {
+                    activeBottomSheet =
+                        EditorBottomSheetState.Custom(
+                            title = attachment.originalName,
+                            actions =
+                                listOf(
+                                    ActionItem(
+                                        labelRes = Res.string.open_externally,
+                                        drawableRes = Res.drawable.text_file,
+                                    ) {
+                                        activeBottomSheet = null
+                                        shareHandler?.openFileExternally(
+                                            PlatformUri.fromFile(localFile),
+                                            attachment.mimeType,
+                                        )
+                                    },
+                                    ActionItem(
+                                        labelRes = Res.string.save_to_device,
+                                        drawableRes = Res.drawable.save,
+                                    ) {
+                                        activeBottomSheet = null
+                                        scope.launch {
+                                            val target =
+                                                filePicker?.createDocument(
+                                                    attachment.originalName,
+                                                    attachment.mimeType,
+                                                ) ?: return@launch
+                                            attachmentStorageHelper?.saveAttachmentCopy(
+                                                localFile,
+                                                target,
                                             )
-                                        },
-                                        ActionItem(
-                                            labelRes = Res.string.save_to_device,
-                                            drawableRes = Res.drawable.save,
-                                        ) {
-                                            activeBottomSheet = null
-                                            scope.launch {
-                                                val target =
-                                                    filePicker?.createDocument(
-                                                        attachment.originalName,
-                                                        attachment.mimeType,
-                                                    ) ?: return@launch
-                                                attachmentStorageHelper?.saveAttachmentCopy(
-                                                    localFile,
-                                                    target,
-                                                )
-                                            }
-                                        },
-                                        ActionItem(
-                                            labelRes = Res.string.delete,
-                                            drawableRes = Res.drawable.delete,
-                                        ) {
-                                            activeBottomSheet = null
-                                            files = files.filterNot {
-                                                it.localName == attachment.localName
-                                            }
-                                            editVersion++
-                                            scope.launch {
-                                                saveNoteSuspend()
-                                                attachmentStorageHelper?.deleteFileIfUnreferenced(
-                                                    AttachmentStorageHelper.SUBFOLDER_FILES,
-                                                    attachment.localName,
-                                                )
-                                            }
-                                        },
-                                    ),
-                            )
-                    }
-                }
-                is EditNoteAction.FileDelete -> {
-                    files = files.filterNot { it.localName == action.file.localName }
-                    editVersion++
-                    scope.launch {
-                        saveNoteSuspend()
-                        attachmentStorageHelper?.deleteFileIfUnreferenced(
-                            AttachmentStorageHelper.SUBFOLDER_FILES,
-                            action.file.localName,
+                                        }
+                                    },
+                                    ActionItem(
+                                        labelRes = Res.string.delete,
+                                        drawableRes = Res.drawable.delete,
+                                    ) {
+                                        activeBottomSheet = null
+                                        files = files.filterNot {
+                                            it.localName == attachment.localName
+                                        }
+                                        markEdited()
+                                        scope.launch {
+                                            saveNoteSuspend()
+                                            attachmentStorageHelper?.deleteFileIfUnreferenced(
+                                                AttachmentStorageHelper.SUBFOLDER_FILES,
+                                                attachment.localName,
+                                            )
+                                        }
+                                    },
+                                ),
                         )
+                }
+            }
+            is EditNoteAction.FileDelete -> {
+                files = files.filterNot { it.localName == action.file.localName }
+                markEdited()
+                scope.launch {
+                    saveNoteSuspend()
+                    attachmentStorageHelper?.deleteFileIfUnreferenced(
+                        AttachmentStorageHelper.SUBFOLDER_FILES,
+                        action.file.localName,
+                    )
+                }
+            }
+            is EditNoteAction.AudioClicked -> {
+                scope.launch {
+                    saveNoteSuspend()
+                    onOpenPlayAudio?.invoke(action.audio)
+                }
+            }
+            is EditNoteAction.AddNoteLink -> {
+                activeBottomSheet = null
+                pendingNoteLinkRange = null
+                scope.launch {
+                    val savedId = saveNoteSuspend()
+                    onPickNote?.invoke(savedId.takeIf { it > 0L })
+                }
+            }
+            is EditNoteAction.UpdateNoteLink -> {
+                pendingNoteLinkRange = action.range
+                scope.launch {
+                    val savedId = saveNoteSuspend()
+                    onPickNote?.invoke(savedId.takeIf { it > 0L })
+                }
+            }
+            is EditNoteAction.ReminderClicked -> {
+                scope.launch {
+                    val savedId = saveNoteSuspend()
+                    if (savedId > 0L) {
+                        onOpenReminders?.invoke(savedId)
                     }
                 }
-                is EditNoteAction.AudioClicked -> {
-                    scope.launch {
-                        saveNoteSuspend()
-                        onOpenPlayAudio?.invoke(action.audio)
-                    }
+            }
+            is EditNoteAction.ToggleFormattingMenu -> {
+                if (viewMode != NoteViewMode.READ_ONLY) {
+                    isFormattingMenuVisible = !isFormattingMenuVisible
                 }
-                is EditNoteAction.AddNoteLink -> {
-                    activeBottomSheet = null
-                    pendingNoteLinkRange = null
-                    scope.launch {
-                        val savedId = saveNoteSuspend()
-                        onPickNote?.invoke(savedId.takeIf { it > 0L })
-                    }
-                }
-                is EditNoteAction.UpdateNoteLink -> {
-                    pendingNoteLinkRange = action.range
-                    scope.launch {
-                        val savedId = saveNoteSuspend()
-                        onPickNote?.invoke(savedId.takeIf { it > 0L })
-                    }
-                }
-                is EditNoteAction.ReminderClicked -> {
-                    scope.launch {
-                        val savedId = saveNoteSuspend()
-                        if (savedId > 0L) {
-                            onOpenReminders?.invoke(savedId)
-                        }
-                    }
-                }
-                is EditNoteAction.ToggleFormattingMenu -> {
-                    if (viewMode != NoteViewMode.READ_ONLY) {
-                        isFormattingMenuVisible = !isFormattingMenuVisible
-                    }
-                }
-                is EditNoteAction.CloseFormattingMenu -> {
-                    isFormattingMenuVisible = false
-                }
-                is EditNoteAction.ToggleBold -> {
-                    val sel =
-                        if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                        else lastSelection
-                    val res = bodyValue.copy(selection = sel).toggleBold()
-                    lastSelection = res.selection
-                    onBodyChange(res)
-                }
-                is EditNoteAction.ToggleItalic -> {
-                    val sel =
-                        if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                        else lastSelection
-                    val res = bodyValue.copy(selection = sel).toggleItalic()
-                    lastSelection = res.selection
-                    onBodyChange(res)
-                }
-                is EditNoteAction.ToggleStrikethrough -> {
-                    val sel =
-                        if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                        else lastSelection
-                    val res = bodyValue.copy(selection = sel).toggleStrikethrough()
-                    lastSelection = res.selection
-                    onBodyChange(res)
-                }
-                is EditNoteAction.ToggleMonospace -> {
-                    val sel =
-                        if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                        else lastSelection
-                    val res = bodyValue.copy(selection = sel).toggleMonospace()
-                    lastSelection = res.selection
-                    onBodyChange(res)
-                }
-                is EditNoteAction.ClearFormatting -> {
-                    val sel =
-                        if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                        else lastSelection
-                    val res = bodyValue.copy(selection = sel).clearFormatting()
-                    lastSelection = res.selection
-                    onBodyChange(res)
-                }
-                is EditNoteAction.RequestLinkDialog -> {
-                    val sel =
-                        if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
-                        else lastSelection
-                    val selectedText =
-                        if (sel.min < sel.max) {
-                            bodyValue.annotatedString.text.substring(sel.min, sel.max)
-                        } else ""
+            }
+            is EditNoteAction.CloseFormattingMenu -> {
+                isFormattingMenuVisible = false
+            }
+            is EditNoteAction.ToggleBold -> {
+                val sel =
+                    if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
+                    else lastSelectionHolder.value
+                val res = bodyValue.copy(selection = sel).toggleBold()
+                lastSelectionHolder.value = res.selection
+                onBodyChange(res)
+            }
+            is EditNoteAction.ToggleItalic -> {
+                val sel =
+                    if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
+                    else lastSelectionHolder.value
+                val res = bodyValue.copy(selection = sel).toggleItalic()
+                lastSelectionHolder.value = res.selection
+                onBodyChange(res)
+            }
+            is EditNoteAction.ToggleStrikethrough -> {
+                val sel =
+                    if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
+                    else lastSelectionHolder.value
+                val res = bodyValue.copy(selection = sel).toggleStrikethrough()
+                lastSelectionHolder.value = res.selection
+                onBodyChange(res)
+            }
+            is EditNoteAction.ToggleMonospace -> {
+                val sel =
+                    if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
+                    else lastSelectionHolder.value
+                val res = bodyValue.copy(selection = sel).toggleMonospace()
+                lastSelectionHolder.value = res.selection
+                onBodyChange(res)
+            }
+            is EditNoteAction.ClearFormatting -> {
+                val sel =
+                    if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
+                    else lastSelectionHolder.value
+                val res = bodyValue.copy(selection = sel).clearFormatting()
+                lastSelectionHolder.value = res.selection
+                onBodyChange(res)
+            }
+            is EditNoteAction.RequestLinkDialog -> {
+                val sel =
+                    if (bodyValue.selection.min < bodyValue.selection.max) bodyValue.selection
+                    else lastSelectionHolder.value
+                val selectedText =
+                    if (sel.min < sel.max) {
+                        bodyValue.annotatedString.text.substring(sel.min, sel.max)
+                    } else ""
+                activeDialog =
+                    EditorDialogState.EditLink(
+                        urlBefore = "",
+                        displayTextBefore = selectedText,
+                        isNoteUrl = false,
+                        onConfirm = { url, displayText ->
+                            if (!url.isNullOrBlank()) {
+                                val target = bodyValue.copy(selection = sel)
+                                val res = target.addOrUpdateLink(url, displayText)
+                                lastSelectionHolder.value = res.selection
+                                onBodyChange(res)
+                            }
+                            activeDialog = null
+                        },
+                        onDismiss = { activeDialog = null },
+                    )
+            }
+            is EditNoteAction.LinkClicked -> {
+                val isNoteLink = action.url.isNoteUrl()
+                if (viewMode == NoteViewMode.READ_ONLY) {
+                    openExternalOrNoteLink(action.url)
+                } else {
                     activeDialog =
-                        EditorDialogState.EditLink(
-                            urlBefore = "",
-                            displayTextBefore = selectedText,
-                            isNoteUrl = false,
-                            onConfirm = { url, displayText ->
-                                if (!url.isNullOrBlank()) {
-                                    val target = bodyValue.copy(selection = sel)
-                                    val res = target.addOrUpdateLink(url, displayText)
-                                    lastSelection = res.selection
-                                    onBodyChange(res)
-                                }
+                        EditorDialogState.LinkOptions(
+                            url = action.url,
+                            displayText = action.displayText,
+                            isNoteUrl = isNoteLink,
+                            onOpen = {
+                                activeDialog = null
+                                openExternalOrNoteLink(action.url)
+                            },
+                            onEdit = {
+                                activeDialog =
+                                    EditorDialogState.EditLink(
+                                        urlBefore = action.url,
+                                        displayTextBefore = action.displayText,
+                                        isNoteUrl = isNoteLink,
+                                        onConfirm = { url, displayText ->
+                                            if (!url.isNullOrBlank()) {
+                                                onBodyChange(
+                                                    bodyValue.addOrUpdateLink(
+                                                        url,
+                                                        displayText,
+                                                        action.range,
+                                                    )
+                                                )
+                                            } else {
+                                                onBodyChange(bodyValue.removeLink(action.range))
+                                            }
+                                            activeDialog = null
+                                        },
+                                        onDismiss = { activeDialog = null },
+                                    )
+                            },
+                            onRemove = {
+                                onBodyChange(bodyValue.removeLink(action.range))
                                 activeDialog = null
                             },
-                            onDismiss = { activeDialog = null },
                         )
                 }
-                is EditNoteAction.LinkClicked -> {
-                    val isNoteLink = action.url.isNoteUrl()
-                    if (viewMode == NoteViewMode.READ_ONLY) {
-                        openExternalOrNoteLink(action.url)
-                    } else {
-                        activeDialog =
-                            EditorDialogState.LinkOptions(
-                                url = action.url,
-                                displayText = action.displayText,
-                                isNoteUrl = isNoteLink,
-                                onOpen = {
-                                    activeDialog = null
-                                    openExternalOrNoteLink(action.url)
-                                },
-                                onEdit = {
-                                    activeDialog =
-                                        EditorDialogState.EditLink(
-                                            urlBefore = action.url,
-                                            displayTextBefore = action.displayText,
-                                            isNoteUrl = isNoteLink,
-                                            onConfirm = { url, displayText ->
-                                                if (!url.isNullOrBlank()) {
-                                                    onBodyChange(
-                                                        bodyValue.addOrUpdateLink(
-                                                            url,
-                                                            displayText,
-                                                            action.range,
-                                                        )
-                                                    )
-                                                } else {
-                                                    onBodyChange(bodyValue.removeLink(action.range))
-                                                }
-                                                activeDialog = null
-                                            },
-                                            onDismiss = { activeDialog = null },
-                                        )
-                                },
-                                onRemove = {
-                                    onBodyChange(bodyValue.removeLink(action.range))
-                                    activeDialog = null
-                                },
-                            )
-                    }
-                }
-                is EditNoteAction.Undo -> {
-                    historyController.undo()
-                }
-                is EditNoteAction.Redo -> {
-                    historyController.redo()
-                }
-                is EditNoteAction.StartSearch -> {
-                    searchState = SearchState(isActive = true, query = "")
-                }
-                is EditNoteAction.SearchQueryChanged -> {
-                    val count =
-                        if (action.query.isBlank()) 0
-                        else {
-                            var c = 0
-                            for (haystack in listOf(title, bodyValue.text)) {
-                                var idx = haystack.indexOf(action.query, ignoreCase = true)
-                                while (idx != -1) {
-                                    c++
-                                    idx = haystack.indexOf(action.query, idx + 1, ignoreCase = true)
-                                }
+            }
+            is EditNoteAction.Undo -> {
+                historyController.undo()
+            }
+            is EditNoteAction.Redo -> {
+                historyController.redo()
+            }
+            is EditNoteAction.StartSearch -> {
+                searchState = SearchState(isActive = true, query = "")
+            }
+            is EditNoteAction.SearchQueryChanged -> {
+                val count =
+                    if (action.query.isBlank()) 0
+                    else {
+                        var c = 0
+                        for (haystack in listOf(title, bodyValue.text)) {
+                            var idx = haystack.indexOf(action.query, ignoreCase = true)
+                            while (idx != -1) {
+                                c++
+                                idx = haystack.indexOf(action.query, idx + 1, ignoreCase = true)
                             }
-                            c
                         }
+                        c
+                    }
+                searchState =
+                    SearchState(
+                        isActive = true,
+                        query = action.query,
+                        resultsCount = count,
+                        resultPos = 0,
+                        scrollTrigger = searchState.scrollTrigger + 1,
+                    )
+            }
+            is EditNoteAction.NextSearchResult -> {
+                if (searchState.resultsCount > 0) {
+                    val nextPos = (searchState.resultPos + 1) % searchState.resultsCount
                     searchState =
-                        SearchState(
-                            isActive = true,
-                            query = action.query,
-                            resultsCount = count,
-                            resultPos = 0,
+                        searchState.copy(
+                            resultPos = nextPos,
                             scrollTrigger = searchState.scrollTrigger + 1,
                         )
                 }
-                is EditNoteAction.NextSearchResult -> {
-                    if (searchState.resultsCount > 0) {
-                        val nextPos = (searchState.resultPos + 1) % searchState.resultsCount
-                        searchState =
-                            searchState.copy(
-                                resultPos = nextPos,
-                                scrollTrigger = searchState.scrollTrigger + 1,
-                            )
-                    }
-                }
-                is EditNoteAction.PrevSearchResult -> {
-                    if (searchState.resultsCount > 0) {
-                        val prevPos =
-                            if (searchState.resultPos <= 0) searchState.resultsCount - 1
-                            else searchState.resultPos - 1
-                        searchState =
-                            searchState.copy(
-                                resultPos = prevPos,
-                                scrollTrigger = searchState.scrollTrigger + 1,
-                            )
-                    }
-                }
-                is EditNoteAction.CloseSearch -> {
-                    searchState = SearchState(isActive = false)
-                }
-                is EditNoteAction.LabelsSelected -> {
-                    labels = action.selectedLabels
-                    editVersion++
-                }
-                is EditNoteAction.MoreOptionsClicked -> {
-                    activeBottomSheet =
-                        EditorBottomSheetState.MoreNote(
-                            topActions = preferences.topActions,
-                            bottomAction = preferences.bottomAction,
+            }
+            is EditNoteAction.PrevSearchResult -> {
+                if (searchState.resultsCount > 0) {
+                    val prevPos =
+                        if (searchState.resultPos <= 0) searchState.resultsCount - 1
+                        else searchState.resultPos - 1
+                    searchState =
+                        searchState.copy(
+                            resultPos = prevPos,
+                            scrollTrigger = searchState.scrollTrigger + 1,
                         )
                 }
-                is EditNoteAction.ActionLongClicked -> {
-                    if (onUpdatePreferences != null) {
-                        val isBottom = action.action == preferences.bottomAction
-                        val pinnedOthers =
-                            (preferences.topActions + preferences.bottomAction).toSet() -
-                                action.action
-                        val candidates =
-                            EditorRouteHelpers.availableDesktopNoteActions().filterNot {
-                                it in pinnedOthers
+            }
+            is EditNoteAction.CloseSearch -> {
+                searchState = SearchState(isActive = false)
+            }
+            is EditNoteAction.LabelsSelected -> {
+                labels = action.selectedLabels
+                markEdited()
+            }
+            is EditNoteAction.MoreOptionsClicked -> {
+                activeBottomSheet =
+                    EditorBottomSheetState.MoreNote(
+                        topActions = preferences.topActions,
+                        bottomAction = preferences.bottomAction,
+                    )
+            }
+            is EditNoteAction.ActionLongClicked -> {
+                if (onUpdatePreferences != null) {
+                    val isBottom = action.action == preferences.bottomAction
+                    val pinnedOthers =
+                        (preferences.topActions + preferences.bottomAction).toSet() - action.action
+                    val candidates =
+                        EditorRouteHelpers.availableDesktopNoteActions().filterNot {
+                            it in pinnedOthers
+                        }
+                    activeBottomSheet =
+                        EditorBottomSheetState.ActionSelection(
+                            actions = candidates,
+                            oldAction = action.action,
+                            title = swapActionTitle,
+                            onReset = {
+                                onUpdatePreferences { prefs ->
+                                    prefs.copy(
+                                        noteTopActions = PreferencesUiModel().noteTopActions,
+                                        noteBottomAction = PreferencesUiModel().noteBottomAction,
+                                    )
+                                }
+                                activeBottomSheet = null
+                            },
+                            onHelpClick = { shareHandler?.openUrl(DocsLinks.editActions) },
+                            onActionSelected = { replacement ->
+                                onUpdatePreferences { prefs ->
+                                    if (isBottom) {
+                                        prefs.copy(noteBottomAction = replacement)
+                                    } else {
+                                        val updatedTop =
+                                            prefs.noteTopActions.map {
+                                                if (it == action.action) replacement else it
+                                            }
+                                        prefs.copy(noteTopActions = updatedTop)
+                                    }
+                                }
+                            },
+                        )
+                }
+            }
+            is EditNoteAction.ActionClicked -> {
+                activeBottomSheet = null
+                when (action.action) {
+                    EditAction.PIN -> {
+                        pinned = !pinned
+                        markEdited()
+                    }
+                    EditAction.TOGGLE_VIEW_MODE -> {
+                        viewMode =
+                            if (viewMode == NoteViewMode.READ_ONLY) NoteViewMode.EDIT
+                            else NoteViewMode.READ_ONLY
+                        if (viewMode == NoteViewMode.READ_ONLY) {
+                            isFormattingMenuVisible = false
+                        }
+                        markEdited()
+                    }
+                    EditAction.REMINDERS -> {
+                        scope.launch {
+                            val savedId = saveNoteSuspend()
+                            if (savedId > 0L) {
+                                onOpenReminders?.invoke(savedId)
                             }
+                        }
+                    }
+                    EditAction.DUPLICATE -> {
+                        scope.launch {
+                            val noteToCopy = buildNoteToSave() ?: return@launch
+                            val duplicate = NoteEditorOperations.createDuplicate(noteToCopy)
+                            withContext(Dispatchers.IO) { noteDao.insert(duplicate) }
+                            onShowMessage?.invoke(duplicatedMsg)
+                        }
+                    }
+                    EditAction.SHARE -> {
+                        val noteToShare = buildNoteToSave() ?: return@handleAction
+                        val (shareTitle, shareBody) =
+                            NoteEditorOperations.formatForShare(noteToShare)
+                        shareHandler?.shareText(shareTitle, shareBody)
+                        onShowMessage?.invoke(copiedMsg)
+                    }
+                    EditAction.CONVERT -> {
+                        val noteToConvert = buildNoteToSave() ?: return@handleAction
+                        skipAutoSaveOnDispose = true
+                        scope.launch {
+                            val converted = NoteEditorOperations.convertNoteToList(noteToConvert)
+                            withContext(Dispatchers.IO) { noteDao.insertSafe(converted) }
+                            onBack()
+                        }
+                    }
+                    EditAction.LABELS -> {
+                        scope.launch {
+                            val allLabels =
+                                if (labelDao != null) {
+                                    withContext(Dispatchers.IO) {
+                                        labelDao.getAll().first().map { it.value }
+                                    }
+                                } else {
+                                    labels
+                                }
+                            activeDialog =
+                                EditorDialogState.SelectLabels(
+                                    allLabels = allLabels,
+                                    selectedLabels = labels,
+                                    onConfirm = { selected ->
+                                        labels = selected
+                                        markEdited()
+                                    },
+                                )
+                        }
+                    }
+                    EditAction.EXPORT -> {
                         activeBottomSheet =
-                            EditorBottomSheetState.ActionSelection(
-                                actions = candidates,
-                                oldAction = action.action,
-                                title = swapActionTitle,
-                                onReset = {
-                                    onUpdatePreferences { prefs ->
-                                        prefs.copy(
-                                            noteTopActions = PreferencesUiModel().noteTopActions,
-                                            noteBottomAction =
-                                                PreferencesUiModel().noteBottomAction,
+                            EditorBottomSheetState.Export(
+                                onExport = { mimeType ->
+                                    activeBottomSheet = null
+                                    scope.launch {
+                                        val noteToExport = buildNoteToSave() ?: return@launch
+                                        val defaultName =
+                                            "${noteToExport.title.ifBlank { "note" }}.${mimeType.fileExtension}"
+                                        val targetUri =
+                                            filePicker?.createDocument(
+                                                defaultName,
+                                                mimeType.mimeType,
+                                            ) ?: return@launch
+                                        withContext(Dispatchers.IO) {
+                                            when (mimeType) {
+                                                ExportMimeType.PDF -> {
+                                                    pdfExporter?.exportHtmlToPdf(
+                                                        noteToExport.toHtml(
+                                                            showDateCreated = true,
+                                                            imagesRootFolder = imagesRoot,
+                                                            decodeImageDimensions =
+                                                                decodeImageDimensions,
+                                                        ),
+                                                        targetUri,
+                                                    )
+                                                }
+                                                ExportMimeType.TXT ->
+                                                    fileStorage
+                                                        ?.openOutputStream(targetUri)
+                                                        ?.bufferedWriter()
+                                                        ?.use { it.write(noteToExport.toTxt()) }
+                                                ExportMimeType.MD ->
+                                                    fileStorage
+                                                        ?.openOutputStream(targetUri)
+                                                        ?.bufferedWriter()
+                                                        ?.use {
+                                                            it.write(noteToExport.toMarkdown())
+                                                        }
+                                                ExportMimeType.HTML ->
+                                                    fileStorage
+                                                        ?.openOutputStream(targetUri)
+                                                        ?.bufferedWriter()
+                                                        ?.use {
+                                                            it.write(
+                                                                noteToExport.toHtml(
+                                                                    showDateCreated = true,
+                                                                    imagesRootFolder = imagesRoot,
+                                                                    decodeImageDimensions =
+                                                                        decodeImageDimensions,
+                                                                )
+                                                            )
+                                                        }
+                                                ExportMimeType.JSON ->
+                                                    fileStorage
+                                                        ?.openOutputStream(targetUri)
+                                                        ?.bufferedWriter()
+                                                        ?.use { it.write(noteToExport.toJson()) }
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                    }
+                    EditAction.SEARCH -> {
+                        searchState = SearchState(isActive = !searchState.isActive, query = "")
+                    }
+                    EditAction.CHANGE_COLOR -> {
+                        activeDialog =
+                            EditorDialogState.ColorPicker(
+                                currentColor = color,
+                                colors =
+                                    EditorRouteHelpers.buildColorPalette(
+                                        userPreferences,
+                                        color,
+                                    ),
+                                defaultColor = userPreferences.defaultNoteColor,
+                                onColorSelected = { selectedColor ->
+                                    color = selectedColor
+                                    markEdited()
+                                },
+                                onColorChanged = { oldColor, newColor ->
+                                    if (color.equals(oldColor, ignoreCase = true)) {
+                                        color = newColor
+                                        markEdited()
+                                    }
+                                    onUpdatePreferences?.invoke { prefs ->
+                                        EditorRouteHelpers.updateCustomColorsOnChange(
+                                            prefs,
+                                            oldColor,
+                                            newColor,
                                         )
                                     }
-                                    activeBottomSheet = null
+                                    scope.launch(Dispatchers.IO) {
+                                        noteDao.updateColor(oldColor, newColor)
+                                    }
                                 },
-                                onHelpClick = { shareHandler?.openUrl(DocsLinks.editActions) },
-                                onActionSelected = { replacement ->
-                                    onUpdatePreferences { prefs ->
-                                        if (isBottom) {
-                                            prefs.copy(noteBottomAction = replacement)
-                                        } else {
-                                            val updatedTop =
-                                                prefs.noteTopActions.map {
-                                                    if (it == action.action) replacement else it
-                                                }
-                                            prefs.copy(noteTopActions = updatedTop)
-                                        }
+                                onColorDeleted = { colorToDelete, replacement ->
+                                    if (color.equals(colorToDelete, ignoreCase = true)) {
+                                        color = replacement
+                                        markEdited()
+                                    }
+                                    onUpdatePreferences?.invoke { prefs ->
+                                        EditorRouteHelpers.updateCustomColorsOnDelete(
+                                            prefs,
+                                            colorToDelete,
+                                            replacement,
+                                        )
+                                    }
+                                    scope.launch(Dispatchers.IO) {
+                                        noteDao.updateColor(colorToDelete, replacement)
+                                    }
+                                },
+                                onSetDefaultColor = { newDefault ->
+                                    onUpdatePreferences?.invoke { prefs ->
+                                        prefs.copy(defaultNoteColor = newDefault)
                                     }
                                 },
                             )
                     }
-                }
-                is EditNoteAction.ActionClicked -> {
-                    activeBottomSheet = null
-                    when (action.action) {
-                        EditAction.PIN -> {
-                            pinned = !pinned
-                            editVersion++
-                        }
-                        EditAction.TOGGLE_VIEW_MODE -> {
-                            viewMode =
-                                if (viewMode == NoteViewMode.READ_ONLY) NoteViewMode.EDIT
-                                else NoteViewMode.READ_ONLY
-                            if (viewMode == NoteViewMode.READ_ONLY) {
-                                isFormattingMenuVisible = false
-                            }
-                            editVersion++
-                        }
-                        EditAction.REMINDERS -> {
-                            scope.launch {
-                                val savedId = saveNoteSuspend()
-                                if (savedId > 0L) {
-                                    onOpenReminders?.invoke(savedId)
-                                }
-                            }
-                        }
-                        EditAction.DUPLICATE -> {
-                            scope.launch {
-                                val noteToCopy = buildNoteToSave() ?: return@launch
-                                val duplicate = NoteEditorOperations.createDuplicate(noteToCopy)
-                                withContext(Dispatchers.IO) { noteDao.insert(duplicate) }
-                                onShowMessage?.invoke(duplicatedMsg)
-                            }
-                        }
-                        EditAction.SHARE -> {
-                            val noteToShare = buildNoteToSave() ?: return@EditNoteScreen
-                            val (shareTitle, shareBody) =
-                                NoteEditorOperations.formatForShare(noteToShare)
-                            shareHandler?.shareText(shareTitle, shareBody)
-                            onShowMessage?.invoke(copiedMsg)
-                        }
-                        EditAction.CONVERT -> {
-                            val noteToConvert = buildNoteToSave() ?: return@EditNoteScreen
+                    EditAction.ARCHIVE -> {
+                        val targetId = existingNote?.id ?: noteId
+                        if (targetId > 0L) {
                             skipAutoSaveOnDispose = true
                             scope.launch {
-                                val converted =
-                                    NoteEditorOperations.convertNoteToList(noteToConvert)
-                                withContext(Dispatchers.IO) { noteDao.insertSafe(converted) }
+                                saveNoteSuspend()
+                                withContext(Dispatchers.IO) {
+                                    noteDao.move(longArrayOf(targetId), Folder.ARCHIVED)
+                                }
                                 onBack()
                             }
                         }
-                        EditAction.LABELS -> {
+                    }
+                    EditAction.RESTORE -> {
+                        val targetId = existingNote?.id ?: noteId
+                        if (targetId > 0L) {
+                            skipAutoSaveOnDispose = true
                             scope.launch {
-                                val allLabels =
-                                    if (labelDao != null) {
-                                        withContext(Dispatchers.IO) {
-                                            labelDao.getAll().first().map { it.value }
-                                        }
-                                    } else {
-                                        labels
-                                    }
-                                activeDialog =
-                                    EditorDialogState.SelectLabels(
-                                        allLabels = allLabels,
-                                        selectedLabels = labels,
-                                        onConfirm = { selected ->
-                                            labels = selected
-                                            editVersion++
-                                        },
-                                    )
-                            }
-                        }
-                        EditAction.EXPORT -> {
-                            activeBottomSheet =
-                                EditorBottomSheetState.Export(
-                                    onExport = { mimeType ->
-                                        activeBottomSheet = null
-                                        scope.launch {
-                                            val noteToExport = buildNoteToSave() ?: return@launch
-                                            val defaultName =
-                                                "${noteToExport.title.ifBlank { "note" }}.${mimeType.fileExtension}"
-                                            val targetUri =
-                                                filePicker?.createDocument(
-                                                    defaultName,
-                                                    mimeType.mimeType,
-                                                ) ?: return@launch
-                                            withContext(Dispatchers.IO) {
-                                                when (mimeType) {
-                                                    ExportMimeType.PDF -> {
-                                                        pdfExporter?.exportHtmlToPdf(
-                                                            noteToExport.toHtml(
-                                                                showDateCreated = true,
-                                                                imagesRootFolder = imagesRoot,
-                                                                decodeImageDimensions =
-                                                                    decodeImageDimensions,
-                                                            ),
-                                                            targetUri,
-                                                        )
-                                                    }
-                                                    ExportMimeType.TXT ->
-                                                        fileStorage
-                                                            ?.openOutputStream(targetUri)
-                                                            ?.bufferedWriter()
-                                                            ?.use { it.write(noteToExport.toTxt()) }
-                                                    ExportMimeType.MD ->
-                                                        fileStorage
-                                                            ?.openOutputStream(targetUri)
-                                                            ?.bufferedWriter()
-                                                            ?.use {
-                                                                it.write(noteToExport.toMarkdown())
-                                                            }
-                                                    ExportMimeType.HTML ->
-                                                        fileStorage
-                                                            ?.openOutputStream(targetUri)
-                                                            ?.bufferedWriter()
-                                                            ?.use {
-                                                                it.write(
-                                                                    noteToExport.toHtml(
-                                                                        showDateCreated = true,
-                                                                        imagesRootFolder =
-                                                                            imagesRoot,
-                                                                        decodeImageDimensions =
-                                                                            decodeImageDimensions,
-                                                                    )
-                                                                )
-                                                            }
-                                                    ExportMimeType.JSON ->
-                                                        fileStorage
-                                                            ?.openOutputStream(targetUri)
-                                                            ?.bufferedWriter()
-                                                            ?.use {
-                                                                it.write(noteToExport.toJson())
-                                                            }
-                                                }
-                                            }
-                                        }
-                                    }
-                                )
-                        }
-                        EditAction.SEARCH -> {
-                            searchState = SearchState(isActive = !searchState.isActive, query = "")
-                        }
-                        EditAction.CHANGE_COLOR -> {
-                            activeDialog =
-                                EditorDialogState.ColorPicker(
-                                    currentColor = color,
-                                    colors =
-                                        EditorRouteHelpers.buildColorPalette(
-                                            userPreferences,
-                                            color,
-                                        ),
-                                    defaultColor = userPreferences.defaultNoteColor,
-                                    onColorSelected = { selectedColor ->
-                                        color = selectedColor
-                                        editVersion++
-                                    },
-                                    onColorChanged = { oldColor, newColor ->
-                                        if (color.equals(oldColor, ignoreCase = true)) {
-                                            color = newColor
-                                            editVersion++
-                                        }
-                                        onUpdatePreferences?.invoke { prefs ->
-                                            EditorRouteHelpers.updateCustomColorsOnChange(
-                                                prefs,
-                                                oldColor,
-                                                newColor,
-                                            )
-                                        }
-                                        scope.launch(Dispatchers.IO) {
-                                            noteDao.updateColor(oldColor, newColor)
-                                        }
-                                    },
-                                    onColorDeleted = { colorToDelete, replacement ->
-                                        if (color.equals(colorToDelete, ignoreCase = true)) {
-                                            color = replacement
-                                            editVersion++
-                                        }
-                                        onUpdatePreferences?.invoke { prefs ->
-                                            EditorRouteHelpers.updateCustomColorsOnDelete(
-                                                prefs,
-                                                colorToDelete,
-                                                replacement,
-                                            )
-                                        }
-                                        scope.launch(Dispatchers.IO) {
-                                            noteDao.updateColor(colorToDelete, replacement)
-                                        }
-                                    },
-                                    onSetDefaultColor = { newDefault ->
-                                        onUpdatePreferences?.invoke { prefs ->
-                                            prefs.copy(defaultNoteColor = newDefault)
-                                        }
-                                    },
-                                )
-                        }
-                        EditAction.ARCHIVE -> {
-                            val targetId = existingNote?.id ?: noteId
-                            if (targetId > 0L) {
-                                skipAutoSaveOnDispose = true
-                                scope.launch {
-                                    saveNoteSuspend()
-                                    withContext(Dispatchers.IO) {
-                                        noteDao.move(longArrayOf(targetId), Folder.ARCHIVED)
-                                    }
-                                    onBack()
+                                withContext(Dispatchers.IO) {
+                                    noteDao.move(longArrayOf(targetId), Folder.NOTES)
                                 }
+                                onBack()
                             }
                         }
-                        EditAction.RESTORE -> {
-                            val targetId = existingNote?.id ?: noteId
-                            if (targetId > 0L) {
-                                skipAutoSaveOnDispose = true
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        noteDao.move(longArrayOf(targetId), Folder.NOTES)
-                                    }
-                                    onBack()
-                                }
-                            }
-                        }
-                        EditAction.DELETE -> {
-                            val targetId = existingNote?.id ?: noteId
-                            if (existingNote?.folder == Folder.DELETED) {
-                                activeDialog =
-                                    EditorDialogState.DeleteForeverConfirm(
-                                        onConfirm = {
-                                            skipAutoSaveOnDispose = true
-                                            scope.launch {
-                                                if (targetId > 0L) {
-                                                    withContext(Dispatchers.IO) {
-                                                        noteDao.delete(targetId)
-                                                    }
-                                                }
-                                                onBack()
-                                            }
-                                        }
-                                    )
-                            } else {
-                                skipAutoSaveOnDispose = true
-                                scope.launch {
-                                    if (targetId > 0L) {
-                                        withContext(Dispatchers.IO) {
-                                            noteDao.move(longArrayOf(targetId), Folder.DELETED)
-                                        }
-                                    }
-                                    onBack()
-                                }
-                            }
-                        }
-                        EditAction.DELETE_FOREVER -> {
-                            val targetId = existingNote?.id ?: noteId
+                    }
+                    EditAction.DELETE -> {
+                        val targetId = existingNote?.id ?: noteId
+                        if (existingNote?.folder == Folder.DELETED) {
                             activeDialog =
                                 EditorDialogState.DeleteForeverConfirm(
                                     onConfirm = {
@@ -1175,33 +1182,68 @@ fun EditNoteRoute(
                                         }
                                     }
                                 )
+                        } else {
+                            skipAutoSaveOnDispose = true
+                            scope.launch {
+                                if (targetId > 0L) {
+                                    withContext(Dispatchers.IO) {
+                                        noteDao.move(longArrayOf(targetId), Folder.DELETED)
+                                    }
+                                }
+                                onBack()
+                            }
                         }
-                        else -> {}
                     }
-                }
-                is EditNoteAction.DismissDialog -> {
-                    activeDialog = null
-                }
-                is EditNoteAction.DismissBottomSheet -> {
-                    activeBottomSheet = null
-                }
-                is EditNoteAction.SaveRequested -> {
-                    scope.launch {
-                        saveNoteSuspend()
-                        onShowMessage?.invoke(savedMsg)
+                    EditAction.DELETE_FOREVER -> {
+                        val targetId = existingNote?.id ?: noteId
+                        activeDialog =
+                            EditorDialogState.DeleteForeverConfirm(
+                                onConfirm = {
+                                    skipAutoSaveOnDispose = true
+                                    scope.launch {
+                                        if (targetId > 0L) {
+                                            withContext(Dispatchers.IO) { noteDao.delete(targetId) }
+                                        }
+                                        onBack()
+                                    }
+                                }
+                            )
                     }
+                    else -> {}
                 }
-                is EditNoteAction.BackClicked -> {
-                    skipAutoSaveOnDispose = true
-                    scope.launch {
-                        saveNoteSuspend()
-                        onBack()
-                    }
-                }
-                else -> {}
             }
-        },
+            is EditNoteAction.DismissDialog -> {
+                activeDialog = null
+            }
+            is EditNoteAction.DismissBottomSheet -> {
+                activeBottomSheet = null
+            }
+            is EditNoteAction.SaveRequested -> {
+                scope.launch {
+                    saveNoteSuspend()
+                    onShowMessage?.invoke(savedMsg)
+                }
+            }
+            is EditNoteAction.BackClicked -> {
+                skipAutoSaveOnDispose = true
+                scope.launch {
+                    saveNoteSuspend()
+                    onBack()
+                }
+            }
+            else -> {}
+        }
+    }
+
+    val latestHandleAction by rememberUpdatedState(::handleAction)
+    val stableOnAction =
+        remember(noteId) { { action: EditNoteAction -> latestHandleAction(action) } }
+
+    EditNoteScreen(
+        state = uiState,
+        onAction = stableOnAction,
         modifier = modifier,
+        bodyValueState = bodyValueState,
     )
 }
 

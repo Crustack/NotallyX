@@ -3,12 +3,16 @@ package com.philkes.notallyx.feature.editor.formatting
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import com.philkes.notallyx.core.ui.extensions.addOrUpdateLink
 import com.philkes.notallyx.core.ui.extensions.applySpans
 import com.philkes.notallyx.core.ui.extensions.clearFormatting
+import com.philkes.notallyx.core.ui.extensions.isFormatCovered
+import com.philkes.notallyx.core.ui.extensions.normalize
 import com.philkes.notallyx.core.ui.extensions.preserveStylesFrom
+import com.philkes.notallyx.core.ui.extensions.preserveStylesWithDiffFrom
 import com.philkes.notallyx.core.ui.extensions.removeLink
 import com.philkes.notallyx.core.ui.extensions.setSpan
 import com.philkes.notallyx.core.ui.extensions.toAnnotatedString
@@ -21,6 +25,7 @@ import com.philkes.notallyx.core.ui.extensions.toggleStrikethrough
 import com.philkes.notallyx.data.model.SpanRepresentation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -361,5 +366,96 @@ class TextFormattingTest {
         assertEquals(TextRange(12, 17), preserved.selection)
         assertTrue(preserved.annotatedString.getFormattingState(0, 5).isBold)
         assertTrue(preserved.annotatedString.getFormattingState(6, 11).isItalic)
+    }
+
+    @Test
+    fun `test preserveStylesWithDiffFrom reuses AnnotatedString reference on selection move`() {
+        val text = "Lorem ipsum dolor sit amet"
+        val initial = TextFieldValue(text = text, selection = TextRange(0, 5)).toggleBold()
+        val moved = TextFieldValue(text = text, selection = TextRange(10, 10))
+
+        val result = moved.preserveStylesWithDiffFrom(initial)
+        assertFalse(result.textChanged)
+        assertFalse(result.spansChanged)
+        assertSame(initial.annotatedString, result.value.annotatedString)
+        assertEquals(TextRange(10, 10), result.value.selection)
+    }
+
+    @Test
+    fun `test preserveStylesWithDiffFrom computes exact bounds and shifts 20KB rich note spans`() {
+        val sb = StringBuilder(21_000)
+        val spans = mutableListOf<SpanRepresentation>()
+        repeat(52) { p ->
+            val start = sb.length
+            sb.append("Paragraph $p: Rich text payload with repeated benchmark content. ".repeat(6))
+            spans.add(SpanRepresentation(start = start, end = start + 20, bold = true))
+            spans.add(SpanRepresentation(start = start + 30, end = start + 65, italic = true))
+            sb.append("\n\n")
+        }
+        val body = sb.toString()
+        val initial = TextFieldValue(body.toAnnotatedString(spans), selection = TextRange(0))
+
+        // Insert prefix token at offset 0 (matching load-test scenario)
+        val inserted = " [LT1]"
+        val incoming = TextFieldValue(inserted + body, selection = TextRange(inserted.length))
+        val result = incoming.preserveStylesWithDiffFrom(initial)
+
+        assertTrue(result.textChanged)
+        assertEquals(0, result.oldEditStart)
+        assertEquals(0, result.oldEditEnd)
+        assertEquals(inserted.length, result.newEditEnd)
+        assertEquals(
+            initial.annotatedString.spanStyles.size,
+            result.value.annotatedString.spanStyles.size,
+        )
+
+        // Verify first and last span shifted by inserted.length
+        val firstOrig = initial.annotatedString.spanStyles.first()
+        val firstShifted = result.value.annotatedString.spanStyles.first()
+        assertEquals(firstOrig.start + inserted.length, firstShifted.start)
+        assertEquals(firstOrig.end + inserted.length, firstShifted.end)
+        assertEquals(firstOrig.item, firstShifted.item)
+
+        val lastOrig = initial.annotatedString.spanStyles.last()
+        val lastShifted = result.value.annotatedString.spanStyles.last()
+        assertEquals(lastOrig.start + inserted.length, lastShifted.start)
+        assertEquals(lastOrig.end + inserted.length, lastShifted.end)
+    }
+
+    @Test
+    fun `test normalize merges nested spanning ranges of same style`() {
+        val bold = SpanStyle(fontWeight = FontWeight.Bold)
+        val italic = SpanStyle(fontStyle = FontStyle.Italic)
+        val ranges =
+            listOf(
+                AnnotatedString.Range(bold, 0, 100),
+                AnnotatedString.Range(italic, 10, 20),
+                AnnotatedString.Range(bold, 30, 50),
+            )
+        val normalized = ranges.normalize()
+        assertEquals(2, normalized.size)
+        assertTrue(normalized.contains(AnnotatedString.Range(bold, 0, 100)))
+        assertTrue(normalized.contains(AnnotatedString.Range(italic, 10, 20)))
+    }
+
+    @Test
+    fun `test isFormatCovered handles contiguous overlapping and gapped intervals`() {
+        val bold = SpanStyle(fontWeight = FontWeight.Bold)
+        val annotated =
+            AnnotatedString(
+                text = "0123456789ABCDEF",
+                spanStyles =
+                    listOf(
+                        AnnotatedString.Range(bold, 0, 4),
+                        AnnotatedString.Range(bold, 4, 9),
+                        AnnotatedString.Range(bold, 11, 15),
+                    ),
+            )
+        val isBold: (SpanStyle) -> Boolean = { it.fontWeight == FontWeight.Bold }
+        assertTrue(annotated.isFormatCovered(0, 9, isBold))
+        assertTrue(annotated.isFormatCovered(2, 7, isBold))
+        assertFalse(annotated.isFormatCovered(0, 10, isBold))
+        assertFalse(annotated.isFormatCovered(8, 12, isBold))
+        assertTrue(annotated.isFormatCovered(11, 15, isBold))
     }
 }

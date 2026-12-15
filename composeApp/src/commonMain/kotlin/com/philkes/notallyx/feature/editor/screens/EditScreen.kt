@@ -465,16 +465,23 @@ internal fun EditScreen(
                         else -> noteState.modifiedTimestamp ?: noteState.createdTimestamp
                     }
                 val formattedDateText =
-                    if (
-                        targetTimestamp != null &&
-                            (preferences.dateFormat != DateFormat.NONE ||
-                                preferences.timeFormat != TimeFormat.NONE)
+                    remember(
+                        targetTimestamp,
+                        preferences.dateFormat,
+                        preferences.timeFormat,
+                        prefixText,
                     ) {
-                        val formatted =
-                            Date(targetTimestamp)
-                                .formatDate(preferences.dateFormat, preferences.timeFormat)
-                        if (formatted.isNotEmpty()) "$prefixText $formatted" else ""
-                    } else ""
+                        if (
+                            targetTimestamp != null &&
+                                (preferences.dateFormat != DateFormat.NONE ||
+                                    preferences.timeFormat != TimeFormat.NONE)
+                        ) {
+                            val formatted =
+                                Date(targetTimestamp)
+                                    .formatDate(preferences.dateFormat, preferences.timeFormat)
+                            if (formatted.isNotEmpty()) "$prefixText $formatted" else ""
+                        } else ""
+                    }
 
                 if (formattedDateText.isNotEmpty() || noteState.reminders.isNotEmpty()) {
                     FlowRow(

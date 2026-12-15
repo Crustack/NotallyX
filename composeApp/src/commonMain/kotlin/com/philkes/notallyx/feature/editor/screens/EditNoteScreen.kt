@@ -18,11 +18,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -69,6 +68,12 @@ import com.philkes.notallyx.text_format
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+private class TextLayoutResultHolder {
+    var value: TextLayoutResult? = null
+}
+
+private val EMPTY_BODY_VALUE = TextFieldValue()
+
 @Composable
 fun EditNoteScreen(
     noteState: EditNoteState,
@@ -82,6 +87,7 @@ fun EditNoteScreen(
     formattingState: TextFormattingState = TextFormattingState(),
     changeHandlers: EditChangeHandlers = object : EditChangeHandlers {},
     clickHandlers: EditClickHandlers = object : EditClickHandlers {},
+    bodyValueState: State<TextFieldValue>? = null,
     bottomLeftActions: @Composable RowScope.() -> Unit = {
         IconButton(onClick = { clickHandlers.onFormatClick() }) {
             Icon(
@@ -92,7 +98,7 @@ fun EditNoteScreen(
     },
 ) {
     val scrollState = rememberScrollState()
-    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val textLayoutResultHolder = remember { TextLayoutResultHolder() }
     val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
     val isReadOnly = noteState.viewMode == NoteViewMode.READ_ONLY
 
@@ -108,11 +114,13 @@ fun EditNoteScreen(
             val titleCount = noteState.title.findAllOccurrences(searchState.query).size
             val bodyResultIndex = searchState.resultPos - titleCount
             if (bodyResultIndex >= 0) {
-                val occurrences = noteState.bodyValue.text.findAllOccurrences(searchState.query)
+                val currentBodyText = (bodyValueState?.value ?: noteState.bodyValue).text
+                val occurrences = currentBodyText.findAllOccurrences(searchState.query)
                 val selectedRange = occurrences.getOrNull(bodyResultIndex)
-                if (selectedRange != null && textLayoutResult != null) {
-                    val line = textLayoutResult!!.getLineForOffset(selectedRange.first)
-                    val lineTop = textLayoutResult!!.getLineTop(line).toInt()
+                val layout = textLayoutResultHolder.value
+                if (selectedRange != null && layout != null) {
+                    val line = layout.getLineForOffset(selectedRange.first)
+                    val lineTop = layout.getLineTop(line).toInt()
                     scrollState.animateScrollTo(lineTop)
                 }
             } else {
@@ -218,94 +226,113 @@ fun EditNoteScreen(
                     }
                 }
 
-            val bodyValue = noteState.bodyValue
             val bodyFontSize = preferences.textSizeSp.coerceIn(10f, 36f).sp
             val bodyHorizontalPadding = if (isDesktop) 16.dp else 24.dp
-            val currentBodyValue by rememberUpdatedState(bodyValue)
-            val currentClickHandlers by rememberUpdatedState(clickHandlers)
-            BasicTextField(
-                value = bodyValue,
-                onValueChange = { if (!isReadOnly) changeHandlers.onBodyValueChange(it) },
-                readOnly = isReadOnly,
-                onTextLayout = { textLayoutResult = it },
+            EditNoteBodyField(
+                bodyValueState = bodyValueState,
+                fallbackBodyValue = noteState.bodyValue,
+                isReadOnly = isReadOnly,
+                isDesktop = isDesktop,
+                bodyDesc = bodyDesc,
+                bodyFontSize = bodyFontSize,
+                bodyHorizontalPadding = bodyHorizontalPadding,
                 visualTransformation = visualTransformation,
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .then(
-                            if (isDesktop) Modifier.defaultMinSize(minHeight = 360.dp) else Modifier
-                        )
-                        .padding(horizontal = bodyHorizontalPadding, vertical = 8.dp)
-                        .testTag(TestTags.NOTE_BODY_INPUT)
-                        .pointerInput(isDesktop, isReadOnly) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(pass = PointerEventPass.Initial)
-                                val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                if (
-                                    up != null &&
-                                        (up.position - down.position).getDistance() <
-                                            viewConfiguration.touchSlop
-                                ) {
-                                    val mods = currentEvent.keyboardModifiers
-                                    val ctrlOrMeta = mods.isCtrlPressed || mods.isMetaPressed
-                                    textLayoutResult?.let { layout ->
-                                        val offset = layout.getOffsetForPosition(up.position)
-                                        val annotated = currentBodyValue.annotatedString
-                                        val urlAnnotations =
-                                            annotated.getStringAnnotations(
-                                                "URL",
-                                                0,
-                                                annotated.length,
-                                            )
-                                        val link = urlAnnotations.firstOrNull {
-                                            offset in it.start until it.end ||
-                                                (offset == it.end &&
-                                                    offset > it.start &&
-                                                    layout
-                                                        .getBoundingBox(it.end - 1)
-                                                        .contains(up.position))
+                textLayoutResultHolder = textLayoutResultHolder,
+                changeHandlers = changeHandlers,
+                clickHandlers = clickHandlers,
+            )
+        },
+    )
+}
+
+@Composable
+private fun EditNoteBodyField(
+    bodyValueState: State<TextFieldValue>?,
+    fallbackBodyValue: TextFieldValue,
+    isReadOnly: Boolean,
+    isDesktop: Boolean,
+    bodyDesc: String,
+    bodyFontSize: androidx.compose.ui.unit.TextUnit,
+    bodyHorizontalPadding: androidx.compose.ui.unit.Dp,
+    visualTransformation: VisualTransformation,
+    textLayoutResultHolder: TextLayoutResultHolder,
+    changeHandlers: EditChangeHandlers,
+    clickHandlers: EditClickHandlers,
+) {
+    val bodyValue = bodyValueState?.value ?: fallbackBodyValue
+    val currentBodyValue by rememberUpdatedState(bodyValue)
+    val currentClickHandlers by rememberUpdatedState(clickHandlers)
+    BasicTextField(
+        value = bodyValue,
+        onValueChange = { if (!isReadOnly) changeHandlers.onBodyValueChange(it) },
+        readOnly = isReadOnly,
+        onTextLayout = { textLayoutResultHolder.value = it },
+        visualTransformation = visualTransformation,
+        modifier =
+            Modifier.fillMaxWidth()
+                .then(if (isDesktop) Modifier.defaultMinSize(minHeight = 360.dp) else Modifier)
+                .padding(horizontal = bodyHorizontalPadding, vertical = 8.dp)
+                .testTag(TestTags.NOTE_BODY_INPUT)
+                .pointerInput(isDesktop, isReadOnly) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                        if (
+                            up != null &&
+                                (up.position - down.position).getDistance() <
+                                    viewConfiguration.touchSlop
+                        ) {
+                            val mods = currentEvent.keyboardModifiers
+                            val ctrlOrMeta = mods.isCtrlPressed || mods.isMetaPressed
+                            textLayoutResultHolder.value?.let { layout ->
+                                val offset = layout.getOffsetForPosition(up.position)
+                                val annotated = currentBodyValue.annotatedString
+                                val queryStart = (offset - 1).coerceAtLeast(0)
+                                val queryEnd = (offset + 1).coerceAtMost(annotated.length)
+                                val urlAnnotations =
+                                    annotated.getStringAnnotations("URL", queryStart, queryEnd)
+                                val link = urlAnnotations.firstOrNull {
+                                    offset in it.start until it.end ||
+                                        (offset == it.end &&
+                                            offset > it.start &&
+                                            layout.getBoundingBox(it.end - 1).contains(up.position))
+                                }
+                                if (link != null) {
+                                    val displayText = annotated.text.substring(link.start, link.end)
+                                    if (isDesktop && !isReadOnly) {
+                                        if (ctrlOrMeta) {
+                                            currentClickHandlers.onOpenLinkDirect(link.item)
                                         }
-                                        if (link != null) {
-                                            val displayText =
-                                                annotated.text.substring(link.start, link.end)
-                                            if (isDesktop && !isReadOnly) {
-                                                if (ctrlOrMeta) {
-                                                    currentClickHandlers.onOpenLinkDirect(link.item)
-                                                }
-                                            } else {
-                                                currentClickHandlers.onLinkClicked(
-                                                    link.item,
-                                                    displayText,
-                                                    TextRange(link.start, link.end),
-                                                )
-                                            }
-                                        }
+                                    } else {
+                                        currentClickHandlers.onLinkClicked(
+                                            link.item,
+                                            displayText,
+                                            TextRange(link.start, link.end),
+                                        )
                                     }
                                 }
                             }
                         }
-                        .semantics { contentDescription = bodyDesc },
-                textStyle =
-                    MaterialTheme.typography.bodyLarge.copy(
-                        color = LocalContentColor.current,
-                        fontSize = bodyFontSize,
-                    ),
-                cursorBrush = SolidColor(LocalContentColor.current),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (bodyValue.text.isEmpty()) {
-                            Text(
-                                text = stringResource(Res.string.note),
-                                style =
-                                    MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = bodyFontSize
-                                    ),
-                                color = LocalContentColor.current.copy(alpha = 0.6f),
-                            )
-                        }
-                        innerTextField()
                     }
-                },
-            )
+                }
+                .semantics { contentDescription = bodyDesc },
+        textStyle =
+            MaterialTheme.typography.bodyLarge.copy(
+                color = LocalContentColor.current,
+                fontSize = bodyFontSize,
+            ),
+        cursorBrush = SolidColor(LocalContentColor.current),
+        decorationBox = { innerTextField ->
+            Box {
+                if (bodyValue.text.isEmpty()) {
+                    Text(
+                        text = stringResource(Res.string.note),
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = bodyFontSize),
+                        color = LocalContentColor.current.copy(alpha = 0.6f),
+                    )
+                }
+                innerTextField()
+            }
         },
     )
 }
@@ -315,12 +342,30 @@ fun EditNoteScreen(
     state: EditNoteUiState,
     onAction: (EditNoteAction) -> Unit,
     modifier: Modifier = Modifier,
+    bodyValueState: State<TextFieldValue>? = null,
 ) {
     val noteState =
-        remember(state) {
+        remember(
+            state.title,
+            if (bodyValueState == null) state.bodyValue else EMPTY_BODY_VALUE,
+            state.createdTimestamp,
+            state.modifiedTimestamp,
+            state.images,
+            state.mediaRoot,
+            state.files,
+            state.audios,
+            state.labels,
+            state.reminders,
+            state.pinned,
+            state.viewMode,
+            state.folder,
+            state.type,
+            state.isPinnedToStatus,
+            state.isLoading,
+        ) {
             EditNoteState(
                 title = state.title,
-                bodyValue = state.bodyValue,
+                bodyValue = if (bodyValueState == null) state.bodyValue else EMPTY_BODY_VALUE,
                 createdTimestamp = state.createdTimestamp,
                 modifiedTimestamp = state.modifiedTimestamp,
                 images = state.images,
@@ -538,6 +583,7 @@ fun EditNoteScreen(
             formattingState = state.formattingState,
             changeHandlers = changeHandlers,
             clickHandlers = clickHandlers,
+            bodyValueState = bodyValueState,
         )
 
         EditorDialogs(

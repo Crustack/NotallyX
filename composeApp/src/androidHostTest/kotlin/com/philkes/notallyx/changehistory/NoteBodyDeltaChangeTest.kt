@@ -5,9 +5,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import com.philkes.notallyx.core.ui.extensions.preserveStylesWithDiffFrom
+import com.philkes.notallyx.core.ui.extensions.toAnnotatedString
+import com.philkes.notallyx.data.model.SpanRepresentation
 import com.philkes.notallyx.feature.editor.NoteModel
 import com.philkes.notallyx.feature.editor.history.changes.NoteBodyDeltaChange
 import com.philkes.notallyx.feature.editor.history.computeBodyDelta
+import com.philkes.notallyx.feature.editor.history.computeBodyDeltaFromDiff
 import com.philkes.notallyx.feature.editor.history.findDifferingRange
 import com.philkes.notallyx.feature.editor.history.replaceRangeWithSpans
 import org.junit.Assert.assertEquals
@@ -315,5 +319,56 @@ class NoteBodyDeltaChangeTest {
                 timestamp = t0 + 100L,
             )
         assertFalse(c1.tryMergeWith(multiChar))
+    }
+
+    @Test
+    fun `computeBodyDeltaFromDiff matches computeBodyDelta and round-trips undo redo on 20KB rich note`() {
+        val sb = StringBuilder(21_000)
+        val spans = mutableListOf<SpanRepresentation>()
+        repeat(52) { p ->
+            val start = sb.length
+            sb.append(
+                "Paragraph $p: Rich text note content for delta undo redo verification. ".repeat(5)
+            )
+            spans.add(SpanRepresentation(start = start, end = start + 18, bold = true))
+            sb.append("\n\n")
+        }
+        val initial =
+            TextFieldValue(sb.toString().toAnnotatedString(spans), selection = TextRange(0))
+        val model = createMockModel(initial)
+
+        val token = " [LT1]"
+        val incoming = TextFieldValue(token + initial.text, selection = TextRange(token.length))
+        val preserved = incoming.preserveStylesWithDiffFrom(initial)
+
+        val fastDelta =
+            computeBodyDeltaFromDiff(
+                oldValue = initial,
+                newValue = preserved.value,
+                oldEditStart = preserved.oldEditStart,
+                oldEditEnd = preserved.oldEditEnd,
+                newEditEnd = preserved.newEditEnd,
+                notallyModel = model,
+            )
+        val referenceDelta = computeBodyDelta(initial, preserved.value, model)!!
+
+        assertEquals(referenceDelta.startOffset, fastDelta.startOffset)
+        assertEquals(referenceDelta.deletedText, fastDelta.deletedText)
+        assertEquals(referenceDelta.insertedText, fastDelta.insertedText)
+
+        model.body = preserved.value
+        fastDelta.undo()
+        assertEquals(initial.text, model.body.text)
+        assertEquals(
+            initial.annotatedString.spanStyles.size,
+            model.body.annotatedString.spanStyles.size,
+        )
+
+        fastDelta.redo()
+        assertEquals(preserved.value.text, model.body.text)
+        assertEquals(
+            preserved.value.annotatedString.spanStyles.size,
+            model.body.annotatedString.spanStyles.size,
+        )
     }
 }

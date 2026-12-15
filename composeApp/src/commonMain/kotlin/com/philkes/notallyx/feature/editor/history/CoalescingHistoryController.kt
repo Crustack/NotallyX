@@ -40,8 +40,9 @@ class CoalescingHistoryController<T>(
         after: T,
         coalescingKey: String? = null,
         breakBoundary: Boolean = false,
+        skipEqualityCheck: Boolean = false,
     ) {
-        if (before == after) return
+        if (!skipEqualityCheck && (before === after || before == after)) return
         val now = clockMs()
         val top = history.peek()
         if (

@@ -115,3 +115,40 @@
 | **Desktop `WARN` count** | `10` -> **`4`** (6 metrics flipped to `PASS`) | `db_overview_query` & `app_launch_warm` flipped to `PASS` |
 
 **Next Bottleneck to Tackle:** Bottleneck #2 (`long_note_20kb__edit_input_latency`: `203.5 ms` vs `60.1 ms` short on Desktop, `670.5 ms` vs `384.5 ms` short on Android) and Bottleneck #4 (`BaseNoteCard` scroll jank: `93.3%` janky frames on Android debug).
+
+---
+
+### 2026-12-15 — Bottleneck #2 Resolved (Editor Body State Isolation, Single-Pass Span/Delta Diffing, Zero-Copy `AnnotatedString`, Desktop Span Preservation)
+
+**Profiling Findings:**
+- Raw Skia `MultiParagraph` layout of 20 KB + 78 spans takes `~10.3 ms` per layout pass on Desktop; the remaining latency came from:
+  1. **Android `EditNoteViewModel` asynchronous `combine(...)` hop + double 20 KB diffing**: `_bodyValue` was bundled into the `combine(...)` pipeline (forcing an async coroutine hop before `BasicTextField` received keystroke updates and emitting twice on first edit when `canUndo` flipped), while `preserveStylesFrom` and `computeBodyDelta` each scanned the full 20 KB text separately and `preserveStylesFrom` rebuilt a fresh 20 KB `AnnotatedString` even on selection-only clicks.
+  2. **Monolithic editor recomposition (`EditNoteScreen` / `EditScreen` / `EditScreenScaffold`)**: `bodyValue` lived inside `EditNoteState`, causing the entire TopAppBar, BottomBar, Title `BasicTextField`, unmemoized `Date.formatDate()`, and Desktop `PlatformTooltip` toolbar to recompose on every keystroke and cursor tap.
+  3. **Desktop `EditNoteRoute` issues**: `editVersion++` (Compose state) + un-remembered `onAction` lambda invalidated `EditNoteRoute` and `EditNoteScreen` handlers on every keystroke; additionally, `onBodyChange` was missing `preserveStylesFrom` — silently wiping all formatting spans to `0` on the first keystroke (which meant the pre-B2 Desktop baseline iterations 2–3 had been measuring 0-span plain text!).
+  4. **Formatting utilities**: `buildAnnotatedString` copied the 20 KB string twice via `AnnotatedString.Builder` even when there were no URL annotations; `normalize()` always allocated `groupBy` + two sorts even on already-disjoint spans; `isFormatCovered` was O(N × M) per-character (up to 6.4M checks on Select All).
+
+**Changes Made:**
+1. **Single-Pass Diff & Zero-Alloc Fast-Paths** (`TextFieldFormattingExtensions.kt`, `TextFormattingExtensions.kt`, `AnnotatedStringExt.kt`):
+   - Added `preserveStylesWithDiffFrom` returning `PreservedTextFieldChange` with precomputed `(oldEditStart, oldEditEnd, newEditEnd)` and reusing `oldAnnotated` directly (`===`) on selection-only moves.
+   - Replaced `Pair<Int, Int>` allocations with bit-packed `Long` bounds, added fast-path to `normalize()` for already-normalized spans, constructed `AnnotatedString(text, spanStyles)` directly when `urlAnnotations.isEmpty()`, and upgraded `isFormatCovered` to O(M log M) interval coverage.
+   - Added `computeBodyDeltaFromDiff` reusing the single-pass diff bounds with `EMPTY_ANNOTATED_STRING` short-circuiting.
+2. **Synchronous Isolated Body State & Zero-Chrome Recomposition** (`EditNoteViewModel.kt`, `AndroidEditNoteRoute.kt`, `EditNoteScreen.kt`, `EditScreen.kt`, `EditNoteRoute.kt`):
+   - Exposed `EditNoteViewModel.bodyValueState` updated synchronously on keystroke and removed `_bodyValue` from the heavy `combine(...)` pipeline (keeping `_formattingState` inside `combine` so collapsed-cursor typing emits 0 `EditNoteUiState` rebuilds).
+   - Isolated `BasicTextField` inside `EditNoteBodyField` reading `bodyValueState` so `EditScreen` / `EditScreenScaffold` never recompose on body edits or cursor taps; replaced `mutableStateOf<TextLayoutResult?>` with a non-snapshot holder; narrowed URL tap annotation lookup to `(offset - 1)..(offset + 1)`; memoized `formattedDateText` in `EditScreen.kt`.
+   - On Desktop `EditNoteRoute.kt`: isolated `bodyValueState`, replaced state-backed `editVersion` with `MutableSharedFlow` `collectLatest` auto-save, derived `formattingState` via `derivedStateOf`, stabilized `onAction`, skipped redundant `before == after` 20 KB equality in `CoalescingHistoryController`, and wired `preserveStylesWithDiffFrom` to fix Desktop span loss on edit.
+
+**Measured Before / After (1,000 Notes, `P50`, `N=3`):**
+
+| Metric | Desktop Post-B1 -> Post-B2 | Android Debug Post-B1 -> Post-B2 (Delta) |
+|---|---|---|
+| **`long_note_20kb__edit_input_latency`** | `203.5 ms`* -> `236.4 ms` (*now preserves all 78 spans; pre-B2 dropped spans to 0 on iter 1*) | `670.5 ms` -> **`501.8 ms`** (**`-168.7 ms` / `-25.2%`**) |
+| **20 KB vs Short edit overhead (`long - short`)** | `+143.4 ms`* -> `+180.9 ms` (with 78 active spans) | `+285.9 ms` (`1.74×`) -> **`+118.0 ms`** (`1.31×`, **overhead cut `-58.7%`**) |
+| **`long_note_20kb__open_to_editable`** | `445.8 ms`* -> `501.4 ms` | `1,107.6 ms` -> **`971.0 ms`** (**`-136.6 ms` / `-12.3%`**) |
+| **`short_note__edit_input_latency`** | `60.1 ms` -> **`55.5 ms`** (`-7.6%`) | `384.5 ms` -> `383.8 ms` |
+| **`media_note_6img_4files__edit_input_latency`** | `290.0 ms` -> `305.4 ms` | `545.2 ms` -> **`483.1 ms`** (`-11.4%`) |
+| **`long_note_20kb_warm` Android frame timing** | N/A | **`P50 = 17.0 ms`**, janky frames **`62.5%`** (10/16) |
+| **`db_update_single_long_note`** | `5.9 ms` -> **`3.1 ms`** (`-47.1%`) | `3.5 ms` -> **`3.3 ms`** |
+
+**Remaining Structural Floor:** The residual `+118 ms` (Android debug) / `+181 ms` (Desktop) difference between a short note and a 20 KB / 78-span note is inside Compose's single-`BasicTextField` `MultiParagraph` (re-shaping and painting all 52 paragraphs / ~400 lines on every text edit inside an unbounded `verticalScroll`). Breaking below that floor would require a virtualized block/paragraph editor architecture.
+
+**Next Bottleneck to Tackle:** Bottleneck #4 (`BaseNoteCard` overview scroll jank: `96.7%` janky frames, `P50 = 133.0 ms` on Android debug) or Bottleneck #3 (note open Compose mount latency).

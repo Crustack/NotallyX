@@ -95,19 +95,25 @@ data class TextDelta(
     val insertedText: AnnotatedString,
 )
 
+private val EMPTY_ANNOTATED_STRING = AnnotatedString("")
+
 fun computeAnnotatedStringDelta(
     oldStr: AnnotatedString,
     newStr: AnnotatedString,
 ): TextDelta? {
-    if (oldStr == newStr) return null
+    if (oldStr === newStr || oldStr == newStr) return null
 
     val oldText = oldStr.text
     val newText = newStr.text
 
-    if (oldText == newText) {
+    if (oldText === newText || oldText == newText) {
         val (diffStart, diffEnd) = findDifferingRange(oldStr, newStr)
-        val deletedSlice = oldStr.subSequence(diffStart, diffEnd)
-        val insertedSlice = newStr.subSequence(diffStart, diffEnd)
+        val deletedSlice =
+            if (diffStart == diffEnd) EMPTY_ANNOTATED_STRING
+            else oldStr.subSequence(diffStart, diffEnd)
+        val insertedSlice =
+            if (diffStart == diffEnd) EMPTY_ANNOTATED_STRING
+            else newStr.subSequence(diffStart, diffEnd)
 
         return TextDelta(
             startOffset = diffStart,
@@ -129,11 +135,30 @@ fun computeAnnotatedStringDelta(
         newSuffix--
     }
 
-    val deletedSlice = oldStr.subSequence(prefix, oldSuffix + 1)
-    val insertedSlice = newStr.subSequence(prefix, newSuffix + 1)
+    return buildTextDeltaFromBounds(
+        oldStr = oldStr,
+        newStr = newStr,
+        oldEditStart = prefix,
+        oldEditEnd = oldSuffix + 1,
+        newEditEnd = newSuffix + 1,
+    )
+}
 
+internal fun buildTextDeltaFromBounds(
+    oldStr: AnnotatedString,
+    newStr: AnnotatedString,
+    oldEditStart: Int,
+    oldEditEnd: Int,
+    newEditEnd: Int,
+): TextDelta {
+    val deletedSlice =
+        if (oldEditStart >= oldEditEnd) EMPTY_ANNOTATED_STRING
+        else oldStr.subSequence(oldEditStart, oldEditEnd)
+    val insertedSlice =
+        if (oldEditStart >= newEditEnd) EMPTY_ANNOTATED_STRING
+        else newStr.subSequence(oldEditStart, newEditEnd)
     return TextDelta(
-        startOffset = prefix,
+        startOffset = oldEditStart,
         deletedText = deletedSlice,
         insertedText = insertedSlice,
     )
@@ -149,6 +174,34 @@ fun computeBodyDelta(
         computeAnnotatedStringDelta(oldValue.annotatedString, newValue.annotatedString)
             ?: return null
 
+    return NoteBodyDeltaChange(
+        notallyModel = notallyModel,
+        startOffset = delta.startOffset,
+        deletedText = delta.deletedText,
+        insertedText = delta.insertedText,
+        oldSelection = oldValue.selection,
+        newSelection = newValue.selection,
+        onBodyUpdated = onBodyUpdated,
+    )
+}
+
+fun computeBodyDeltaFromDiff(
+    oldValue: TextFieldValue,
+    newValue: TextFieldValue,
+    oldEditStart: Int,
+    oldEditEnd: Int,
+    newEditEnd: Int,
+    notallyModel: NoteModel,
+    onBodyUpdated: (TextFieldValue) -> Unit = {},
+): NoteBodyDeltaChange {
+    val delta =
+        buildTextDeltaFromBounds(
+            oldStr = oldValue.annotatedString,
+            newStr = newValue.annotatedString,
+            oldEditStart = oldEditStart,
+            oldEditEnd = oldEditEnd,
+            newEditEnd = newEditEnd,
+        )
     return NoteBodyDeltaChange(
         notallyModel = notallyModel,
         startOffset = delta.startOffset,

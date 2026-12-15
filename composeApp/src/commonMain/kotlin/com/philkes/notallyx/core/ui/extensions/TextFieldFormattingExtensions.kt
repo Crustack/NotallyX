@@ -208,95 +208,163 @@ fun TextFieldValue.removeLink(range: TextRange): TextFieldValue {
     return copy(annotatedString = newAnnotatedString)
 }
 
-fun TextFieldValue.preserveStylesFrom(previousValue: TextFieldValue): TextFieldValue {
+data class PreservedTextFieldChange(
+    val value: TextFieldValue,
+    val textChanged: Boolean,
+    val spansChanged: Boolean,
+    val oldEditStart: Int = 0,
+    val oldEditEnd: Int = 0,
+    val newEditEnd: Int = 0,
+)
+
+fun TextFieldValue.preserveStylesFrom(previousValue: TextFieldValue): TextFieldValue =
+    preserveStylesWithDiffFrom(previousValue).value
+
+fun TextFieldValue.preserveStylesWithDiffFrom(
+    previousValue: TextFieldValue
+): PreservedTextFieldChange {
     val oldAnnotated = previousValue.annotatedString
     val oldText = oldAnnotated.text
     val newText = this.text
 
-    if (this.annotatedString == oldAnnotated) {
-        return this
+    if (this.annotatedString === oldAnnotated) {
+        return PreservedTextFieldChange(value = this, textChanged = false, spansChanged = false)
     }
 
-    if (
-        oldAnnotated.spanStyles.isEmpty() &&
-            oldAnnotated.getStringAnnotations("URL", 0, oldText.length).isEmpty()
-    ) {
-        return this
-    }
-
-    if (newText == oldText) {
-        val preserved =
-            buildAnnotatedString(
-                newText,
-                oldAnnotated.spanStyles,
-                oldAnnotated.getStringAnnotations("URL", 0, oldText.length),
+    val sameText = newText === oldText || newText == oldText
+    if (sameText) {
+        val hasOldFormatting =
+            oldAnnotated.spanStyles.isNotEmpty() ||
+                oldAnnotated.hasStringAnnotations("URL", 0, oldText.length)
+        if (!hasOldFormatting) {
+            return PreservedTextFieldChange(
+                value = this,
+                textChanged = false,
+                spansChanged = this.annotatedString != oldAnnotated,
             )
-        return copy(annotatedString = preserved)
+        }
+        // Selection/composition-only change: reuse oldAnnotated directly (O(1), zero allocation)
+        val preservedValue =
+            if (this.annotatedString == oldAnnotated) this else copy(annotatedString = oldAnnotated)
+        return PreservedTextFieldChange(
+            value = preservedValue,
+            textChanged = false,
+            spansChanged = false,
+        )
     }
 
-    // When text changed, calculate the difference and shift/adjust styles
+    // Text changed: compute single-pass prefix/suffix diff once for both span adjustment & undo
+    // delta.
+    val oldLen = oldText.length
+    val newLen = newText.length
+    val minLen = minOf(oldLen, newLen)
     var prefixLen = 0
-    while (
-        prefixLen < oldText.length &&
-            prefixLen < newText.length &&
-            oldText[prefixLen] == newText[prefixLen]
-    ) {
+    while (prefixLen < minLen && oldText[prefixLen] == newText[prefixLen]) {
         prefixLen++
     }
 
+    val maxSuffix = minLen - prefixLen
     var suffixLen = 0
     while (
-        suffixLen < (oldText.length - prefixLen) &&
-            suffixLen < (newText.length - prefixLen) &&
-            oldText[oldText.length - 1 - suffixLen] == newText[newText.length - 1 - suffixLen]
+        suffixLen < maxSuffix && oldText[oldLen - 1 - suffixLen] == newText[newLen - 1 - suffixLen]
     ) {
         suffixLen++
     }
 
     val oldEditStart = prefixLen
-    val oldEditEnd = oldText.length - suffixLen
-    val newEditEnd = newText.length - suffixLen
-    val delta = newText.length - oldText.length
+    val oldEditEnd = oldLen - suffixLen
+    val newEditEnd = newLen - suffixLen
 
-    val newStyles = mutableListOf<AnnotatedString.Range<SpanStyle>>()
-    for (range in oldAnnotated.spanStyles) {
-        val adjusted =
-            adjustRange(
+    val oldStyles = oldAnnotated.spanStyles
+    val hasUrls = oldAnnotated.hasStringAnnotations("URL", 0, oldLen)
+    if (oldStyles.isEmpty() && !hasUrls) {
+        return PreservedTextFieldChange(
+            value = this,
+            textChanged = true,
+            spansChanged = false,
+            oldEditStart = oldEditStart,
+            oldEditEnd = oldEditEnd,
+            newEditEnd = newEditEnd,
+        )
+    }
+
+    val delta = newLen - oldLen
+    val newStyles = ArrayList<AnnotatedString.Range<SpanStyle>>(oldStyles.size)
+    for (i in oldStyles.indices) {
+        val range = oldStyles[i]
+        val packed =
+            adjustRangePacked(
                 range.start,
                 range.end,
                 oldEditStart,
                 oldEditEnd,
                 newEditEnd,
                 delta,
-                newText.length,
+                newLen,
             )
-        if (adjusted != null) {
-            newStyles.add(AnnotatedString.Range(range.item, adjusted.first, adjusted.second))
+        if (packed != INVALID_RANGE) {
+            val adjStart = unpackStart(packed)
+            val adjEnd = unpackEnd(packed)
+            if (adjStart == range.start && adjEnd == range.end) {
+                newStyles.add(range)
+            } else {
+                newStyles.add(AnnotatedString.Range(range.item, adjStart, adjEnd))
+            }
         }
     }
 
-    val newUrls = mutableListOf<AnnotatedString.Range<String>>()
-    for (range in oldAnnotated.getStringAnnotations("URL", 0, oldText.length)) {
-        val adjusted =
-            adjustRange(
-                range.start,
-                range.end,
-                oldEditStart,
-                oldEditEnd,
-                newEditEnd,
-                delta,
-                newText.length,
-            )
-        if (adjusted != null) {
-            newUrls.add(AnnotatedString.Range(range.item, adjusted.first, adjusted.second))
+    val newUrls =
+        if (hasUrls) {
+            val oldUrls = oldAnnotated.getStringAnnotations("URL", 0, oldLen)
+            ArrayList<AnnotatedString.Range<String>>(oldUrls.size).apply {
+                for (i in oldUrls.indices) {
+                    val range = oldUrls[i]
+                    val packed =
+                        adjustRangePacked(
+                            range.start,
+                            range.end,
+                            oldEditStart,
+                            oldEditEnd,
+                            newEditEnd,
+                            delta,
+                            newLen,
+                        )
+                    if (packed != INVALID_RANGE) {
+                        val adjStart = unpackStart(packed)
+                        val adjEnd = unpackEnd(packed)
+                        if (adjStart == range.start && adjEnd == range.end) {
+                            add(range)
+                        } else {
+                            add(AnnotatedString.Range(range.item, adjStart, adjEnd))
+                        }
+                    }
+                }
+            }
+        } else {
+            emptyList()
         }
-    }
 
     val updatedAnnotatedString = buildAnnotatedString(newText, newStyles.normalize(), newUrls)
-    return copy(annotatedString = updatedAnnotatedString)
+    return PreservedTextFieldChange(
+        value = copy(annotatedString = updatedAnnotatedString),
+        textChanged = true,
+        spansChanged = true,
+        oldEditStart = oldEditStart,
+        oldEditEnd = oldEditEnd,
+        newEditEnd = newEditEnd,
+    )
 }
 
-private fun adjustRange(
+private const val INVALID_RANGE = -1L
+
+private fun packRange(start: Int, end: Int): Long =
+    (start.toLong() shl 32) or (end.toLong() and 0xFFFF_FFFFL)
+
+private fun unpackStart(packed: Long): Int = (packed ushr 32).toInt()
+
+private fun unpackEnd(packed: Long): Int = packed.toInt()
+
+private fun adjustRangePacked(
     start: Int,
     end: Int,
     oldEditStart: Int,
@@ -304,7 +372,7 @@ private fun adjustRange(
     newEditEnd: Int,
     delta: Int,
     maxLength: Int,
-): Pair<Int, Int>? {
+): Long {
     val newStart: Int
     val newEnd: Int
 
@@ -326,7 +394,7 @@ private fun adjustRange(
         }
         // Span is entirely within the replaced/deleted edit
         start >= oldEditStart && end <= oldEditEnd -> {
-            return null
+            return INVALID_RANGE
         }
         // Edit overlaps the end of the span
         start < oldEditStart -> {
@@ -342,5 +410,5 @@ private fun adjustRange(
 
     val clampedStart = newStart.coerceIn(0, maxLength)
     val clampedEnd = newEnd.coerceIn(0, maxLength)
-    return if (clampedStart < clampedEnd) Pair(clampedStart, clampedEnd) else null
+    return if (clampedStart < clampedEnd) packRange(clampedStart, clampedEnd) else INVALID_RANGE
 }

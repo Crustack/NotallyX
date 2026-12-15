@@ -54,6 +54,8 @@ fun EditNoteRoute(
     remember(key) { viewModel.prepareForKey(key) }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val bodyValueState = viewModel.bodyValueState.collectAsStateWithLifecycle()
+    val onAction = remember(viewModel) { viewModel::onAction }
 
     BackHandler(enabled = uiState.activeBottomSheet == null && uiState.activeDialog == null) {
         viewModel.onAction(EditNoteAction.BackClicked)
@@ -247,7 +249,8 @@ fun EditNoteRoute(
 
     EditNoteScreen(
         state = uiState,
-        onAction = viewModel::onAction,
+        onAction = onAction,
         modifier = modifier,
+        bodyValueState = bodyValueState,
     )
 }

@@ -27,8 +27,12 @@ import com.philkes.notallyx.bold
 import com.philkes.notallyx.clear_formatting
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
+import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.Color
 import com.philkes.notallyx.data.model.Folder
+import com.philkes.notallyx.data.model.NoteViewMode
+import com.philkes.notallyx.data.model.SpanRepresentation
+import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.edit
 import com.philkes.notallyx.italic
@@ -529,6 +533,69 @@ class EditRouteCommonTest : CommonComposeUiTestBase() {
             val note = noteDao.get(noteId)
             assertNotNull(note)
             assertEquals(listOf("Work"), note?.labels)
+        }
+    }
+
+    @Test
+    fun editRichTextNote_typingPreservesAndShiftsFormattingSpans() = runUiTest {
+        val originalBody = "BoldWord and ItalicWord"
+        val noteId = runBlocking {
+            noteDao.insert(
+                BaseNote(
+                    id = 0L,
+                    type = Type.NOTE,
+                    folder = Folder.NOTES,
+                    color = BaseNote.COLOR_DEFAULT,
+                    title = "Formatted Note",
+                    pinned = false,
+                    timestamp = 1_700_000_000_000L,
+                    modifiedTimestamp = 1_700_000_000_000L,
+                    labels = emptyList(),
+                    body = originalBody,
+                    spans =
+                        listOf(
+                            SpanRepresentation(start = 0, end = 8, bold = true),
+                            SpanRepresentation(start = 13, end = 23, italic = true),
+                        ),
+                    items = emptyList(),
+                    images = emptyList(),
+                    files = emptyList(),
+                    audios = emptyList(),
+                    reminders = emptyList(),
+                    viewMode = NoteViewMode.EDIT,
+                    isPinnedToStatus = false,
+                )
+            )
+        }
+        var backCalled = false
+
+        setContent {
+            NotallyXTheme {
+                EditNoteRoute(
+                    noteId = noteId,
+                    noteDao = noteDao,
+                    onBack = { backCalled = true },
+                )
+            }
+        }
+
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithText("Formatted Note").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        val bodyNode = onNodeWithTag(TestTags.NOTE_BODY_INPUT)
+        bodyNode.performClick()
+        bodyNode.performTextInput("X")
+
+        onNodeWithTag(TestTags.SAVE_AND_CLOSE_BUTTON).performClick()
+        waitUntil(timeoutMillis = 5_000) { backCalled }
+
+        runBlocking {
+            val saved = noteDao.get(noteId)
+            assertNotNull(saved)
+            assertTrue("Expected typed text to be saved", saved!!.body.contains("X"))
+            assertTrue("Expected bold span to be preserved", saved.spans.any { it.bold })
+            assertTrue("Expected italic span to be preserved", saved.spans.any { it.italic })
         }
     }
 }

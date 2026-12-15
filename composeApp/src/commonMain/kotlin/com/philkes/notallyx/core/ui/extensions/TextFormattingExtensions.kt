@@ -148,11 +148,27 @@ fun AnnotatedString.isFormatCovered(
     predicate: (SpanStyle) -> Boolean,
 ): Boolean {
     if (start >= end) return false
-    for (i in start until end) {
-        val covered = spanStyles.any { it.start <= i && it.end > i && predicate(it.item) }
-        if (!covered) return false
+    var matching: MutableList<AnnotatedString.Range<SpanStyle>>? = null
+    for (range in spanStyles) {
+        if (range.start < end && range.end > start && predicate(range.item)) {
+            if (range.start <= start && range.end >= end) {
+                return true
+            }
+            if (matching == null) matching = ArrayList()
+            matching.add(range)
+        }
     }
-    return true
+    val intervals = matching ?: return false
+    intervals.sortBy { it.start }
+    var coveredUntil = start
+    for (range in intervals) {
+        if (range.start > coveredUntil) return false
+        if (range.end > coveredUntil) {
+            coveredUntil = range.end
+            if (coveredUntil >= end) return true
+        }
+    }
+    return coveredUntil >= end
 }
 
 fun List<AnnotatedString.Range<SpanStyle>>.removeStyleRange(
@@ -233,8 +249,34 @@ fun List<AnnotatedString.Range<String>>.removeAnnotationRange(
 
 fun List<AnnotatedString.Range<SpanStyle>>.normalize(): List<AnnotatedString.Range<SpanStyle>> {
     if (size <= 1) return this
+    // Fast-path: already non-empty, sorted by start, and no two equal-style ranges overlap or
+    // touch.
+    var alreadyNormalized = true
+    var prevStart = Int.MIN_VALUE
+    var maxEnd = Int.MIN_VALUE
+    for (i in indices) {
+        val r = this[i]
+        if (r.start >= r.end || r.start < prevStart) {
+            alreadyNormalized = false
+            break
+        }
+        if (r.start <= maxEnd) {
+            for (j in i - 1 downTo 0) {
+                val prev = this[j]
+                if (prev.end >= r.start && prev.item == r.item) {
+                    alreadyNormalized = false
+                    break
+                }
+            }
+            if (!alreadyNormalized) break
+        }
+        prevStart = r.start
+        if (r.end > maxEnd) maxEnd = r.end
+    }
+    if (alreadyNormalized) return this
+
     val grouped = this.filter { it.start < it.end }.groupBy { it.item }
-    val result = mutableListOf<AnnotatedString.Range<SpanStyle>>()
+    val result = ArrayList<AnnotatedString.Range<SpanStyle>>(size)
     for ((style, ranges) in grouped) {
         val sorted = ranges.sortedBy { it.start }
         var current: AnnotatedString.Range<SpanStyle>? = null
@@ -252,7 +294,8 @@ fun List<AnnotatedString.Range<SpanStyle>>.normalize(): List<AnnotatedString.Ran
             result.add(current)
         }
     }
-    return result.sortedBy { it.start }
+    result.sortBy { it.start }
+    return result
 }
 
 fun SpanStyle.withoutBold(): SpanStyle? {
@@ -300,17 +343,42 @@ fun buildAnnotatedString(
     spanStyles: List<AnnotatedString.Range<SpanStyle>>,
     urlAnnotations: List<AnnotatedString.Range<String>> = emptyList(),
 ): AnnotatedString {
+    val textLen = text.length
+    if (urlAnnotations.isEmpty()) {
+        if (spanStyles.isEmpty()) return AnnotatedString(text)
+        var allValid = true
+        for (i in spanStyles.indices) {
+            val r = spanStyles[i]
+            if (r.start < 0 || r.end > textLen || r.start >= r.end) {
+                allValid = false
+                break
+            }
+        }
+        if (allValid) {
+            return AnnotatedString(text = text, spanStyles = spanStyles)
+        }
+        val clamped = ArrayList<AnnotatedString.Range<SpanStyle>>(spanStyles.size)
+        for (i in spanStyles.indices) {
+            val r = spanStyles[i]
+            val s = r.start.coerceIn(0, textLen)
+            val e = r.end.coerceIn(0, textLen)
+            if (s < e) {
+                clamped.add(AnnotatedString.Range(r.item, s, e))
+            }
+        }
+        return AnnotatedString(text = text, spanStyles = clamped)
+    }
     val builder = AnnotatedString.Builder(text)
     for (range in spanStyles) {
-        val s = range.start.coerceIn(0, text.length)
-        val e = range.end.coerceIn(0, text.length)
+        val s = range.start.coerceIn(0, textLen)
+        val e = range.end.coerceIn(0, textLen)
         if (s < e) {
             builder.addStyle(range.item, s, e)
         }
     }
     for (range in urlAnnotations) {
-        val s = range.start.coerceIn(0, text.length)
-        val e = range.end.coerceIn(0, text.length)
+        val s = range.start.coerceIn(0, textLen)
+        val e = range.end.coerceIn(0, textLen)
         if (s < e) {
             builder.addStringAnnotation("URL", range.item, s, e)
         }
