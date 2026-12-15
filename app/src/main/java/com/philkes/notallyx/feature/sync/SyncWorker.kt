@@ -40,6 +40,7 @@ class SyncWorker(
 
     companion object {
         const val WORK_NAME = "com.philkes.notallyx.WebDavPeriodicSync"
+        const val RETRY_WORK_NAME = "com.philkes.notallyx.SyncNetworkRetry"
         private const val TAG = "SyncWorker"
     }
 }

@@ -279,4 +279,107 @@ class SyncLifecycleAndDisconnectTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun offlineSync_schedulesOneTimeRetryAndAutoRetriesWhenNetworkReturns() = runTest {
+        val configStore = InMemorySyncConfigStore()
+        val secretStore = InMemorySecurePreferencesStore()
+        var online = false
+        var retryScheduledFor: SyncBackendType? = null
+        var retryCancelledCount = 0
+        var networkCallback: (() -> Unit)? = null
+        val scheduler =
+            object : SyncBackgroundScheduler {
+                override fun schedulePeriodicSync(intervalMinutes: Int) {}
+
+                override fun cancelPeriodicSync() {}
+
+                override fun scheduleRetryOnNetworkAvailable(backendType: SyncBackendType) {
+                    retryScheduledFor = backendType
+                }
+
+                override fun cancelPendingRetry() {
+                    retryCancelledCount++
+                }
+
+                override fun startObservingNetwork(onNetworkAvailable: () -> Unit) {
+                    networkCallback = onNetworkAvailable
+                }
+
+                override fun stopObservingNetwork() {
+                    networkCallback = null
+                }
+
+                override fun isNetworkAvailable(): Boolean = online
+            }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val coordinator =
+            DefaultSyncCoordinator(
+                databaseProvider = { db },
+                webDavClient = webDav,
+                syncEngineFactory = { SyncEngine(it, webDav, crypto, kdfIterations = 1_000) },
+                configStore = configStore,
+                securePreferencesStore = secretStore,
+                backgroundScheduler = scheduler,
+                scope = scope,
+                debounceMillis = 50L,
+                reconnectDelayMillis = 20L,
+            )
+
+        try {
+            online = true
+            coordinator
+                .saveConfiguration(
+                    credentials =
+                        WebDavCredentials(
+                            serverUrl = "https://dav.example.com/dav",
+                            remoteBasePath = "/NotallyX",
+                            username = "alice",
+                            password = "pw",
+                        ),
+                    encryptionEnabled = false,
+                    encryptionPassphrase = "",
+                    autoSyncEnabled = true,
+                    syncIntervalMinutes = 0, // Manual & on-edit only — still retries on reconnect!
+                )
+                .getOrThrow()
+
+            // Device goes offline and user creates a note -> syncNow marks Offline & schedules
+            // retry
+            online = false
+            db.getBaseNoteDao().insert(sampleNote("Offline Note"))
+            val offlineResult = coordinator.syncNow()
+            assertTrue(offlineResult.isFailure)
+            assertTrue(coordinator.status.value is SyncStatus.Offline)
+            assertEquals(SyncBackendType.WEBDAV, retryScheduledFor)
+
+            // Wi-Fi reconnects -> NetworkCallback fires -> coordinator automatically retries sync
+            val cancelCountBeforeReconnect = retryCancelledCount
+            online = true
+            networkCallback?.invoke()
+
+            var synced = false
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                repeat(40) {
+                    if (
+                        coordinator.status.value is SyncStatus.Idle &&
+                            webDav.allFilePaths().any { it.startsWith("notes/") }
+                    ) {
+                        synced = true
+                        return@withContext
+                    }
+                    delay(50L)
+                }
+            }
+            assertTrue("Expected offline note to auto-sync once network returned", synced)
+            assertTrue(
+                "Expected pending retry job to be cancelled after sync succeeded",
+                retryCancelledCount > cancelCountBeforeReconnect,
+            )
+        } finally {
+            coordinator.stopObservingDatabase()
+            scope.cancel()
+        }
+    }
 }

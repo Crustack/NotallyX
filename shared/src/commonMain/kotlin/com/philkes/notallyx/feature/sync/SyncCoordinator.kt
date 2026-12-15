@@ -79,12 +79,15 @@ class DefaultSyncCoordinator(
     private val onAfterSyncApplied: (suspend (NotallyDatabase, SyncSummary) -> Unit)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val debounceMillis: Long = DEFAULT_DEBOUNCE_MILLIS,
+    private val reconnectDelayMillis: Long = DEFAULT_RECONNECT_DELAY_MILLIS,
     private val encryptionFeatureEnabled: Boolean = SyncConfig.FEATURE_FLAG_SYNC_ENCRYPTION,
 ) : SyncCoordinator {
 
     private val syncMutex = Mutex()
     private val isApplyingRemote = AtomicBoolean(false)
+    private val pendingNetworkRetry = AtomicBoolean(false)
     private var debounceJob: Job? = null
+    private var reconnectJob: Job? = null
     private var observerJob: Job? = null
     private var activeEngine: SyncEngine? = null
     private var activeEngineDb: NotallyDatabase? = null
@@ -117,6 +120,7 @@ class DefaultSyncCoordinator(
         if (cfg.enabled && cfg.autoSyncEnabled && cfg.syncIntervalMinutes > 0) {
             backgroundScheduler.schedulePeriodicSync(cfg.syncIntervalMinutes)
         }
+        backgroundScheduler.startObservingNetwork { onNetworkAvailable() }
         observerJob = scope.launch {
             runCatching {
                 db.invalidationTracker
@@ -140,12 +144,33 @@ class DefaultSyncCoordinator(
         observerJob = null
         debounceJob?.cancel()
         debounceJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        backgroundScheduler.stopObservingNetwork()
     }
 
     private fun scheduleDebouncedSync() {
         debounceJob?.cancel()
         debounceJob = scope.launch {
             delay(debounceMillis)
+            syncNow()
+        }
+    }
+
+    private fun onNetworkAvailable() {
+        val cfg = configStore.config.value
+        if (!cfg.enabled || !cfg.autoSyncEnabled) return
+        if (cfg.backendType == SyncBackendType.LOCAL_FOLDER) return
+        if (!pendingNetworkRetry.get() && _status.value !is SyncStatus.Offline) return
+        AppLogger.i(
+            TAG,
+            "Network became available while sync is offline/pending (${cfg.backendType}); scheduling retry",
+        )
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            if (reconnectDelayMillis > 0L) {
+                delay(reconnectDelayMillis)
+            }
             syncNow()
         }
     }
@@ -338,9 +363,13 @@ class DefaultSyncCoordinator(
 
         if (
             (cfg.backendType == SyncBackendType.WEBDAV || cfg.backendType == SyncBackendType.SMB) &&
-                !backgroundScheduler.isNetworkAvailable()
+                !backgroundScheduler.isNetworkAvailable(cfg.backendType)
         ) {
             AppLogger.i(TAG, "Skipping sync (${cfg.backendType}): network unavailable")
+            pendingNetworkRetry.set(true)
+            if (cfg.autoSyncEnabled) {
+                backgroundScheduler.scheduleRetryOnNetworkAvailable(cfg.backendType)
+            }
             _status.value = SyncStatus.Offline(lastSyncTimestamp = cfg.lastSyncTimestamp)
             return Result.failure(SyncException(SyncError.NetworkUnavailable))
         }
@@ -380,6 +409,8 @@ class DefaultSyncCoordinator(
 
             result.fold(
                 onSuccess = { summary ->
+                    pendingNetworkRetry.set(false)
+                    backgroundScheduler.cancelPendingRetry()
                     val newConflicts = latestCfg.lastConflictCount + summary.conflictsCreated
                     if (summary.downloadedNotes > 0 || summary.deletedNotes > 0) {
                         runCatching { onAfterSyncApplied?.invoke(db, summary) }
@@ -467,9 +498,17 @@ class DefaultSyncCoordinator(
                         throwable,
                     )
                     if (syncError is SyncError.NetworkUnavailable) {
+                        pendingNetworkRetry.set(true)
+                        if (latestCfg.autoSyncEnabled) {
+                            backgroundScheduler.scheduleRetryOnNetworkAvailable(
+                                latestCfg.backendType
+                            )
+                        }
                         _status.value =
                             SyncStatus.Offline(lastSyncTimestamp = latestCfg.lastSyncTimestamp)
                     } else {
+                        pendingNetworkRetry.set(false)
+                        backgroundScheduler.cancelPendingRetry()
                         configStore.update { it.copy(lastSyncError = syncError.toString()) }
                         _status.value =
                             SyncStatus.Error(
@@ -505,8 +544,11 @@ class DefaultSyncCoordinator(
             }
             _status.value = SyncStatus.Idle(cfg.lastSyncTimestamp, cfg.lastConflictCount)
         } else {
+            pendingNetworkRetry.set(false)
             debounceJob?.cancel()
+            reconnectJob?.cancel()
             backgroundScheduler.cancelPeriodicSync()
+            backgroundScheduler.cancelPendingRetry()
             _status.value = SyncStatus.Disabled
         }
     }
@@ -524,13 +566,20 @@ class DefaultSyncCoordinator(
         } else {
             backgroundScheduler.cancelPeriodicSync()
         }
+        if (!cfg.autoSyncEnabled) {
+            reconnectJob?.cancel()
+            backgroundScheduler.cancelPendingRetry()
+        }
     }
 
     override suspend fun disconnect() {
         syncMutex.withLock {
             AppLogger.i(TAG, "Disconnecting sync")
+            pendingNetworkRetry.set(false)
             debounceJob?.cancel()
+            reconnectJob?.cancel()
             backgroundScheduler.cancelPeriodicSync()
+            backgroundScheduler.cancelPendingRetry()
             activeEngine?.clearCachedKey()
             securePreferencesStore.dataStore.updateData { prefs ->
                 prefs.copy(syncPassword = "", syncPassphrase = "")
@@ -666,5 +715,6 @@ class DefaultSyncCoordinator(
     companion object {
         private const val TAG = "SyncCoordinator"
         const val DEFAULT_DEBOUNCE_MILLIS = 5_000L
+        const val DEFAULT_RECONNECT_DELAY_MILLIS = 1_500L
     }
 }
