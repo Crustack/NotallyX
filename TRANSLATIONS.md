@@ -19,35 +19,35 @@ See [Android Translations Converter](https://github.com/Crustack/android-transla
 <!-- translations:start -->
 | Language | Coverage |
 |----------|----------|
-| 🇺🇸 English | 100% (386/386) |
-| 🏳️ ar | 98% (381/386) |
-| 🇪🇸 Catalan | 98% (381/386) |
-| 🇨🇿 Czech | 98% (381/386) |
-| 🇩🇰 Danish | 98% (381/386) |
-| 🇩🇪 German | 98% (381/386) |
-| 🇬🇷 Greek | 98% (381/386) |
-| 🇪🇸 Spanish | 98% (381/386) |
-| 🇫🇷 French | 98% (381/386) |
-| 🇭🇺 Hungarian | 98% (381/386) |
-| 🇮🇩 Indonesian | 98% (381/386) |
-| 🇮🇹 Italian | 98% (381/386) |
-| 🇯🇵 Japanese | 98% (381/386) |
-| 🇲🇲 Burmese | 98% (381/386) |
-| 🇳🇴 Norwegian Bokmål | 98% (381/386) |
-| 🇳🇱 Dutch | 98% (381/386) |
-| 🇳🇴 Norwegian Nynorsk | 27% (107/386) |
-| 🇵🇱 Polish | 98% (381/386) |
-| 🇧🇷 Portuguese (Brazil) | 98% (381/386) |
-| 🇵🇹 Portuguese (Portugal) | 98% (381/386) |
-| 🇷🇴 Romanian | 98% (381/386) |
-| 🇷🇺 Russian | 98% (381/386) |
-| 🇸🇰 Slovak | 98% (381/386) |
-| 🇸🇮 Slovenian | 98% (381/386) |
-| 🇸🇪 Swedish | 98% (381/386) |
-| 🇵🇭 Tagalog | 16% (65/386) |
-| 🇹🇷 Turkish | 98% (381/386) |
-| 🇺🇦 Ukrainian | 98% (381/386) |
-| 🇻🇳 Vietnamese | 98% (381/386) |
-| 🇨🇳 Chinese (Simplified) | 98% (381/386) |
-| 🇹🇼 Chinese (Traditional) | 98% (381/386) |
+| 🇺🇸 English | 100% (482/482) |
+| 🏳️ ar | 79% (381/482) |
+| 🇪🇸 Catalan | 79% (381/482) |
+| 🇨🇿 Czech | 79% (381/482) |
+| 🇩🇰 Danish | 79% (381/482) |
+| 🇩🇪 German | 79% (381/482) |
+| 🇬🇷 Greek | 79% (381/482) |
+| 🇪🇸 Spanish | 79% (381/482) |
+| 🇫🇷 French | 79% (381/482) |
+| 🇭🇺 Hungarian | 79% (381/482) |
+| 🇮🇩 Indonesian | 79% (381/482) |
+| 🇮🇹 Italian | 79% (381/482) |
+| 🇯🇵 Japanese | 79% (381/482) |
+| 🇲🇲 Burmese | 79% (381/482) |
+| 🇳🇴 Norwegian Bokmål | 79% (381/482) |
+| 🇳🇱 Dutch | 79% (381/482) |
+| 🇳🇴 Norwegian Nynorsk | 22% (107/482) |
+| 🇵🇱 Polish | 79% (381/482) |
+| 🇧🇷 Portuguese (Brazil) | 79% (381/482) |
+| 🇵🇹 Portuguese (Portugal) | 79% (381/482) |
+| 🇷🇴 Romanian | 79% (381/482) |
+| 🇷🇺 Russian | 79% (381/482) |
+| 🇸🇰 Slovak | 79% (381/482) |
+| 🇸🇮 Slovenian | 79% (381/482) |
+| 🇸🇪 Swedish | 79% (381/482) |
+| 🇵🇭 Tagalog | 13% (65/482) |
+| 🇹🇷 Turkish | 79% (381/482) |
+| 🇺🇦 Ukrainian | 79% (381/482) |
+| 🇻🇳 Vietnamese | 79% (381/482) |
+| 🇨🇳 Chinese (Simplified) | 79% (381/482) |
+| 🇹🇼 Chinese (Traditional) | 79% (381/482) |
 <!-- translations:end -->
