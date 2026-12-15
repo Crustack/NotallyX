@@ -36,37 +36,60 @@ fun AnnotatedString.Builder.setSpan(tag: String, annotation: String, start: Int,
     }
 }
 
+private val BOLD_STYLE = SpanStyle(fontWeight = FontWeight.Bold)
+private val ITALIC_STYLE = SpanStyle(fontStyle = FontStyle.Italic)
+private val STRIKETHROUGH_STYLE = SpanStyle(textDecoration = TextDecoration.LineThrough)
+private val MONOSPACE_STYLE = SpanStyle(fontFamily = FontFamily.Monospace)
+private val LINK_STYLE =
+    SpanStyle(color = ComposeColor.Blue, textDecoration = TextDecoration.Underline)
+
 fun String.applySpans(representations: List<SpanRepresentation>): AnnotatedString {
-    val builder = AnnotatedString.Builder(this)
+    if (representations.isEmpty()) return AnnotatedString(this)
     val textLength = length
+    var hasLink = false
+    for (i in representations.indices) {
+        if (representations[i].link) {
+            hasLink = true
+            break
+        }
+    }
+    if (!hasLink) {
+        val styles = ArrayList<AnnotatedString.Range<SpanStyle>>(representations.size)
+        for (i in representations.indices) {
+            val span = representations[i]
+            val s = span.start.coerceIn(0, textLength)
+            val e = span.end.coerceIn(0, textLength)
+            if (s < e) {
+                if (span.bold) styles.add(AnnotatedString.Range(BOLD_STYLE, s, e))
+                if (span.italic) styles.add(AnnotatedString.Range(ITALIC_STYLE, s, e))
+                if (span.strikethrough) styles.add(AnnotatedString.Range(STRIKETHROUGH_STYLE, s, e))
+                if (span.monospace) styles.add(AnnotatedString.Range(MONOSPACE_STYLE, s, e))
+            }
+        }
+        return AnnotatedString(text = this, spanStyles = styles)
+    }
+    val builder = AnnotatedString.Builder(this)
     for (span in representations) {
         val start = span.start
         val end = span.end
 
         if (span.bold) {
-            builder.setSpan(SpanStyle(fontWeight = FontWeight.Bold), start, end)
+            builder.setSpan(BOLD_STYLE, start, end)
         }
         if (span.italic) {
-            builder.setSpan(SpanStyle(fontStyle = FontStyle.Italic), start, end)
+            builder.setSpan(ITALIC_STYLE, start, end)
         }
         if (span.strikethrough) {
-            builder.setSpan(SpanStyle(textDecoration = TextDecoration.LineThrough), start, end)
+            builder.setSpan(STRIKETHROUGH_STYLE, start, end)
         }
         if (span.monospace) {
-            builder.setSpan(SpanStyle(fontFamily = FontFamily.Monospace), start, end)
+            builder.setSpan(MONOSPACE_STYLE, start, end)
         }
         if (span.link) {
             val url =
                 span.linkData ?: getUrl(start.coerceIn(0, textLength), end.coerceIn(0, textLength))
             builder.setSpan("URL", url, start, end)
-            builder.setSpan(
-                SpanStyle(
-                    color = ComposeColor.Blue,
-                    textDecoration = TextDecoration.Underline,
-                ),
-                start,
-                end,
-            )
+            builder.setSpan(LINK_STYLE, start, end)
         }
     }
     return builder.toAnnotatedString()

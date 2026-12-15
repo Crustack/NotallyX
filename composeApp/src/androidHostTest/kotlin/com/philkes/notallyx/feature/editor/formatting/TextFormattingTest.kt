@@ -458,4 +458,27 @@ class TextFormattingTest {
         assertFalse(annotated.isFormatCovered(8, 12, isBold))
         assertTrue(annotated.isFormatCovered(11, 15, isBold))
     }
+
+    @Test
+    fun `test applySpans fast-paths handle empty spans and non-link spans`() {
+        val plain = "Plain overview snippet".applySpans(emptyList())
+        assertEquals("Plain overview snippet", plain.text)
+        assertTrue(plain.spanStyles.isEmpty())
+
+        val styled =
+            "Bold Italic Strike Mono"
+                .applySpans(
+                    listOf(
+                        SpanRepresentation(start = 0, end = 4, bold = true),
+                        SpanRepresentation(start = 5, end = 11, italic = true),
+                        SpanRepresentation(start = 12, end = 18, strikethrough = true),
+                        SpanRepresentation(start = 19, end = 23, monospace = true),
+                    )
+                )
+        assertEquals(4, styled.spanStyles.size)
+        assertTrue(styled.getFormattingState(0, 4).isBold)
+        assertTrue(styled.getFormattingState(5, 11).isItalic)
+        assertTrue(styled.getFormattingState(12, 18).isStrikethrough)
+        assertTrue(styled.getFormattingState(19, 23).isMonospace)
+    }
 }

@@ -5,6 +5,7 @@ import com.philkes.notallyx.feature.editor.listitem.checkItem
 import com.philkes.notallyx.feature.editor.listitem.init
 import com.philkes.notallyx.feature.editor.listitem.initChildren
 import com.philkes.notallyx.feature.editor.listitem.moveWithChildren
+import com.philkes.notallyx.feature.editor.listitem.previewItems
 import com.philkes.notallyx.feature.editor.listitem.removeWithChildren
 import com.philkes.notallyx.feature.editor.listitem.splitByChecked
 import com.philkes.notallyx.test.createListItem
@@ -432,5 +433,40 @@ class EditListLogicTest {
         assertEquals(listOf("Child B1", "Child A1"), items[0].children.map { it.body })
         assertTrue(items[3].children.isEmpty())
         items.forEachIndexed { index, item -> assertEquals(index, item.order) }
+    }
+
+    @Test
+    fun `test previewItems matches init take limit across orphan child and parent check state`() {
+        val raw =
+            listOf(
+                // Index 0: orphan child -> should become non-child
+                createListItem(body = "Orphan", checked = false, isChild = true, id = 0),
+                // Index 1: parent unchecked, but all its children (2, 3) are checked -> checked
+                createListItem(body = "ParentChecked", checked = false, isChild = false, id = 1),
+                createListItem(body = "ChildChecked1", checked = true, isChild = true, id = 2),
+                createListItem(body = "ChildChecked2", checked = true, isChild = true, id = 3),
+                // Index 4: parent checked, but child at index 5 (past limit=5!) is unchecked ->
+                // unchecked
+                createListItem(body = "ParentBroken", checked = true, isChild = false, id = 4),
+                createListItem(
+                    body = "ChildUncheckedPastLimit",
+                    checked = false,
+                    isChild = true,
+                    id = 5,
+                ),
+                createListItem(body = "Extra", checked = false, isChild = false, id = 6),
+            )
+
+        val expected = raw.init().take(5)
+        val actual = raw.previewItems(5)
+
+        assertEquals(expected.size, actual.size)
+        for (i in expected.indices) {
+            assertEquals("body[$i]", expected[i].body, actual[i].body)
+            assertEquals("isChild[$i]", expected[i].isChild, actual[i].isChild)
+            assertEquals("checked[$i]", expected[i].checked, actual[i].checked)
+        }
+        assertTrue(raw.previewItems(0).isEmpty())
+        assertTrue(emptyList<com.philkes.notallyx.data.model.ListItem>().previewItems(5).isEmpty())
     }
 }

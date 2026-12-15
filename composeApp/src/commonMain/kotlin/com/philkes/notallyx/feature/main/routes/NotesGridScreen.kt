@@ -55,6 +55,7 @@ import com.philkes.notallyx.core.ui.components.BaseNoteCard
 import com.philkes.notallyx.core.ui.components.NoteCardDisplayConfig
 import com.philkes.notallyx.core.ui.components.SampleNotes
 import com.philkes.notallyx.core.ui.components.SectionHeaderItem
+import com.philkes.notallyx.core.ui.components.rememberNoteCardStrings
 import com.philkes.notallyx.core.ui.platform.ContextualActionItem
 import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
@@ -174,6 +175,8 @@ fun NotesGridScreen(
                 )
             }
         }
+
+        val cardStrings = rememberNoteCardStrings()
 
         Box(modifier = Modifier.fillMaxSize().weight(1f)) {
             if (isLoading) {
@@ -298,6 +301,7 @@ fun NotesGridScreen(
                                             onShiftClick = onNoteShiftClick?.let { { it(note) } },
                                             contextMenuItems =
                                                 noteContextMenuItems?.invoke(note) ?: emptyList(),
+                                            cardStrings = cardStrings,
                                             onReminderClick = { onReminderClick(note, index) },
                                             modifier = Modifier.testTag(TestTags.NOTE_CARD),
                                         )
@@ -436,6 +440,7 @@ fun NotesGridScreen(
                                                 contextMenuItems =
                                                     noteContextMenuItems?.invoke(note)
                                                         ?: emptyList(),
+                                                cardStrings = cardStrings,
                                                 onReminderClick = { onReminderClick(note, index) },
                                                 modifier = Modifier.testTag(TestTags.NOTE_CARD),
                                             )

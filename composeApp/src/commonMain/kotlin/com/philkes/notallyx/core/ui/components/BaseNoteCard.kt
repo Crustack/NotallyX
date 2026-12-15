@@ -33,18 +33,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.cant_load_image_short
 import com.philkes.notallyx.core.preference.DateFormat
@@ -72,7 +78,7 @@ import com.philkes.notallyx.data.model.extensions.formatDate
 import com.philkes.notallyx.data.model.toColorString
 import com.philkes.notallyx.empty_list
 import com.philkes.notallyx.empty_note
-import com.philkes.notallyx.feature.editor.listitem.init
+import com.philkes.notallyx.feature.editor.listitem.previewItems
 import com.philkes.notallyx.modified_prefix
 import java.io.File
 import java.util.Date
@@ -104,6 +110,32 @@ data class NoteCardDisplayConfig(
     val hideImages: Boolean = false,
 )
 
+data class NoteCardStrings(
+    val emptyNote: String,
+    val emptyList: String,
+    val createdPrefix: String,
+    val modifiedPrefix: String,
+    val cantLoadImageShort: String,
+)
+
+@Composable
+fun rememberNoteCardStrings(): NoteCardStrings {
+    val emptyNote = stringResource(Res.string.empty_note)
+    val emptyList = stringResource(Res.string.empty_list)
+    val createdPrefix = stringResource(Res.string.created_prefix)
+    val modifiedPrefix = stringResource(Res.string.modified_prefix)
+    val cantLoadImageShort = stringResource(Res.string.cant_load_image_short)
+    return remember(emptyNote, emptyList, createdPrefix, modifiedPrefix, cantLoadImageShort) {
+        NoteCardStrings(
+            emptyNote = emptyNote,
+            emptyList = emptyList,
+            createdPrefix = createdPrefix,
+            modifiedPrefix = modifiedPrefix,
+            cantLoadImageShort = cantLoadImageShort,
+        )
+    }
+}
+
 /** Composable replacing recycler_base_note.xml layout. Exactly 1 BaseNoteCard composable. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -122,12 +154,21 @@ fun BaseNoteCard(
     onCtrlClick: (() -> Unit)? = null,
     onShiftClick: (() -> Unit)? = null,
     contextMenuItems: List<ContextualActionItem> = emptyList(),
+    cardStrings: NoteCardStrings? = null,
 ) {
     val isDesktop = PlatformLayoutConfig.useCompactDesktopControls
-    val interactionSource = remember { MutableInteractionSource() }
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val backgroundColor = parseNoteColor(baseNote.color)
-    val contentColor = contentColorFor(backgroundColor)
+    val interactionSource = if (isDesktop) remember { MutableInteractionSource() } else null
+    val isHovered =
+        if (interactionSource != null) {
+            val hovered by interactionSource.collectIsHoveredAsState()
+            hovered
+        } else {
+            false
+        }
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val backgroundColor =
+        remember(baseNote.color, surfaceColor) { parseNoteColorPure(baseNote.color, surfaceColor) }
+    val contentColor = remember(backgroundColor) { contentColorFor(backgroundColor) }
     val isDefaultColor = baseNote.color == BaseNote.COLOR_DEFAULT
     val stroke =
         when {
@@ -151,7 +192,10 @@ fun BaseNoteCard(
                 modifier
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .then(if (isDesktop) Modifier.hoverable(interactionSource) else Modifier)
+                    .then(
+                        if (interactionSource != null) Modifier.hoverable(interactionSource)
+                        else Modifier
+                    )
                     .clickableHoverIcon()
                     .platformCardPointerSelect(
                         enabled = onCtrlClick != null || onShiftClick != null,
@@ -171,22 +215,31 @@ fun BaseNoteCard(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Image Preview
                     if (baseNote.images.isNotEmpty() && !config.hideImages) {
+                        val firstImageName = baseNote.images[0].localName
                         val imageFile =
-                            if (imageRoot != null) File(imageRoot, baseNote.images[0].localName)
-                            else null
-                        ImagePreview(imageFile, baseNote)
+                            remember(imageRoot, firstImageName) {
+                                if (imageRoot != null) File(imageRoot, firstImageName) else null
+                            }
+                        ImagePreview(
+                            imageFile = imageFile,
+                            imageCount = baseNote.images.size,
+                            isGrid = isGrid,
+                            cantLoadText = cardStrings?.cantLoadImageShort,
+                        )
                     }
 
                     val contentPadding = if (isGrid) 10.dp else 12.dp
                     Column(modifier = Modifier.fillMaxWidth().padding(contentPadding)) {
                         // Title and Reminder
-                        val emptyNoteText = stringResource(Res.string.empty_note)
-                        val emptyListText = stringResource(Res.string.empty_list)
                         val titleText =
                             if (baseNote.title.isNotEmpty()) {
                                 baseNote.title
                             } else if (baseNote.hasNoContents() && baseNote.images.isEmpty()) {
-                                if (baseNote.type == Type.LIST) emptyListText else emptyNoteText
+                                if (baseNote.type == Type.LIST) {
+                                    cardStrings?.emptyList ?: stringResource(Res.string.empty_list)
+                                } else {
+                                    cardStrings?.emptyNote ?: stringResource(Res.string.empty_note)
+                                }
                             } else ""
                         val hasReminder = baseNote.reminders.isNotEmpty()
 
@@ -237,30 +290,66 @@ fun BaseNoteCard(
                                 if (titleText.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                 }
-                                val annotatedBody =
-                                    remember(baseNote.body, baseNote.spans) {
-                                        baseNote.body.toAnnotatedString(baseNote.spans)
-                                    }
-                                Text(
-                                    text = annotatedBody,
-                                    fontSize = config.textSize.displayBodySize.sp,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = LocalContentColor.current,
-                                    maxLines = if (config.maxLines >= 1) config.maxLines else 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                val effectiveMaxLines =
+                                    if (config.maxLines >= 1) config.maxLines else 1
+                                if (baseNote.spans.isEmpty()) {
+                                    Text(
+                                        text = baseNote.body,
+                                        fontSize = config.textSize.displayBodySize.sp,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = LocalContentColor.current,
+                                        maxLines = effectiveMaxLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    val annotatedBody =
+                                        remember(
+                                            baseNote.body,
+                                            baseNote.spans,
+                                            effectiveMaxLines,
+                                        ) {
+                                            val maxChars =
+                                                (effectiveMaxLines * 100).coerceIn(300, 1_200)
+                                            if (baseNote.body.length <= maxChars) {
+                                                baseNote.body.toAnnotatedString(baseNote.spans)
+                                            } else {
+                                                val previewText =
+                                                    baseNote.body.substring(0, maxChars)
+                                                val clampedSpans =
+                                                    baseNote.spans.mapNotNull { span ->
+                                                        if (span.start >= maxChars) null
+                                                        else {
+                                                            val end =
+                                                                span.end.coerceAtMost(maxChars)
+                                                            if (end > span.start) {
+                                                                if (end == span.end) span
+                                                                else span.copy(end = end)
+                                                            } else null
+                                                        }
+                                                    }
+                                                previewText.toAnnotatedString(clampedSpans)
+                                            }
+                                        }
+                                    Text(
+                                        text = annotatedBody,
+                                        fontSize = config.textSize.displayBodySize.sp,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = LocalContentColor.current,
+                                        maxLines = effectiveMaxLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
 
                         // Checklist for List
                         if (baseNote.type == Type.LIST && baseNote.items.isNotEmpty()) {
-                            val initializedItems =
-                                remember(baseNote.items) { baseNote.items.init() }
                             val forceShowFirstItem = config.maxItems < 1 && baseNote.title.isEmpty()
+                            val displayLimit = if (forceShowFirstItem) 1 else config.maxItems
                             val displayedItems =
-                                initializedItems.take(
-                                    if (forceShowFirstItem) 1 else config.maxItems
-                                )
+                                remember(baseNote.items, displayLimit) {
+                                    baseNote.items.previewItems(displayLimit)
+                                }
 
                             if (displayedItems.isNotEmpty()) {
                                 if (titleText.isNotEmpty()) {
@@ -294,10 +383,9 @@ fun BaseNoteCard(
                                             )
                                         }
                                     }
-                                    if (initializedItems.size > displayedItems.size) {
+                                    if (baseNote.items.size > displayedItems.size) {
                                         Text(
-                                            text =
-                                                "+${initializedItems.size - displayedItems.size}",
+                                            text = "+${baseNote.items.size - displayedItems.size}",
                                             fontSize = config.textSize.displaySmallerSize.sp,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = LocalContentColor.current,
@@ -309,27 +397,49 @@ fun BaseNoteCard(
                         }
 
                         // Metadata Footnote
-                        val createdLabel = stringResource(Res.string.created_prefix)
-                        val modifiedLabel = stringResource(Res.string.modified_prefix)
-                        val (dateTimestamp, datePrefix) =
+                        val showDate =
+                            config.dateFormat != DateFormat.NONE ||
+                                config.timeFormat != TimeFormat.NONE
+                        val dateTimestamp: Long?
+                        val datePrefix: String?
+                        if (showDate) {
                             when (config.sortBy) {
-                                NotesSortBy.CREATION_DATE -> Pair(baseNote.timestamp, createdLabel)
-                                NotesSortBy.MODIFIED_DATE ->
-                                    Pair(baseNote.modifiedTimestamp, modifiedLabel)
-                                else -> Pair(null, null)
+                                NotesSortBy.CREATION_DATE -> {
+                                    dateTimestamp = baseNote.timestamp
+                                    datePrefix =
+                                        cardStrings?.createdPrefix
+                                            ?: stringResource(Res.string.created_prefix)
+                                }
+                                NotesSortBy.MODIFIED_DATE -> {
+                                    dateTimestamp = baseNote.modifiedTimestamp
+                                    datePrefix =
+                                        cardStrings?.modifiedPrefix
+                                            ?: stringResource(Res.string.modified_prefix)
+                                }
+                                else -> {
+                                    dateTimestamp = null
+                                    datePrefix = null
+                                }
                             }
+                        } else {
+                            dateTimestamp = null
+                            datePrefix = null
+                        }
 
                         val timestampText =
-                            if (
-                                dateTimestamp != null &&
-                                    (config.dateFormat != DateFormat.NONE ||
-                                        config.timeFormat != TimeFormat.NONE)
+                            remember(
+                                dateTimestamp,
+                                datePrefix,
+                                config.dateFormat,
+                                config.timeFormat,
                             ) {
-                                val formattedDate =
-                                    Date(dateTimestamp)
-                                        .formatDate(config.dateFormat, config.timeFormat)
-                                "$datePrefix $formattedDate".trim()
-                            } else null
+                                if (dateTimestamp != null) {
+                                    val formattedDate =
+                                        Date(dateTimestamp)
+                                            .formatDate(config.dateFormat, config.timeFormat)
+                                    "$datePrefix $formattedDate".trim()
+                                } else null
+                            }
 
                         val labels = if (config.hideLabels) emptyList() else baseNote.labels
                         val attachmentCount = baseNote.files.size + baseNote.audios.size
@@ -412,6 +522,16 @@ internal fun NoteFootnoteRow(
 
     if (!hasAttachments && !hasLabels && !hasTimestamp) return
 
+    if (!hasAttachments && !hasLabels && !timestampText.isNullOrBlank()) {
+        Text(
+            text = timestampText,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor.copy(alpha = 0.7f),
+            modifier = modifier.fillMaxWidth(),
+        )
+        return
+    }
+
     FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -440,7 +560,9 @@ internal fun NoteFootnoteRow(
 @Composable
 private fun ImagePreview(
     imageFile: File?,
-    baseNote: BaseNote,
+    imageCount: Int,
+    isGrid: Boolean,
+    cantLoadText: String?,
 ) {
     val isPreview = LocalInspectionMode.current
     if (isPreview) {
@@ -451,38 +573,56 @@ private fun ImagePreview(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),
             )
-            if (baseNote.images.size > 1) {
+            if (imageCount > 1) {
                 ImageCountChip(
-                    count = baseNote.images.size,
+                    count = imageCount,
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
                 )
             }
         }
-    } else if (imageFile?.exists() == true) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(8f / 5f)) {
-            SubcomposeAsyncImage(
-                model = imageFile,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize(),
-                error = {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.cant_load_image_short),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LocalContentColor.current,
-                        )
-                    }
-                },
-            )
-            if (baseNote.images.size > 1) {
-                ImageCountChip(
-                    count = baseNote.images.size,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+    } else if (imageFile != null) {
+        var loadFailed by remember(imageFile) { mutableStateOf(false) }
+        if (loadFailed) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = cantLoadText ?: stringResource(Res.string.cant_load_image_short),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LocalContentColor.current,
                 )
+            }
+        } else {
+            val platformContext = LocalPlatformContext.current
+            val density = LocalDensity.current
+            val targetWidthPx =
+                remember(isGrid, density) {
+                    with(density) { (if (isGrid) 240.dp else 420.dp).roundToPx() }
+                }
+            val targetHeightPx = (targetWidthPx * 5) / 8
+            val imageRequest =
+                remember(imageFile, platformContext, targetWidthPx, targetHeightPx) {
+                    ImageRequest.Builder(platformContext)
+                        .data(imageFile)
+                        .size(targetWidthPx, targetHeightPx)
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
+            Box(modifier = Modifier.fillMaxWidth().aspectRatio(8f / 5f)) {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { loadFailed = true },
+                    modifier = Modifier.matchParentSize(),
+                )
+                if (imageCount > 1) {
+                    ImageCountChip(
+                        count = imageCount,
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    )
+                }
             }
         }
     } else {
@@ -491,7 +631,7 @@ private fun ImagePreview(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = stringResource(Res.string.cant_load_image_short),
+                text = cantLoadText ?: stringResource(Res.string.cant_load_image_short),
                 style = MaterialTheme.typography.bodyMedium,
                 color = LocalContentColor.current,
             )
@@ -501,19 +641,22 @@ private fun ImagePreview(
 
 private fun BaseNote.hasNoContents() = body.isEmpty() && items.isEmpty()
 
-@Composable
-fun parseNoteColor(colorHex: String): Color {
+private fun parseNoteColorPure(colorHex: String, defaultSurface: Color): Color {
     if (colorHex == BaseNote.COLOR_DEFAULT) {
-        return MaterialTheme.colorScheme.surface
+        return defaultSurface
     }
     return try {
         val cleanHex = colorHex.trim().removePrefix("#")
         val hex = cleanHex.toLong(16)
         if (cleanHex.length <= 6) Color(0xFF000000 or hex) else Color(hex)
     } catch (_: Exception) {
-        MaterialTheme.colorScheme.surface
+        defaultSurface
     }
 }
+
+@Composable
+fun parseNoteColor(colorHex: String): Color =
+    parseNoteColorPure(colorHex, MaterialTheme.colorScheme.surface)
 
 object SampleNotes {
     private val date = Instant.parse("2026-01-02T12:00:00Z")

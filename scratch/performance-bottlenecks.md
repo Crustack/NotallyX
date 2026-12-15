@@ -199,3 +199,66 @@
 | **`WARN` count** | `5` -> **`3`** (**12/12 open/editable/exit `PASS`**) | `13` -> **`10`** (3 more metrics flipped to `PASS`) |
 
 **Next Bottleneck to Tackle:** Bottleneck #4 (`BaseNoteCard` overview scroll jank: `87.5%` janky frames, `P50 = 150.0 ms` on Android debug).
+
+---
+
+### 2026-12-15 — Bottleneck #4 Resolved (`BaseNoteCard` Scroll Jank, Coil `AsyncImage` + Sized Thumbnails, Zero-Copy Checklist Preview, Lightweight Chips & Desktop Context Menu)
+
+**Root Causes Found in `BaseNoteCard` / `NotesGridScreen` / `PlatformMenus`:**
+1. **Coil `SubcomposeAsyncImage` + main-thread `File.exists()` + unconstrained decode** (`BaseNoteCard.kt`): every image card used `SubcomposeAsyncImage` (Compose subcomposition inside `LazyVerticalStaggeredGrid`/`LazyColumn`), ran a synchronous `stat()` disk syscall on the main thread, and decoded full-resolution images without target thumbnail dimensions.
+2. **Per-card hover coroutine on Android** (`BaseNoteCard.kt`): every card allocated a `MutableInteractionSource` and launched `collectIsHoveredAsState()` even on Android where `Modifier.hoverable` is never attached.
+3. **4–5 `stringResource(...)` calls per card during scroll** (`BaseNoteCard.kt`): resolved `empty_note`, `empty_list`, `created_prefix`, `modified_prefix` inside every card regardless of whether the card even needed them.
+4. **Full 80-item `deepCopy()` per checklist card** (`BaseNoteCard.kt`): called `baseNote.items.init()` cloning and linking all 80 checklist items just to render `maxItems` (5).
+5. **Unnecessary `AnnotatedString`, `FlowRow`, `Surface`, and `DropdownMenu` allocations**:
+   - Plain-text cards allocated `AnnotatedString.Builder` (2× string copy) even when `spans.isEmpty()`; rich-text cards converted all 1,200 preview chars even when `maxLines` displays fewer.
+   - `LabelChip` wrapped every label in a full Material `Surface` (5 `Surface` subtrees per 5-label card).
+   - `NoteFootnoteRow` wrapped a single timestamp `Text` in a `FlowRow` even with 0 labels and 0 attachments.
+   - Desktop `PlatformContextMenu` mounted an invisible `DropdownMenu(expanded = false)` on every scrolled card.
+   - `DateFormat.RELATIVE` allocated a brand-new `PrettyTime()` + `ResourceBundle` on every call.
+
+**Changes Made:**
+1. **Replaced `SubcomposeAsyncImage` + `File.exists()`** (`BaseNoteCard.kt`): switched to `AsyncImage` with explicit density-scaled `ImageRequest.size(targetWidthPx, targetHeightPx)` (`Precision.INEXACT`) and lightweight `onError` state fallback — zero subcomposition, zero main-thread disk `stat()`, constrained thumbnail memory decode.
+2. **Eliminated per-card Android hover coroutines & hoisted card strings** (`BaseNoteCard.kt`, `NotesGridScreen.kt`): guarded `MutableInteractionSource` + `collectIsHoveredAsState()` behind `if (isDesktop)`; added `NoteCardStrings` + `rememberNoteCardStrings()` hoisted once in `NotesGridScreen` (0 per-card `stringResource` calls during scroll).
+3. **Zero-copy checklist preview & plain/clamped body fast-paths** (`ListItemCollectionExtensions.kt`, `TextFormattingExtensions.kt`, `BaseNoteCard.kt`):
+   - Added `List<ListItem>.previewItems(limit)` matching `init().take(limit)` visual `isChild`/parent `checked` rules without deep-copying off-screen items.
+   - Added `emptyList()` and non-link direct `AnnotatedString(text, spanStyles)` fast-paths to `applySpans`; used plain `Text(baseNote.body)` when `spans.isEmpty()` and clamped rich preview length to `(maxLines * 100).coerceIn(300, 1_200)` chars.
+4. **Lightweight chips, footnotes, date formatting & Desktop context menus** (`LabelChip.kt`, `BaseNoteCard.kt`, `DateTimeFormat.kt`, `PlatformMenus.desktop.kt`):
+   - Replaced `Surface` in `LabelChip` with lightweight `Box` + shared `RoundedCornerShape(8.dp)` border; bypassed `FlowRow` in `NoteFootnoteRow` for timestamp-only cards; memoized `timestampText` and `parseNoteColor`; cached `ThreadLocal<PrettyTime>` in `DateTimeFormat.kt`; guarded Desktop `DropdownMenu` behind `if (menuExpanded)`.
+
+**Measured Before / After (1,000 Notes, `P50`, `N=3`):**
+
+| Metric | Desktop Post-B3 -> Post-B4 (Delta) | Android Debug Post-B3 -> Post-B4 (Delta) |
+|---|---|---|
+| **`overview_scroll_10_swipes_total`** | `9,303.1 ms` -> `9,300.0 ms` | `5,702.3 ms` -> **`4,999.0 ms`** (**`-12.3%`**) |
+| **Android scroll frame `P50` / `P95` / `P99` (`gfxinfo`)** | N/A | `150 / 450 / 550 ms` -> **`117 / 400 / 500 ms`** (**`-22.0%` P50**) |
+| **Android scroll janky % (`debug` build)** | N/A | `87.5%` -> **`84.9%`** |
+| **`app_launch_warm_to_first_cards`** | `304.7 ms` -> **`255.0 ms`** (**`-16.3%`**) | `669.9 ms` -> `712.3 ms` |
+| **`long_note_20kb__open_to_editable`** | `438.1 ms` -> **`392.1 ms`** (**`-10.5%`**) | `906.9 ms` (`WARN`) -> **`856.8 ms`** (`PASS`, **`-5.5%`**) |
+| **`long_note_20kb__edit_input_latency`** | `248.2 ms` -> **`225.4 ms`** (**`-9.2%`**) | `519.0 ms` (`WARN`) -> **`466.5 ms`** (`PASS`, **`-10.1%`**, `1.2×` healthy scaling) |
+| **`media_note_6img_4files__open_to_visible`** | `204.0 ms` -> **`186.0 ms`** (**`-8.8%`**) | `368.4 ms` -> `383.2 ms` (`PASS`) |
+| **`media_note_6img_4files__exit_to_overview`** | `156.4 ms` -> `159.5 ms` (`PASS`) | `466.4 ms` -> **`432.7 ms`** (`PASS`, **`-7.2%`**) |
+| **`large_list_80items__exit_to_overview`** | `158.7 ms` -> **`139.2 ms`** (`PASS`, **`-12.3%`**) | `449.2 ms` -> `481.7 ms` (`PASS`) |
+| **`search_1000_notes_query_to_results`** | `253.4 ms` (`WARN`) -> **`233.8 ms`** (`PASS`, **`-7.7%`**) | `419.6 ms` -> **`405.9 ms`** (`P95` frame `117 -> 65 ms`) |
+| **Total `WARN` count** | `3` -> **`2`** (down from **`10`** at baseline!) | **`10`** (all 4 `long_note_20kb` metrics now `PASS`; `short`/`long`/`media`/`search` warm frames at `P50 = 16 ms`) |
+
+---
+
+## Cumulative Summary (Original Baseline -> After Bottlenecks #1–#4)
+
+| Metric (1,000 Notes, `P50`) | Desktop Baseline -> Final | Android Debug Baseline -> Final |
+|---|---|---|
+| **`db_overview_query_active_notes` (920 rows)** | `44.4 ms` -> **`18.5 ms`** (**`-58.3%`**) | `248.4 ms` (`WARN`) -> **`46.6 ms`** (`PASS`, **`-81.2%`**, 5.3× faster) |
+| **`app_launch_cold_to_first_cards`** | `2,334.7 ms` -> **`1,537.8 ms`** (**`-34.1%`**) | `3,514.8 ms` -> **`2,450.8 ms`** (**`-30.3%`**) |
+| **`app_launch_warm_to_first_cards`** | `357.8 ms` -> **`255.0 ms`** (**`-28.7%`**) | `869.9 ms` -> **`712.3 ms`** (**`-18.1%`**) |
+| **`overview_scroll_10_swipes_total`** | `11,784.2 ms` -> **`9,300.0 ms`** (**`-21.1%`**) | `6,001.1 ms` -> **`4,999.0 ms`** (**`-16.7%`**) |
+| **`short_note__open_to_visible`** | `237.0 ms` (`WARN`) -> **`152.8 ms`** (`PASS`, **`-35.5%`**) | `385.5 ms` -> **`369.4 ms`** |
+| **`short_note__exit_to_overview`** | `281.4 ms` (`WARN`) -> **`151.7 ms`** (`PASS`, **`-46.1%`**) | `499.4 ms` -> **`484.8 ms`** |
+| **`long_note_20kb__open_to_visible`** | `275.6 ms` -> **`177.4 ms`** (`PASS`, **`-35.6%`**) | `370.2 ms` -> **`390.3 ms`** (`PASS`) |
+| **`long_note_20kb__edit_input_latency`** | `233.8 ms`* -> **`225.4 ms`** (*with 78 spans preserved*) | `669.7 ms` (`WARN`) -> **`466.5 ms`** (`PASS`, **`-30.3%`**) |
+| **`long_note_20kb__exit_to_overview`** | `332.5 ms` -> **`158.3 ms`** (`PASS`, **`-52.4%`**) | `435.6 ms` -> `482.7 ms` (`PASS`) |
+| **`media_note_6img_4files__open_to_visible`** | `318.6 ms` (`WARN`) -> **`186.0 ms`** (`PASS`, **`-41.6%`**) | `351.1 ms` -> `383.2 ms` (`PASS`) |
+| **`media_note_6img_4files__exit_to_overview`** | `305.1 ms` (`WARN`) -> **`159.5 ms`** (`PASS`, **`-47.7%`**) | `482.1 ms` -> **`432.7 ms`** (`PASS`, **`-10.2%`**) |
+| **`large_list_80items__open_to_visible`** | `286.9 ms` -> **`176.2 ms`** (`PASS`, **`-38.6%`**) | `455.2 ms` -> `516.1 ms` |
+| **`large_list_80items__exit_to_overview`** | `261.1 ms` -> **`139.2 ms`** (`PASS`, **`-46.7%`**) | `515.2 ms` (`WARN`) -> **`481.7 ms`** (`PASS`, **`-6.5%`**) |
+| **`search_1000_notes_query_to_results`** | `257.0 ms` (`WARN`) -> **`233.8 ms`** (`PASS`, **`-9.0%`**) | `436.7 ms` -> **`405.9 ms`** (**`-7.1%`**) |
+| **Desktop `WARN` count** | `10` -> **`2`** (**8 metrics flipped to `PASS`**) | All 4 `long_note_20kb` & `db_*` metrics now **`PASS`** |

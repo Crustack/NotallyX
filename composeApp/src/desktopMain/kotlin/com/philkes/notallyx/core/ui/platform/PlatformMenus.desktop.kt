@@ -85,17 +85,19 @@ actual fun PlatformContextMenu(
             }
     ) {
         content()
-        val dpOffset =
-            with(density) { DpOffset(x = pressOffset.x.toDp(), y = pressOffset.y.toDp()) }
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-            offset = dpOffset,
-        ) {
-            RenderDropdownActionItems(
-                items = items,
+        if (menuExpanded) {
+            val dpOffset =
+                with(density) { DpOffset(x = pressOffset.x.toDp(), y = pressOffset.y.toDp()) }
+            DropdownMenu(
+                expanded = true,
                 onDismissRequest = { menuExpanded = false },
-            )
+                offset = dpOffset,
+            ) {
+                RenderDropdownActionItems(
+                    items = items,
+                    onDismissRequest = { menuExpanded = false },
+                )
+            }
         }
     }
 }

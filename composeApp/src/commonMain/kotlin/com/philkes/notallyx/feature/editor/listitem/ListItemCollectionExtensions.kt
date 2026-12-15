@@ -116,6 +116,50 @@ fun Collection<ListItem>.init(resetIds: Boolean = true): List<ListItem> {
     return initializedItems
 }
 
+/**
+ * Lightweight, allocation-minimal preview of the first [limit] checklist items for overview cards.
+ * Produces the exact same visual `isChild` and parent `checked` state as [init]`.take(limit)`
+ * without deep-copying or linking the remaining off-screen checklist items.
+ */
+fun List<ListItem>.previewItems(limit: Int): List<ListItem> {
+    if (limit <= 0 || isEmpty()) return emptyList()
+    val count = minOf(size, limit)
+    val result = ArrayList<ListItem>(count)
+    var i = 0
+    while (i < count) {
+        val item = this[i]
+        val effectiveIsChild = item.isChild && i > 0
+        if (!effectiveIsChild) {
+            var childIdx = i + 1
+            var hasChildren = false
+            var allChildrenChecked = true
+            while (childIdx < size && this[childIdx].isChild) {
+                hasChildren = true
+                if (!this[childIdx].checked) {
+                    allChildrenChecked = false
+                    break
+                }
+                childIdx++
+            }
+            val effectiveChecked =
+                if (hasChildren) {
+                    if (allChildrenChecked) true else false
+                } else {
+                    item.checked
+                }
+            if (effectiveIsChild == item.isChild && effectiveChecked == item.checked) {
+                result.add(item)
+            } else {
+                result.add(item.copy(isChild = effectiveIsChild, checked = effectiveChecked))
+            }
+        } else {
+            result.add(item)
+        }
+        i++
+    }
+    return result
+}
+
 private fun checkBrokenList(list: List<ListItem>) {
     list.forEach { listItem ->
         if (listItem.shouldParentBeChecked()) {

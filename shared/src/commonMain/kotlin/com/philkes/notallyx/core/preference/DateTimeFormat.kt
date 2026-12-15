@@ -35,12 +35,22 @@ private val MM_DD_YY_FORMAT = ThreadLocalDateFormat("MM/dd/yy", Locale.US)
 private val DD_MM_YY_FORMAT = ThreadLocalDateFormat("dd/MM/yy", Locale.UK)
 private val DD_MM_YY_FORMAT_GER = ThreadLocalDateFormat("dd.MM.yy", Locale.GERMANY)
 private val FULL_FORMAT = ThreadLocalDateInstance(java.text.DateFormat.FULL)
+private val RELATIVE_FORMAT =
+    object : ThreadLocal<PrettyTime>() {
+        override fun initialValue(): PrettyTime = PrettyTime()
+    }
+
+private fun formatRelativeDate(date: Date): String {
+    val pretty = RELATIVE_FORMAT.get()!!
+    pretty.reference = Date()
+    return pretty.format(date)
+}
 
 @Serializable
 enum class DateFormat(val format: (Date) -> String, val textHint: String = "") {
     NONE({ "" }),
     FULL(FULL_FORMAT::format),
-    RELATIVE({ PrettyTime().format(it) }),
+    RELATIVE(::formatRelativeDate),
     DD_MM_YY_GER(DD_MM_YY_FORMAT_GER::format, " (${DD_MM_YY_FORMAT_GER.toPattern()})"),
     DD_MM_YY(DD_MM_YY_FORMAT::format, " (${DD_MM_YY_FORMAT.toPattern()})"),
     MM_DD_YY(MM_DD_YY_FORMAT::format, " (${MM_DD_YY_FORMAT.toPattern()})"),
