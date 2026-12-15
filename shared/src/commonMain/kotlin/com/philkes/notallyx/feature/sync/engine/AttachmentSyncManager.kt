@@ -130,6 +130,12 @@ class AttachmentSyncManager(
             }
         }
 
+        if (uploaded > 0 || downloaded > 0) {
+            AppLogger.i(
+                TAG,
+                "Attachment sync complete: uploaded=$uploaded, downloaded=$downloaded",
+            )
+        }
         return AttachmentSyncStats(uploaded = uploaded, downloaded = downloaded)
     }
 
@@ -142,7 +148,7 @@ class AttachmentSyncManager(
                 tmp.copyTo(target, overwrite = true)
             }
         } catch (e: Exception) {
-            AppLogger.w(TAG, "Failed to write synced attachment '${target.name}': ${e.message}")
+            AppLogger.w(TAG, "Failed to write synced attachment '${target.name}': ${e.message}", e)
             throw e
         } finally {
             if (tmp.exists()) tmp.delete()

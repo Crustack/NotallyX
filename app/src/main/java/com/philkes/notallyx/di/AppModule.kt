@@ -65,7 +65,7 @@ val platformModule = module {
     single<PermissionChecker> { AndroidPermissionChecker(androidContext()) }
     single<ReminderScheduler> { AndroidReminderScheduler(androidContext()) }
     single<TaskScheduler> { AndroidTaskScheduler(androidContext()) }
-    single<Logger> { AndroidLogger() }
+    single<Logger> { AndroidLogger(get()) }
     single<BiometricAuthenticator> { SystemBiometricAuthenticator() }
     single<WebDavClient> {
         RoutingSyncClient(

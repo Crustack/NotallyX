@@ -57,7 +57,42 @@ sealed interface SyncStatus {
 
     data class Offline(val lastSyncTimestamp: Long?, val pendingCount: Int = 0) : SyncStatus
 
-    data class Error(val error: SyncError, val lastSyncTimestamp: Long?) : SyncStatus
+    data class Error(
+        val error: SyncError,
+        val lastSyncTimestamp: Long?,
+        val details: String? = null,
+    ) : SyncStatus
+}
+
+object SyncDiagnostics {
+    const val REDACTED = "<REDACTED>"
+
+    fun redactSecrets(text: String, secrets: Iterable<String>): String {
+        var result = text
+        for (secret in secrets) {
+            if (secret.isNotEmpty()) {
+                result = result.replace(secret, REDACTED)
+            }
+        }
+        return result
+    }
+
+    fun formatThrowableDetails(
+        throwable: Throwable,
+        secrets: Iterable<String> = emptyList(),
+    ): String {
+        val raw = throwable.stackTraceToString().trim()
+        return redactSecrets(raw, secrets)
+    }
+
+    fun describeTarget(config: SyncConfig): String =
+        when (config.backendType) {
+            SyncBackendType.WEBDAV ->
+                "WEBDAV(url=${config.serverUrl}, path=${config.remoteBasePath})"
+            SyncBackendType.SMB ->
+                "SMB(host=${config.serverUrl}, share=${config.smbShareName}, path=${config.remoteBasePath})"
+            SyncBackendType.LOCAL_FOLDER -> "LOCAL_FOLDER(uri=${config.localFolderUri})"
+        }
 }
 
 data class SyncSummary(

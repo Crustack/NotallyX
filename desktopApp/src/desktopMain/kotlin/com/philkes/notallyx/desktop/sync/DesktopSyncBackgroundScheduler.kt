@@ -1,5 +1,6 @@
 package com.philkes.notallyx.desktop.sync
 
+import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.feature.sync.SyncBackgroundScheduler
 import com.philkes.notallyx.feature.sync.SyncCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +28,11 @@ class DesktopSyncBackgroundScheduler : SyncBackgroundScheduler {
         tickerJob = scope.launch {
             while (isActive) {
                 delay(intervalMillis)
+                AppLogger.d(TAG, "Running scheduled desktop sync (interval=${intervalMinutes}m)")
                 runCatching { GlobalContext.getOrNull()?.getOrNull<SyncCoordinator>()?.syncNow() }
+                    .onFailure { e ->
+                        AppLogger.w(TAG, "Scheduled desktop sync failed: ${e.message}", e)
+                    }
             }
         }
     }
@@ -42,5 +47,9 @@ class DesktopSyncBackgroundScheduler : SyncBackgroundScheduler {
     fun shutdown() {
         cancelPeriodicSync()
         scope.cancel()
+    }
+
+    companion object {
+        private const val TAG = "DesktopSyncScheduler"
     }
 }

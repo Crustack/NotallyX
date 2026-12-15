@@ -15,12 +15,19 @@ class SyncWorker(
         if (!syncCoordinator.config.value.enabled) {
             return Result.success()
         }
+        AppLogger.i(TAG, "Starting periodic background sync worker")
         val outcome = syncCoordinator.syncNow()
         return outcome.fold(
-            onSuccess = { Result.success() },
+            onSuccess = { summary ->
+                AppLogger.i(
+                    TAG,
+                    "Background sync worker completed: uploaded=${summary.uploadedNotes}, downloaded=${summary.downloadedNotes}",
+                )
+                Result.success()
+            },
             onFailure = { throwable ->
                 val error = (throwable as? SyncException)?.error
-                AppLogger.w(TAG, "Background sync worker failed: $error")
+                AppLogger.w(TAG, "Background sync worker failed: $error", throwable)
                 when (error) {
                     is SyncError.NetworkUnavailable,
                     is SyncError.RateLimited,

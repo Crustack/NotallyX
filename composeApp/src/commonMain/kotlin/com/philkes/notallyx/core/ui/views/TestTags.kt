@@ -97,6 +97,8 @@ object TestTags {
     const val SYNC_PASSPHRASE_INPUT = "SyncPassphraseInput"
     const val SYNC_DISCONNECT_BUTTON = "SyncDisconnectButton"
     const val SYNC_STATUS_CARD = "SyncStatusCard"
+    const val SYNC_ERROR_COPY_BUTTON = "SyncErrorCopyButton"
+    const val SYNC_CONNECTION_ERROR_COPY_BUTTON = "SyncConnectionErrorCopyButton"
 
     // Desktop Editor Parity (Media, Links, Modes)
     const val VIEW_IMAGE_SCREEN = "ViewImageScreen"

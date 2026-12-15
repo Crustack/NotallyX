@@ -1,5 +1,6 @@
 package com.philkes.notallyx.feature.sync.webdav
 
+import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.feature.sync.SyncError
 import com.philkes.notallyx.feature.sync.SyncException
@@ -220,14 +221,18 @@ open class LocalFolderSyncClient : WebDavClient {
         return try {
             Result.success(block())
         } catch (e: SyncException) {
+            AppLogger.w(TAG, "Local folder sync operation failed: ${e.error} (${e.message})", e)
             Result.failure(e)
         } catch (e: SecurityException) {
+            AppLogger.e(TAG, "Local folder sync permission denied: ${e.message}", e)
             Result.failure(SyncException(SyncError.PermissionDenied, e.message, e))
         } catch (e: IOException) {
+            AppLogger.e(TAG, "Local folder sync I/O error: ${e.message}", e)
             Result.failure(
                 SyncException(SyncError.Unexpected(e.message ?: "Folder I/O error"), e.message, e)
             )
         } catch (e: Exception) {
+            AppLogger.e(TAG, "Local folder sync unexpected error: ${e.message}", e)
             Result.failure(
                 SyncException(SyncError.Unexpected(e.message ?: "Unexpected error"), e.message, e)
             )
@@ -235,6 +240,7 @@ open class LocalFolderSyncClient : WebDavClient {
     }
 
     companion object {
+        @PublishedApi internal const val TAG = "LocalFolderSyncClient"
         private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
 
         private fun lockForPath(file: File): Any =

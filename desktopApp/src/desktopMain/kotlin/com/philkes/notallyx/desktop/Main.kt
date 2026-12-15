@@ -22,6 +22,8 @@ import com.philkes.notallyx.about
 import com.philkes.notallyx.archived
 import com.philkes.notallyx.close
 import com.philkes.notallyx.core.database.NotallyDatabase
+import com.philkes.notallyx.core.platform.AppLogger
+import com.philkes.notallyx.core.platform.Logger
 import com.philkes.notallyx.core.ui.platform.DesktopFilePicker
 import com.philkes.notallyx.core.ui.platform.FilePicker
 import com.philkes.notallyx.core.ui.platform.PlatformShortcutFormatter
@@ -75,6 +77,7 @@ fun main() = application {
         startKoin { modules(desktopAppModules) }
     }
     val koin = GlobalContext.get()
+    koin.getOrNull<Logger>()?.let { AppLogger.delegate = it }
     val appInfo = koin.get<DesktopAppInfo>()
     val database = koin.get<NotallyDatabase>()
     val windowStateStore = koin.get<DesktopWindowStateStore>()

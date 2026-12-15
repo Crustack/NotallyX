@@ -1,5 +1,8 @@
 package com.philkes.notallyx.feature.sync
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -9,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
 import com.philkes.notallyx.core.ui.views.TestTags
 import com.philkes.notallyx.test.CommonComposeUiTestBase
@@ -278,5 +282,64 @@ class SyncSettingsScreenTest : CommonComposeUiTestBase() {
 
         onNodeWithTag(TestTags.SYNC_FOLDER_BROWSER_SELECT).performClick()
         assertTrue(actions.contains(SyncSettingsAction.SelectCurrentRemoteFolder))
+    }
+
+    @Test
+    fun syncSettingsScreen_copyButtonsCopyFullErrorMessageAndStacktrace() = runUiTest {
+        var copiedText: String? = null
+        val fakeClipboard =
+            object : ClipboardManager {
+                override fun setText(annotatedString: AnnotatedString) {
+                    copiedText = annotatedString.text
+                }
+
+                override fun getText(): AnnotatedString? = copiedText?.let(::AnnotatedString)
+            }
+
+        val syncStackTrace =
+            "com.philkes.notallyx.feature.sync.SyncException: Failed to parse remote file 'notes/bad.json'\n\tat com.philkes.notallyx.feature.sync.engine.SyncEngine.decodeRecord(SyncEngine.kt:1291)"
+        val testStackTrace =
+            "com.hierynomus.mssmb2.SMBApiException: STATUS_LOGON_FAILURE\n\tat com.philkes.notallyx.feature.sync.webdav.SmbSyncClient.testConnection(SmbSyncClient.kt:82)"
+
+        setContent {
+            CompositionLocalProvider(LocalClipboardManager provides fakeClipboard) {
+                NotallyXTheme {
+                    SyncSettingsScreen(
+                        state =
+                            SyncSettingsUiState(
+                                backendType = SyncBackendType.SMB,
+                                serverUrl = "fritz.box",
+                                smbShareName = "FRITZ.NAS",
+                                enabled = true,
+                                syncStatus =
+                                    SyncStatus.Error(
+                                        error =
+                                            SyncError.Unexpected(
+                                                "Failed to parse remote file 'notes/bad.json'"
+                                            ),
+                                        lastSyncTimestamp = 1_733_846_400_000L,
+                                        details = syncStackTrace,
+                                    ),
+                                connectionTest =
+                                    ConnectionTestState.Failure(
+                                        error = SyncError.AuthenticationFailed,
+                                        details = testStackTrace,
+                                    ),
+                            ),
+                        onAction = {},
+                    )
+                }
+            }
+        }
+
+        onNodeWithTag(TestTags.SYNC_ERROR_COPY_BUTTON).assertIsDisplayed().performClick()
+        assertEquals(syncStackTrace, copiedText)
+
+        onNodeWithTag(TestTags.SYNC_CONNECTION_ERROR_COPY_BUTTON)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(copiedText!!.contains(testStackTrace))
+        assertTrue(copiedText!!.contains("Authentication failed"))
     }
 }

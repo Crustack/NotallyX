@@ -1,5 +1,6 @@
 package com.philkes.notallyx.feature.sync.webdav
 
+import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.feature.sync.SyncError
 import com.philkes.notallyx.feature.sync.SyncException
 import java.io.IOException
@@ -337,12 +338,16 @@ class OkHttpWebDavClient(
         return try {
             Result.success(block())
         } catch (e: SyncException) {
+            AppLogger.w(TAG, "WebDAV operation failed: ${e.error} (${e.message})", e)
             Result.failure(e)
         } catch (e: SSLException) {
+            AppLogger.e(TAG, "WebDAV TLS error: ${e.message}", e)
             Result.failure(SyncException(SyncError.TlsError(e.message), e.message, e))
         } catch (e: IOException) {
+            AppLogger.w(TAG, "WebDAV I/O error: ${e.message}", e)
             Result.failure(SyncException(SyncError.NetworkUnavailable, e.message, e))
         } catch (e: Exception) {
+            AppLogger.e(TAG, "WebDAV unexpected error: ${e.message}", e)
             Result.failure(
                 SyncException(SyncError.Unexpected(e.message ?: "Unexpected error"), e.message, e)
             )
@@ -447,6 +452,7 @@ class OkHttpWebDavClient(
     }
 
     companion object {
+        private const val TAG = "OkHttpWebDavClient"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)

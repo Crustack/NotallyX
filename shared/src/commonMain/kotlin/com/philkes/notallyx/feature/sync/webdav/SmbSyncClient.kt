@@ -18,6 +18,7 @@ import com.hierynomus.smbj.common.SMBRuntimeException
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
+import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.feature.sync.SyncError
 import com.philkes.notallyx.feature.sync.SyncException
 import java.io.IOException
@@ -139,7 +140,8 @@ class SmbSyncClient internal constructor(private val gateway: SmbShareGateway) :
                             entry.name != "." &&
                                 entry.name != ".." &&
                                 !entry.name.endsWith(".tmp") &&
-                                !entry.name.startsWith(".notallyx-probe-")
+                                !entry.name.startsWith(".notallyx-probe-") &&
+                                !entry.name.startsWith("._")
                         }
                         .map { entry ->
                             RemoteResource(
@@ -280,13 +282,17 @@ class SmbSyncClient internal constructor(private val gateway: SmbShareGateway) :
         return try {
             Result.success(block())
         } catch (e: SyncException) {
+            AppLogger.w(TAG, "SMB operation failed: ${e.error} (${e.message})", e)
             Result.failure(e)
         } catch (e: Throwable) {
-            Result.failure(mapSmbThrowable(e, duringAuth = false))
+            val mapped = mapSmbThrowable(e, duringAuth = false)
+            AppLogger.e(TAG, "SMB operation threw unexpected error: ${mapped.error}", e)
+            Result.failure(mapped)
         }
     }
 
     companion object {
+        private const val TAG = "SmbSyncClient"
         private val locks = ConcurrentHashMap<String, Any>()
 
         private fun lockForKey(key: String): Any = locks.computeIfAbsent(key) { Any() }

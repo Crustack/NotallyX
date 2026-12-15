@@ -52,10 +52,29 @@ class DesktopPlatformTest {
 
     @Test
     fun testDesktopLogger() {
-        val logger = DesktopLogger()
-        logger.d("TAG", "Debug message")
-        logger.i("TAG", "Info message")
-        logger.w("TAG", "Warn message", RuntimeException("Warn cause"))
-        logger.e("TAG", "Error message", RuntimeException("Error cause"))
+        val tempDir = temporaryFolder.newFolder("desktop_logs_test")
+        val pathProvider = DesktopPathProvider(baseDirOverride = tempDir)
+        val logger = DesktopLogger(pathProvider)
+        logger.d("SyncTest", "Debug message")
+        logger.i("SyncTest", "Info message")
+        logger.w("SyncTest", "Warn message", RuntimeException("Warn cause"))
+        logger.e("SyncTest", "Error message", IllegalStateException("Error cause"))
+
+        val logFile = File(pathProvider.getLogsDirectory(), DesktopLogger.LOG_FILE_NAME)
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (
+            System.currentTimeMillis() < deadline &&
+                (!logFile.exists() || !logFile.readText().contains("Error cause"))
+        ) {
+            Thread.sleep(25L)
+        }
+        assertTrue("Expected log file at ${logFile.absolutePath}", logFile.exists())
+        val content = logFile.readText()
+        assertTrue(content.contains("[DEBUG] [SyncTest] Debug message"))
+        assertTrue(content.contains("[INFO] [SyncTest] Info message"))
+        assertTrue(content.contains("[WARN] [SyncTest] Warn message"))
+        assertTrue(content.contains("Warn cause"))
+        assertTrue(content.contains("[ERROR] [SyncTest] Error message"))
+        assertTrue(content.contains("IllegalStateException: Error cause"))
     }
 }

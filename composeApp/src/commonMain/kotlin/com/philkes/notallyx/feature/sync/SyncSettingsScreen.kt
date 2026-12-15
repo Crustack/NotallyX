@@ -28,9 +28,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Folder
@@ -74,12 +76,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -89,6 +95,8 @@ import androidx.compose.ui.unit.dp
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.back
 import com.philkes.notallyx.cancel
+import com.philkes.notallyx.copied_to_clipboard
+import com.philkes.notallyx.copy
 import com.philkes.notallyx.core.ui.components.DocsHelpButton
 import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
@@ -177,6 +185,7 @@ import com.philkes.notallyx.unknown_error
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -706,13 +715,12 @@ fun SyncSettingsScreen(
                             )
                         }
                         is ConnectionTestState.Failure -> {
-                            SelectionContainer {
-                                Text(
-                                    text = syncErrorMessage(test.error),
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                            CopyableSyncError(
+                                message = syncErrorMessage(test.error),
+                                details = test.details,
+                                contentColor = MaterialTheme.colorScheme.error,
+                                copyButtonTestTag = TestTags.SYNC_CONNECTION_ERROR_COPY_BUTTON,
+                            )
                         }
                         is ConnectionTestState.Idle -> {
                             if (state.canTestOrSave && !state.enabled) {
@@ -1161,13 +1169,12 @@ private fun BrowseRemoteFoldersDialog(
                         }
                     }
                     if (dialog.newFolderError != null) {
-                        SelectionContainer {
-                            Text(
-                                text = syncErrorMessage(dialog.newFolderError),
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                        CopyableSyncError(
+                            message = syncErrorMessage(dialog.newFolderError),
+                            details = dialog.newFolderErrorDetails,
+                            contentColor = MaterialTheme.colorScheme.error,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
 
@@ -1187,13 +1194,11 @@ private fun BrowseRemoteFoldersDialog(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            SelectionContainer {
-                                Text(
-                                    text = syncErrorMessage(dialog.error),
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
+                            CopyableSyncError(
+                                message = syncErrorMessage(dialog.error),
+                                details = dialog.errorDetails,
+                                contentColor = MaterialTheme.colorScheme.error,
+                            )
                             OutlinedButton(
                                 onClick = { onAction(SyncSettingsAction.RefreshRemoteFolders) }
                             ) {
@@ -1391,13 +1396,12 @@ private fun SyncStatusCard(
             }
 
             if (status is SyncStatus.Error) {
-                SelectionContainer {
-                    Text(
-                        text = syncErrorMessage(status.error),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
+                CopyableSyncError(
+                    message = syncErrorMessage(status.error),
+                    details = status.details,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    copyButtonTestTag = TestTags.SYNC_ERROR_COPY_BUTTON,
+                )
             }
 
             if (status is SyncStatus.Idle && status.lastConflictCount > 0) {
@@ -1420,6 +1424,63 @@ private fun SyncStatusCard(
                     }
                 }
             }
+        }
+    }
+}
+
+internal fun buildCopyableSyncErrorText(message: String, details: String?): String {
+    val cleanDetails = details?.trim().orEmpty()
+    return when {
+        cleanDetails.isEmpty() -> message
+        cleanDetails.contains(message) -> cleanDetails
+        else -> "$message\n\n$cleanDetails"
+    }
+}
+
+@Composable
+private fun CopyableSyncError(
+    message: String,
+    details: String?,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    copyButtonTestTag: String? = null,
+    textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+) {
+    val clipboardManager = LocalClipboardManager.current
+    var copied by remember(message, details) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000L)
+            copied = false
+        }
+    }
+    val fullText = remember(message, details) { buildCopyableSyncErrorText(message, details) }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SelectionContainer(modifier = Modifier.weight(1f)) {
+            Text(text = message, style = textStyle, color = contentColor)
+        }
+        IconButton(
+            onClick = {
+                clipboardManager.setText(AnnotatedString(fullText))
+                copied = true
+            },
+            modifier =
+                Modifier.size(36.dp).clickableHoverIcon().let { base ->
+                    if (copyButtonTestTag != null) base.testTag(copyButtonTestTag) else base
+                },
+        ) {
+            Icon(
+                imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                contentDescription =
+                    stringResource(if (copied) Res.string.copied_to_clipboard else Res.string.copy),
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }

@@ -90,6 +90,9 @@ class NotallyXApplication : Application(), Application.ActivityLifecycleCallback
                 modules(appModules)
             }
         }
+        GlobalContext.get().getOrNull<com.philkes.notallyx.core.platform.Logger>()?.let {
+            com.philkes.notallyx.core.platform.AppLogger.delegate = it
+        }
         CaocConfig.Builder.create().customCrashDataCollector(PidCrashDataCollector()).apply()
         registerActivityLifecycleCallbacks(this)
         preferences = NotallyXPreferences.getInstance(this)

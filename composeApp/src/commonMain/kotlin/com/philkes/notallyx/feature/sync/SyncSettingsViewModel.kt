@@ -1,5 +1,6 @@
 package com.philkes.notallyx.feature.sync
 
+import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.preference.SecurePreferencesStore
 import com.philkes.notallyx.core.ui.platform.DocsLinks
 import com.philkes.notallyx.feature.sync.webdav.SmbTargetParser
@@ -270,9 +271,11 @@ class SyncSettingsViewModel(
                                 currentPath = normalized,
                                 isLoading = true,
                                 error = null,
+                                errorDetails = null,
                                 showNewFolderInput = false,
                                 newFolderName = "",
                                 newFolderError = null,
+                                newFolderErrorDetails = null,
                             )
                     )
                 }
@@ -290,7 +293,10 @@ class SyncSettingsViewModel(
                     _uiState.value.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
                         ?: return
                 _uiState.update {
-                    it.copy(activeDialog = dialog.copy(isLoading = true, error = null))
+                    it.copy(
+                        activeDialog =
+                            dialog.copy(isLoading = true, error = null, errorDetails = null)
+                    )
                 }
                 loadRemoteFolders(dialog.currentPath)
             }
@@ -305,6 +311,7 @@ class SyncSettingsViewModel(
                                 showNewFolderInput = action.visible,
                                 newFolderName = if (action.visible) dialog.newFolderName else "",
                                 newFolderError = null,
+                                newFolderErrorDetails = null,
                             )
                     )
                 }
@@ -316,7 +323,11 @@ class SyncSettingsViewModel(
                             ?: return@update current
                     current.copy(
                         activeDialog =
-                            dialog.copy(newFolderName = action.name, newFolderError = null)
+                            dialog.copy(
+                                newFolderName = action.name,
+                                newFolderError = null,
+                                newFolderErrorDetails = null,
+                            )
                     )
                 }
             }
@@ -472,6 +483,7 @@ class SyncSettingsViewModel(
                                         folders = folders,
                                         isLoading = false,
                                         error = null,
+                                        errorDetails = null,
                                     )
                             )
                         },
@@ -481,21 +493,42 @@ class SyncSettingsViewModel(
                                     ?: SyncError.Unexpected(
                                         throwable.message ?: "Unable to list folders"
                                     )
-                            current.copy(activeDialog = dialog.copy(isLoading = false, error = err))
+                            val details =
+                                SyncDiagnostics.formatThrowableDetails(
+                                    throwable,
+                                    listOf(effectivePassword, state.encryptionPassphrase),
+                                )
+                            current.copy(
+                                activeDialog =
+                                    dialog.copy(
+                                        isLoading = false,
+                                        error = err,
+                                        errorDetails = details,
+                                    )
+                            )
                         },
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                AppLogger.e(TAG, "Unexpected error listing remote folders at '$path'", t)
                 val err =
                     (t as? SyncException)?.error
                         ?: SyncError.Unexpected(t.message ?: "Unable to list folders")
+                val details =
+                    SyncDiagnostics.formatThrowableDetails(
+                        t,
+                        listOf(state.password, state.encryptionPassphrase),
+                    )
                 _uiState.update { current ->
                     val dialog =
                         current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
                             ?: return@update current
-                    current.copy(activeDialog = dialog.copy(isLoading = false, error = err))
+                    current.copy(
+                        activeDialog =
+                            dialog.copy(isLoading = false, error = err, errorDetails = details)
+                    )
                 }
             }
         }
@@ -508,7 +541,14 @@ class SyncSettingsViewModel(
         if (folderName.isEmpty()) return
 
         _uiState.update {
-            it.copy(activeDialog = dialog.copy(isCreatingFolder = true, newFolderError = null))
+            it.copy(
+                activeDialog =
+                    dialog.copy(
+                        isCreatingFolder = true,
+                        newFolderError = null,
+                        newFolderErrorDetails = null,
+                    )
+            )
         }
 
         scope.launch {
@@ -532,7 +572,9 @@ class SyncSettingsViewModel(
                                         showNewFolderInput = false,
                                         newFolderName = "",
                                         newFolderError = null,
+                                        newFolderErrorDetails = null,
                                         error = null,
+                                        errorDetails = null,
                                     )
                             )
                         }
@@ -544,13 +586,22 @@ class SyncSettingsViewModel(
                                 ?: SyncError.Unexpected(
                                     throwable.message ?: "Unable to create folder"
                                 )
+                        val details =
+                            SyncDiagnostics.formatThrowableDetails(
+                                throwable,
+                                listOf(effectivePassword, state.encryptionPassphrase),
+                            )
                         _uiState.update { current ->
                             val active =
                                 current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
                                     ?: return@update current
                             current.copy(
                                 activeDialog =
-                                    active.copy(isCreatingFolder = false, newFolderError = err)
+                                    active.copy(
+                                        isCreatingFolder = false,
+                                        newFolderError = err,
+                                        newFolderErrorDetails = details,
+                                    )
                             )
                         }
                     },
@@ -558,15 +609,26 @@ class SyncSettingsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                AppLogger.e(TAG, "Unexpected error creating remote folder '$folderName'", t)
                 val err =
                     (t as? SyncException)?.error
                         ?: SyncError.Unexpected(t.message ?: "Unable to create folder")
+                val details =
+                    SyncDiagnostics.formatThrowableDetails(
+                        t,
+                        listOf(state.password, state.encryptionPassphrase),
+                    )
                 _uiState.update { current ->
                     val active =
                         current.activeDialog as? SyncSettingsDialogState.BrowseRemoteFolders
                             ?: return@update current
                     current.copy(
-                        activeDialog = active.copy(isCreatingFolder = false, newFolderError = err)
+                        activeDialog =
+                            active.copy(
+                                isCreatingFolder = false,
+                                newFolderError = err,
+                                newFolderErrorDetails = details,
+                            )
                     )
                 }
             }
@@ -590,8 +652,13 @@ class SyncSettingsViewModel(
                         val err =
                             (throwable as? SyncException)?.error
                                 ?: SyncError.Unexpected(throwable.message ?: "Connection failed")
+                        val details =
+                            SyncDiagnostics.formatThrowableDetails(
+                                throwable,
+                                listOf(effectivePassword, state.encryptionPassphrase),
+                            )
                         _uiState.update {
-                            it.copy(connectionTest = ConnectionTestState.Failure(err))
+                            it.copy(connectionTest = ConnectionTestState.Failure(err, details))
                         }
                         _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
                     },
@@ -599,10 +666,18 @@ class SyncSettingsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                AppLogger.e(TAG, "Unexpected error during connection test", t)
                 val err =
                     (t as? SyncException)?.error
                         ?: SyncError.Unexpected(t.message ?: "Connection failed")
-                _uiState.update { it.copy(connectionTest = ConnectionTestState.Failure(err)) }
+                val details =
+                    SyncDiagnostics.formatThrowableDetails(
+                        t,
+                        listOf(state.password, state.encryptionPassphrase),
+                    )
+                _uiState.update {
+                    it.copy(connectionTest = ConnectionTestState.Failure(err, details))
+                }
                 _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
             }
         }
@@ -649,10 +724,15 @@ class SyncSettingsViewModel(
                         val err =
                             (throwable as? SyncException)?.error
                                 ?: SyncError.Unexpected(throwable.message ?: "Save failed")
+                        val details =
+                            SyncDiagnostics.formatThrowableDetails(
+                                throwable,
+                                listOf(state.password, state.encryptionPassphrase),
+                            )
                         _uiState.update {
                             it.copy(
                                 isSaving = false,
-                                connectionTest = ConnectionTestState.Failure(err),
+                                connectionTest = ConnectionTestState.Failure(err, details),
                             )
                         }
                         _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
@@ -661,10 +741,19 @@ class SyncSettingsViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
+                AppLogger.e(TAG, "Unexpected error saving sync configuration", t)
                 val err =
                     (t as? SyncException)?.error ?: SyncError.Unexpected(t.message ?: "Save failed")
+                val details =
+                    SyncDiagnostics.formatThrowableDetails(
+                        t,
+                        listOf(state.password, state.encryptionPassphrase),
+                    )
                 _uiState.update {
-                    it.copy(isSaving = false, connectionTest = ConnectionTestState.Failure(err))
+                    it.copy(
+                        isSaving = false,
+                        connectionTest = ConnectionTestState.Failure(err, details),
+                    )
                 }
                 _sideEffects.send(SyncSettingsSideEffect.ShowSyncError(err))
             }
@@ -673,5 +762,9 @@ class SyncSettingsViewModel(
 
     fun clear() {
         scope.cancel()
+    }
+
+    companion object {
+        private const val TAG = "SyncSettingsViewModel"
     }
 }

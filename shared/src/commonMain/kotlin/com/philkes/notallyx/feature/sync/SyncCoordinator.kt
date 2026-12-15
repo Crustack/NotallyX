@@ -147,7 +147,23 @@ class DefaultSyncCoordinator(
     }
 
     override suspend fun testConnection(credentials: WebDavCredentials): Result<Unit> {
-        return webDavClient.testConnection(credentials)
+        AppLogger.i(
+            TAG,
+            "Testing sync connection (${credentials.backendType}, path=${credentials.remoteBasePath})",
+        )
+        return webDavClient.testConnection(credentials).also { res ->
+            res.fold(
+                onSuccess = { AppLogger.i(TAG, "Sync connection test succeeded") },
+                onFailure = { e ->
+                    val redacted =
+                        SyncDiagnostics.redactSecrets(
+                            e.message ?: e.toString(),
+                            listOf(credentials.password),
+                        )
+                    AppLogger.e(TAG, "Sync connection test failed: $redacted", e)
+                },
+            )
+        }
     }
 
     override suspend fun listRemoteFolders(
@@ -156,10 +172,22 @@ class DefaultSyncCoordinator(
     ): Result<List<String>> =
         withContext(Dispatchers.IO) {
             val normalizedPath = SyncConfig.normalizeRemotePath(path)
-            webDavClient.listResources(credentials.copy(remoteBasePath = normalizedPath), "").map {
-                resources ->
-                resources.filter { it.isCollection }.map { it.name }.sortedBy { it.lowercase() }
-            }
+            AppLogger.d(
+                TAG,
+                "Listing remote folders (${credentials.backendType}, path=$normalizedPath)",
+            )
+            webDavClient
+                .listResources(credentials.copy(remoteBasePath = normalizedPath), "")
+                .map { resources ->
+                    resources.filter { it.isCollection }.map { it.name }.sortedBy { it.lowercase() }
+                }
+                .onFailure { e ->
+                    AppLogger.w(
+                        TAG,
+                        "Failed to list remote folders at '$normalizedPath': ${e.message}",
+                        e,
+                    )
+                }
         }
 
     override suspend fun createRemoteFolder(
@@ -183,9 +211,13 @@ class DefaultSyncCoordinator(
             val normalizedParent = SyncConfig.normalizeRemotePath(parentPath)
             val newPath =
                 if (normalizedParent.isEmpty()) "/$cleanName" else "$normalizedParent/$cleanName"
+            AppLogger.i(TAG, "Creating remote folder '$newPath' (${credentials.backendType})")
             webDavClient
                 .ensureCollection(credentials.copy(remoteBasePath = normalizedParent), cleanName)
                 .map { newPath }
+                .onFailure { e ->
+                    AppLogger.w(TAG, "Failed to create remote folder '$newPath': ${e.message}", e)
+                }
         }
 
     override suspend fun saveConfiguration(
@@ -228,6 +260,10 @@ class DefaultSyncCoordinator(
                 }
 
                 val effectiveCreds = credentials.copy(password = effectivePassword)
+                AppLogger.i(
+                    TAG,
+                    "Saving sync configuration (${effectiveCreds.backendType}, path=${effectiveCreds.remoteBasePath}, enabled=$enableSync, autoSync=$autoSyncEnabled, intervalMinutes=$syncIntervalMinutes)",
+                )
                 webDavClient.testConnection(effectiveCreds).getOrThrow()
 
                 securePreferencesStore.dataStore.updateData { prefs ->
@@ -277,7 +313,16 @@ class DefaultSyncCoordinator(
                 } else {
                     _status.value = SyncStatus.Disabled
                 }
+                AppLogger.i(TAG, "Sync configuration saved successfully")
             }
+                .onFailure { e ->
+                    val redacted =
+                        SyncDiagnostics.redactSecrets(
+                            e.message ?: e.toString(),
+                            listOf(credentials.password, encryptionPassphrase),
+                        )
+                    AppLogger.e(TAG, "Failed to save sync configuration: $redacted", e)
+                }
         }
 
     override suspend fun syncNow(): Result<SyncSummary> {
@@ -291,6 +336,7 @@ class DefaultSyncCoordinator(
             (cfg.backendType == SyncBackendType.WEBDAV || cfg.backendType == SyncBackendType.SMB) &&
                 !backgroundScheduler.isNetworkAvailable()
         ) {
+            AppLogger.i(TAG, "Skipping sync (${cfg.backendType}): network unavailable")
             _status.value = SyncStatus.Offline(lastSyncTimestamp = cfg.lastSyncTimestamp)
             return Result.failure(SyncException(SyncError.NetworkUnavailable))
         }
@@ -331,6 +377,10 @@ class DefaultSyncCoordinator(
             result.fold(
                 onSuccess = { summary ->
                     val newConflicts = latestCfg.lastConflictCount + summary.conflictsCreated
+                    AppLogger.i(
+                        TAG,
+                        "Sync completed successfully (${SyncDiagnostics.describeTarget(latestCfg)}): uploaded=${summary.uploadedNotes}, downloaded=${summary.downloadedNotes}, deleted=${summary.deletedNotes}, conflicts=${summary.conflictsCreated}, attachmentsUp=${summary.uploadedAttachments}, attachmentsDown=${summary.downloadedAttachments}, labelsUpdated=${summary.labelsUpdated}",
+                    )
                     configStore.update {
                         it.copy(
                             lastSyncTimestamp = summary.syncedAt,
@@ -345,6 +395,13 @@ class DefaultSyncCoordinator(
                         )
                     if (summary.downloadedNotes > 0 || summary.deletedNotes > 0) {
                         runCatching { onAfterSyncApplied?.invoke(db, summary) }
+                            .onFailure { e ->
+                                AppLogger.w(
+                                    TAG,
+                                    "onAfterSyncApplied callback failed: ${e.message}",
+                                    e,
+                                )
+                            }
                     }
                     Result.success(summary)
                 },
@@ -352,7 +409,16 @@ class DefaultSyncCoordinator(
                     val syncError =
                         (throwable as? SyncException)?.error
                             ?: SyncError.Unexpected(throwable.message ?: "Sync failed")
-                    AppLogger.w(TAG, "Sync failed with error: $syncError")
+                    val redactedDetails =
+                        SyncDiagnostics.formatThrowableDetails(
+                            throwable,
+                            listOf(secrets.syncPassword, secrets.syncPassphrase),
+                        )
+                    AppLogger.e(
+                        TAG,
+                        "Sync failed (${SyncDiagnostics.describeTarget(latestCfg)}) with error: $syncError",
+                        throwable,
+                    )
                     if (syncError is SyncError.NetworkUnavailable) {
                         _status.value =
                             SyncStatus.Offline(lastSyncTimestamp = latestCfg.lastSyncTimestamp)
@@ -362,6 +428,7 @@ class DefaultSyncCoordinator(
                             SyncStatus.Error(
                                 error = syncError,
                                 lastSyncTimestamp = latestCfg.lastSyncTimestamp,
+                                details = redactedDetails,
                             )
                     }
                     Result.failure(throwable)
@@ -414,6 +481,7 @@ class DefaultSyncCoordinator(
 
     override suspend fun disconnect() {
         syncMutex.withLock {
+            AppLogger.i(TAG, "Disconnecting sync")
             debounceJob?.cancel()
             backgroundScheduler.cancelPeriodicSync()
             activeEngine?.clearCachedKey()

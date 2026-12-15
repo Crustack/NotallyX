@@ -1,9 +1,11 @@
 package com.philkes.notallyx.feature.sync.engine
 
 import com.philkes.notallyx.core.database.NotallyDatabase
+import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.platform.PathProvider
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.feature.sync.SyncConfig
+import com.philkes.notallyx.feature.sync.SyncDiagnostics
 import com.philkes.notallyx.feature.sync.SyncError
 import com.philkes.notallyx.feature.sync.SyncException
 import com.philkes.notallyx.feature.sync.SyncPhase
@@ -78,6 +80,10 @@ class SyncEngine(
                         smbDomain = config.smbDomain,
                     )
 
+                val startMs = clock()
+                val targetDesc = SyncDiagnostics.describeTarget(config)
+                AppLogger.i(TAG, "Starting sync against $targetDesc")
+
                 onProgress(SyncPhase.CONNECTING, 0, 0)
                 webDavClient.ensureCollection(credentials, "").getOrThrow()
                 webDavClient.ensureCollection(credentials, NOTES_DIR).getOrThrow()
@@ -89,17 +95,39 @@ class SyncEngine(
                 val effectivePassphrase = if (encryptionFeatureEnabled) passphrase else ""
                 val (manifest, encryptionKey) =
                     handshakeManifest(credentials, effectiveEncryption, effectivePassphrase)
+                AppLogger.d(
+                    TAG,
+                    "Manifest validated: formatVersion=${manifest.formatVersion}, folderId=${manifest.remoteFolderId}, encryption=${manifest.encryptionMode}",
+                )
 
                 onProgress(SyncPhase.SYNCING_LABELS, 0, 0)
                 val labelsUpdated = syncLabels(credentials, encryptionKey)
+                AppLogger.d(TAG, "Label sync complete (labelsUpdated=$labelsUpdated)")
 
                 onProgress(SyncPhase.LISTING_NOTES, 0, 0)
+                val rawNoteResources =
+                    webDavClient.listResources(credentials, NOTES_DIR).getOrThrow()
+                val skippedDotFiles = rawNoteResources.filter {
+                    !it.isCollection && it.name.startsWith(".") && it.name.endsWith(".json")
+                }
+                if (skippedDotFiles.isNotEmpty()) {
+                    AppLogger.w(
+                        TAG,
+                        "Skipping ${skippedDotFiles.size} hidden dotfile(s) in $NOTES_DIR: ${skippedDotFiles.joinToString { it.name }}",
+                    )
+                }
                 val remoteResources =
-                    webDavClient
-                        .listResources(credentials, NOTES_DIR)
-                        .getOrThrow()
-                        .filter { !it.isCollection && it.name.endsWith(".json") }
+                    rawNoteResources
+                        .filter {
+                            !it.isCollection &&
+                                !it.name.startsWith(".") &&
+                                it.name.endsWith(".json")
+                        }
                         .associateBy { it.name.removeSuffix(".json") }
+                AppLogger.i(
+                    TAG,
+                    "Listed ${remoteResources.size} remote note record(s) in $NOTES_DIR (raw entries=${rawNoteResources.size})",
+                )
 
                 val syncDao = database.getSyncDao()
                 val baseNoteDao = database.getBaseNoteDao()
@@ -546,16 +574,23 @@ class SyncEngine(
                     SyncMetadata(SyncMetadata.KEY_REMOTE_FOLDER_ID, manifest.remoteFolderId)
                 )
 
-                SyncSummary(
-                    uploadedNotes = uploadedNotes,
-                    downloadedNotes = downloadedNotes,
-                    deletedNotes = deletedNotes,
-                    uploadedAttachments = attachmentStats.uploaded,
-                    downloadedAttachments = attachmentStats.downloaded,
-                    conflictsCreated = conflictsCreated,
-                    labelsUpdated = labelsUpdated,
-                    syncedAt = clock(),
+                val summary =
+                    SyncSummary(
+                        uploadedNotes = uploadedNotes,
+                        downloadedNotes = downloadedNotes,
+                        deletedNotes = deletedNotes,
+                        uploadedAttachments = attachmentStats.uploaded,
+                        downloadedAttachments = attachmentStats.downloaded,
+                        conflictsCreated = conflictsCreated,
+                        labelsUpdated = labelsUpdated,
+                        syncedAt = clock(),
+                    )
+                val elapsedMs = (summary.syncedAt - startMs).coerceAtLeast(0L)
+                AppLogger.i(
+                    TAG,
+                    "Sync finished in ${elapsedMs}ms: uploaded=$uploadedNotes, downloaded=$downloadedNotes, deleted=$deletedNotes, conflicts=$conflictsCreated, labelsUpdated=$labelsUpdated, attachmentsUp=${attachmentStats.uploaded}, attachmentsDown=${attachmentStats.downloaded}",
                 )
+                summary
             }
         }
 
@@ -641,6 +676,10 @@ class SyncEngine(
                     )
                 }
                 is PutResult.PreconditionFailed -> {
+                    AppLogger.w(
+                        TAG,
+                        "PreconditionFailed (412) pushing note $syncId (attempt $attempt/$MAX_CONFLICT_RETRIES); refetching remote",
+                    )
                     // Concurrent modification detected by server (412) -> re-fetch and resolve
                     val fetched = webDavClient.get(credentials, path).getOrThrow()
                     if (fetched == null) {
@@ -775,6 +814,10 @@ class SyncEngine(
                     return PushOutcome.UPLOADED
                 }
                 is PutResult.PreconditionFailed -> {
+                    AppLogger.w(
+                        TAG,
+                        "PreconditionFailed (412) pushing tombstone $syncId (attempt $attempt/$MAX_CONFLICT_RETRIES); refetching remote",
+                    )
                     val fetched = webDavClient.get(credentials, path).getOrThrow()
                     if (fetched == null) {
                         currentState = currentState.copy(lastSyncedEtag = null)
@@ -1039,6 +1082,12 @@ class SyncEngine(
             json.decodeFromString(RemoteManifest.serializer(), bytes.decodeToString())
         }
             .getOrElse {
+                val headHex = bytes.take(16).joinToString(" ") { b -> "%02x".format(b) }
+                AppLogger.e(
+                    TAG,
+                    "Invalid remote manifest at '$MANIFEST_PATH' (${bytes.size} bytes, headHex=[$headHex]): ${it.message}",
+                    it,
+                )
                 throw SyncException(
                     SyncError.Unexpected("Invalid remote manifest: ${it.message}"),
                     cause = it,
@@ -1278,20 +1327,48 @@ class SyncEngine(
                     )
                 }
                     .getOrElse {
+                        val headHex = bytes.take(16).joinToString(" ") { b -> "%02x".format(b) }
+                        AppLogger.e(
+                            TAG,
+                            "Malformed encrypted record at '$relativePath' (${bytes.size} bytes, headHex=[$headHex]): ${it.message}",
+                            it,
+                        )
                         throw SyncException(
                             SyncError.Unexpected("Malformed encrypted record at $relativePath"),
                             cause = it,
                         )
                     }
                 runCatching { crypto.decrypt(env, key, aad = relativePath) }
-                    .getOrElse { throw SyncException(SyncError.InvalidPassphrase, cause = it) }
+                    .getOrElse {
+                        AppLogger.e(
+                            TAG,
+                            "Failed to decrypt record at '$relativePath': ${it.message}",
+                            it,
+                        )
+                        throw SyncException(SyncError.InvalidPassphrase, cause = it)
+                    }
             } else {
                 bytes
             }
-        return json.decodeFromString(serializer, plainBytes.decodeToString())
+        return runCatching { json.decodeFromString(serializer, plainBytes.decodeToString()) }
+            .getOrElse { e ->
+                val headHex = plainBytes.take(16).joinToString(" ") { b -> "%02x".format(b) }
+                val detailMessage = "Failed to parse remote file '$relativePath': ${e.message}"
+                AppLogger.e(
+                    TAG,
+                    "$detailMessage (${plainBytes.size} bytes, headHex=[$headHex])",
+                    e,
+                )
+                throw SyncException(
+                    SyncError.Unexpected(detailMessage),
+                    message = detailMessage,
+                    cause = e,
+                )
+            }
     }
 
     companion object {
+        private const val TAG = "SyncEngine"
         const val MANIFEST_PATH = "manifest.json"
         const val LABELS_PATH = "labels.json"
         const val NOTES_DIR = "notes"

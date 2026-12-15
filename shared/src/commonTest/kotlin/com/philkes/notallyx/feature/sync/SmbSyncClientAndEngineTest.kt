@@ -41,6 +41,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -633,6 +635,103 @@ class SmbSyncClientAndEngineTest {
                 (invalidSave.exceptionOrNull() as SyncException).error,
             )
         } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun smbSyncEngine_skipsHiddenDotFilesAndReportsFilePathAndStacktraceOnCorruptJson() = runTest {
+        val gateway = FakeSmbShareGateway()
+        val smbClient = SmbSyncClient(gateway)
+        val routingClient =
+            RoutingSyncClient(
+                webDavClient = FakeWebDavClient(),
+                localFolderClient = LocalFolderSyncClient(),
+                smbClient = smbClient,
+            )
+
+        dbA.getBaseNoteDao().insert(sampleNote("Valid Note", "Synced cleanly"))
+        val engineA = SyncEngine(dbA, routingClient, crypto, pathProvider = pathA)
+        engineA.sync(smbConfig(), "smb-secret-pw", "").getOrThrow()
+
+        // Seed macOS/NAS AppleDouble binary file ending with .json inside notes/
+        val binaryGarbage =
+            byteArrayOf(0x00, 0x05, 0x16, 0x07, 0x80.toByte(), 0x6F, 0xC9.toByte(), 0xBE.toByte())
+        gateway.seedFile("NotallyX\\notes\\._appledouble-meta.json", binaryGarbage)
+        gateway.seedFile("NotallyX\\notes\\.hidden-meta.json", binaryGarbage)
+
+        // Device B syncs cleanly without choking on hidden dotfiles
+        val engineB = SyncEngine(dbB, routingClient, crypto, pathProvider = pathB)
+        val summaryB = engineB.sync(smbConfig(), "smb-secret-pw", "").getOrThrow()
+        assertEquals(1, summaryB.downloadedNotes)
+        assertEquals("Valid Note", dbB.getBaseNoteDao().getAll().single().title)
+
+        // Now seed a genuinely corrupt non-dotfile .json record and sync through Coordinator
+        gateway.seedFile("NotallyX\\notes\\corrupt-note.json", binaryGarbage)
+
+        val loggedErrors = mutableListOf<Pair<String, Throwable?>>()
+        val previousDelegate = com.philkes.notallyx.core.platform.AppLogger.delegate
+        com.philkes.notallyx.core.platform.AppLogger.delegate =
+            object : com.philkes.notallyx.core.platform.Logger {
+                override fun d(tag: String, message: String) = Unit
+
+                override fun i(tag: String, message: String) = Unit
+
+                override fun w(tag: String, message: String, throwable: Throwable?) = Unit
+
+                override fun e(tag: String, message: String, throwable: Throwable?) {
+                    synchronized(loggedErrors) { loggedErrors.add(message to throwable) }
+                }
+            }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val configStore = InMemorySyncConfigStore(smbConfig())
+        val secretStore =
+            InMemorySecurePreferencesStore(
+                com.philkes.notallyx.core.preference.model.SecurePreferences(
+                    syncPassword = "smb-secret-pw"
+                )
+            )
+        val coordinatorB =
+            DefaultSyncCoordinator(
+                databaseProvider = { dbB },
+                webDavClient = routingClient,
+                syncEngineFactory = { SyncEngine(it, routingClient, crypto, pathProvider = pathB) },
+                configStore = configStore,
+                securePreferencesStore = secretStore,
+                scope = scope,
+            )
+
+        try {
+            val result = coordinatorB.syncNow()
+            assertTrue(result.isFailure)
+
+            val status = coordinatorB.status.value
+            assertTrue("Expected SyncStatus.Error, got $status", status is SyncStatus.Error)
+            val errStatus = status as SyncStatus.Error
+            val unexpected = errStatus.error as SyncError.Unexpected
+            assertTrue(
+                "Error message should include offending remote file path: ${unexpected.message}",
+                unexpected.message.contains("notes/corrupt-note.json"),
+            )
+            assertNotNull("Error status should include stacktrace details", errStatus.details)
+            assertTrue(
+                "Stacktrace details should include cause",
+                errStatus.details!!.contains("notes/corrupt-note.json") &&
+                    errStatus.details!!.contains("at com.philkes.notallyx"),
+            )
+            assertFalse(
+                "Stacktrace details must never leak secrets",
+                errStatus.details!!.contains("smb-secret-pw"),
+            )
+            assertTrue(
+                "Sync error and throwable must be logged via AppLogger",
+                loggedErrors.any { (msg, thr) ->
+                    msg.contains("notes/corrupt-note.json") && thr != null
+                },
+            )
+        } finally {
+            com.philkes.notallyx.core.platform.AppLogger.delegate = previousDelegate
             scope.cancel()
         }
     }

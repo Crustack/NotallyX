@@ -10,7 +10,7 @@ sealed interface ConnectionTestState {
 
     data object Success : ConnectionTestState
 
-    data class Failure(val error: SyncError) : ConnectionTestState
+    data class Failure(val error: SyncError, val details: String? = null) : ConnectionTestState
 }
 
 sealed interface SyncSettingsDialogState {
@@ -28,10 +28,12 @@ sealed interface SyncSettingsDialogState {
         val folders: List<String> = emptyList(),
         val isLoading: Boolean = true,
         val error: SyncError? = null,
+        val errorDetails: String? = null,
         val isCreatingFolder: Boolean = false,
         val showNewFolderInput: Boolean = false,
         val newFolderName: String = "",
         val newFolderError: SyncError? = null,
+        val newFolderErrorDetails: String? = null,
     ) : SyncSettingsDialogState
 }
 

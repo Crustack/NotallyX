@@ -57,4 +57,24 @@ class SyncSecurityRedactionTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun formatThrowableDetails_includesFullStacktraceAndRedactsSecrets() {
+        val cause = IllegalStateException("Bad token with pw=super-secret-123 and pp=my-pass-456")
+        val wrapped =
+            SyncException(SyncError.Unexpected("Sync crashed"), "Outer super-secret-123", cause)
+
+        val formatted =
+            SyncDiagnostics.formatThrowableDetails(
+                wrapped,
+                secrets = listOf("super-secret-123", "my-pass-456", ""),
+            )
+
+        assertTrue(formatted.contains("SyncException"))
+        assertTrue(formatted.contains("IllegalStateException"))
+        assertTrue(formatted.contains("at com.philkes.notallyx"))
+        assertTrue(formatted.contains(SyncDiagnostics.REDACTED))
+        assertFalse(formatted.contains("super-secret-123"))
+        assertFalse(formatted.contains("my-pass-456"))
+    }
 }
