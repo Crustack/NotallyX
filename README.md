@@ -16,6 +16,10 @@
     </p>
 </h2>
 
+> [!IMPORTANT]
+> ### Currently work in progress: [[BETA] Desktop version and crossplatform sync](https://github.com/Crustack/NotallyX/issues/1158)
+
+
 <div style="display: flex; justify-content: space-between; width: 100%;">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/01_ManageAndOrganize.png" alt="Image 6" style="width: 32%;"/>
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02_ManageAndOrganize.png" alt="Image 2" style="width: 32%;"/>
