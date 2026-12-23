@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -98,6 +99,7 @@ class SearchE2ETest : UiTestBase() {
             composeTestRule.waitUntil(5_000) {
                 composeTestRule.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
             }
+            composeTestRule.onAllNodes(hasSetTextAction()).onFirst().assertIsFocused()
             composeTestRule.onAllNodes(hasSetTextAction()).onFirst().performTextInput("alpha")
 
             composeTestRule.waitUntil(5_000) {

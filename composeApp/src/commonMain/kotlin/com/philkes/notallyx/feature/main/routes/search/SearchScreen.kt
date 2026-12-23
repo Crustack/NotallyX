@@ -2,6 +2,7 @@ package com.philkes.notallyx.feature.main.routes.search
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.tooling.preview.Preview
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.core.ui.components.SampleNotes
@@ -14,6 +15,7 @@ fun SearchScreen(
     state: SearchUiState,
     onAction: (SearchAction) -> Unit,
     modifier: Modifier = Modifier,
+    searchFocusRequester: FocusRequester? = null,
 ) {
     NotesGridScreen(
         items = state.items,
@@ -25,6 +27,7 @@ fun SearchScreen(
         showSearchBar = true,
         searchKeyword = state.searchKeyword,
         onSearchKeywordChange = { onAction(SearchAction.KeywordChanged(it)) },
+        searchFocusRequester = searchFocusRequester,
         selectedFolder = state.selectedFolder,
         onFolderSelected = { onAction(SearchAction.FolderSelected(it)) },
         isLoading = state.isLoading,

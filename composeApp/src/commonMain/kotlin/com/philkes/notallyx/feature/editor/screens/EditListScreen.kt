@@ -3,9 +3,12 @@ package com.philkes.notallyx.feature.editor.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,6 +48,7 @@ import com.philkes.notallyx.add
 import com.philkes.notallyx.add_item
 import com.philkes.notallyx.core.preference.EditAction
 import com.philkes.notallyx.core.ui.components.parseNoteColor
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.platform.PlatformVerticalScrollContainer
 import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.platform.platformDragHandle
@@ -399,24 +403,29 @@ fun EditListScreen(
                     // Add Item Button
                     if (!isReadOnly) {
                         item(key = "add_item_row") {
+                            val compact = PlatformLayoutConfig.useCompactDesktopControls
                             Row(
                                 modifier =
                                     Modifier.fillMaxWidth()
                                         .testTag(TestTags.CHECKLIST_ADD_BUTTON)
                                         .clickableHoverIcon()
                                         .clickable { wrappedClickHandlers.onAddItemClick() }
-                                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                                        .padding(
+                                            horizontal = 10.dp,
+                                            vertical = if (compact) 6.dp else 8.dp,
+                                        ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
                                     painter = painterResource(Res.drawable.add),
                                     contentDescription = null,
                                     tint = LocalContentColor.current.copy(alpha = 0.7f),
-                                    modifier = Modifier.padding(end = 12.dp),
+                                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
                                 )
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = stringResource(Res.string.add_item),
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = LocalContentColor.current.copy(alpha = 0.7f),
                                 )
                             }
@@ -427,7 +436,7 @@ fun EditListScreen(
                     if (noteState.checkedItems.isNotEmpty()) {
                         item(key = "checked_divider") {
                             HorizontalDivider(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                 color = MaterialTheme.colorScheme.outline,
                             )
                         }

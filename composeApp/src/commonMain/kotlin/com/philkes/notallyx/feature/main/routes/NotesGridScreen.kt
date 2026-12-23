@@ -1,15 +1,21 @@
 package com.philkes.notallyx.feature.main.routes
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -20,26 +26,34 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -488,9 +502,39 @@ private fun SearchBar(
     onEscape: (() -> Unit)? = null,
     onSubmit: (() -> Unit)? = null,
 ) {
-    OutlinedTextField(
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val compact = PlatformLayoutConfig.useCompactDesktopControls
+    val minHeight = if (compact) 36.dp else 40.dp
+    val clearButtonSize = if (compact) 24.dp else 28.dp
+    val clearIconSize = if (compact) 16.dp else 18.dp
+    val shape = RoundedCornerShape(20.dp)
+    val borderColor =
+        if (isFocused) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.outlineVariant
+    val borderWidth = if (isFocused) 1.5.dp else 1.dp
+    val textStyle =
+        MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface)
+
+    BasicTextField(
         value = searchKeyword,
         onValueChange = onSearchKeywordChange,
+        interactionSource = interactionSource,
+        singleLine = true,
+        textStyle = textStyle,
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions =
+            KeyboardActions(
+                onSearch = {
+                    if (onSubmit != null) {
+                        onSubmit()
+                    } else {
+                        keyboardController?.hide()
+                    }
+                }
+            ),
         modifier =
             Modifier.fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -520,36 +564,61 @@ private fun SearchBar(
                     }
                 }
                 .testTag(TestTags.SEARCH_INPUT),
-        placeholder = { Text(text = stringResource(Res.string.search)) },
-        leadingIcon = {
-            Image(
-                painter = painterResource(Res.drawable.search),
-                contentDescription = stringResource(Res.string.search),
-                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant),
-                modifier = Modifier.size(20.dp),
-            )
-        },
-        trailingIcon = {
-            if (searchKeyword.isNotEmpty()) {
-                IconButton(
-                    onClick = { onSearchKeywordChange("") },
-                    modifier = Modifier.testTag(TestTags.SEARCH_CLEAR_BUTTON).clickableHoverIcon(),
+        decorationBox = { innerTextField ->
+            Row(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .heightIn(min = minHeight)
+                        .border(width = borderWidth, color = borderColor, shape = shape)
+                        .padding(
+                            start = 12.dp,
+                            end = if (searchKeyword.isNotEmpty()) 6.dp else 12.dp,
+                            top = 4.dp,
+                            bottom = 4.dp,
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Image(
+                    painter = painterResource(Res.drawable.search),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant),
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.close),
-                        contentDescription = stringResource(Res.string.cancel),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (searchKeyword.isEmpty()) {
+                        Text(
+                            text = stringResource(Res.string.search),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    innerTextField()
+                }
+                if (searchKeyword.isNotEmpty()) {
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                        IconButton(
+                            onClick = { onSearchKeywordChange("") },
+                            modifier =
+                                Modifier.size(clearButtonSize)
+                                    .testTag(TestTags.SEARCH_CLEAR_BUTTON)
+                                    .clickableHoverIcon(),
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.close),
+                                contentDescription = stringResource(Res.string.cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(clearIconSize),
+                            )
+                        }
+                    }
                 }
             }
         },
-        shape = RoundedCornerShape(24.dp),
-        colors =
-            OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            ),
-        singleLine = true,
     )
 }
 

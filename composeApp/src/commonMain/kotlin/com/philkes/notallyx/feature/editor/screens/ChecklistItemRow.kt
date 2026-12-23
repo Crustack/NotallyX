@@ -2,14 +2,13 @@ package com.philkes.notallyx.feature.editor.screens
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -25,10 +24,10 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -59,6 +58,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.philkes.notallyx.core.ui.platform.PlatformLayoutConfig
 import com.philkes.notallyx.core.ui.platform.PlatformTooltip
 import com.philkes.notallyx.core.ui.platform.clickableHoverIcon
 import com.philkes.notallyx.core.ui.theme.contentColorFor
@@ -168,9 +168,16 @@ fun ChecklistItemRow(
         CompositionLocalProvider(
             LocalContentColor provides contentColor,
             LocalTextSelectionColors provides textSelectionColors,
+            LocalMinimumInteractiveComponentSize provides 0.dp,
         ) {
+            val compact = PlatformLayoutConfig.useCompactDesktopControls
+            val rowControlHeight = if (compact) 32.dp else 36.dp
+            val textVerticalPadding = if (compact) 4.dp else 6.dp
+            val iconSize = if (compact) 18.dp else 20.dp
+
             Row(
-                modifier = Modifier.fillMaxWidth().then(swipeModifier).padding(vertical = 2.dp),
+                modifier =
+                    Modifier.fillMaxWidth().then(swipeModifier).padding(start = 6.dp, end = 4.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 if (isChild) {
@@ -180,14 +187,14 @@ fun ChecklistItemRow(
                 if (showDragHandle && !readOnly) {
                     Box(
                         modifier =
-                            Modifier.height(48.dp)
-                                .padding(start = 12.dp, end = 4.dp)
+                            Modifier.size(width = 28.dp, height = rowControlHeight)
                                 .then(dragHandleModifier),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = Icons.Default.Menu,
                             contentDescription = dragHandleContentDescription,
+                            modifier = Modifier.size(iconSize),
                         )
                     }
                 }
@@ -196,7 +203,8 @@ fun ChecklistItemRow(
                     checked = isChecked,
                     onCheckedChange = onCheckedChange,
                     modifier =
-                        Modifier.semantics { contentDescription = value }
+                        Modifier.size(width = 32.dp, height = rowControlHeight)
+                            .semantics { contentDescription = value }
                             .testTag(TestTags.CHECKLIST_ITEM_CHECKBOX),
                     colors =
                         CheckboxDefaults.colors(
@@ -206,10 +214,12 @@ fun ChecklistItemRow(
                         ),
                 )
 
-                Box(modifier = Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Box(modifier = Modifier.weight(1f).padding(start = 2.dp, end = 4.dp)) {
+                    val clampedTextSize = textSizeSp.coerceIn(10f, 36f)
                     val textStyle =
                         MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = textSizeSp.coerceIn(10f, 36f).sp,
+                            fontSize = clampedTextSize.sp,
+                            lineHeight = (clampedTextSize * 1.35f).coerceAtLeast(22f).sp,
                             textDecoration =
                                 if (isChecked) TextDecoration.LineThrough else TextDecoration.None,
                             color =
@@ -302,17 +312,22 @@ fun ChecklistItemRow(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         keyboardActions = KeyboardActions(onNext = { onEnterKey?.invoke() }),
                         decorationBox = { innerTextField ->
-                            TextFieldDefaults.DecorationBox(
-                                value = value,
-                                innerTextField = innerTextField,
-                                enabled = true,
-                                singleLine = false,
-                                visualTransformation = visualTransformation,
-                                interactionSource = remember { MutableInteractionSource() },
-                                placeholder = { Text(placeholderText) },
-                                container = {},
-                                contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp),
-                            )
+                            Box(
+                                modifier =
+                                    Modifier.fillMaxWidth()
+                                        .heightIn(min = rowControlHeight)
+                                        .padding(vertical = textVerticalPadding),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (value.isEmpty()) {
+                                    Text(
+                                        text = placeholderText,
+                                        style = textStyle,
+                                        color = contentColor.copy(alpha = 0.5f),
+                                    )
+                                }
+                                innerTextField()
+                            }
                         },
                     )
                 }
@@ -322,12 +337,14 @@ fun ChecklistItemRow(
                         IconButton(
                             onClick = onDelete,
                             modifier =
-                                Modifier.testTag(TestTags.CHECKLIST_ITEM_DELETE)
+                                Modifier.size(rowControlHeight)
+                                    .testTag(TestTags.CHECKLIST_ITEM_DELETE)
                                     .clickableHoverIcon(),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
                                 contentDescription = deleteContentDescription,
+                                modifier = Modifier.size(iconSize),
                             )
                         }
                     }

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.check_all_items
 import com.philkes.notallyx.convert_to_text_note
@@ -884,5 +886,47 @@ class EditListRouteCommonTest : CommonComposeUiTestBase() {
         waitForIdle()
         assertEquals(contentColorFor(darkNoteBg), observedSelectionHandleColor)
         assertEquals(MdThemeOnBackgroundDark, observedSelectionHandleColor)
+    }
+
+    @Test
+    fun editListScreen_checklistRowsHaveCompactSpacing() = runUiTest {
+        setContent {
+            NotallyXTheme {
+                EditListScreen(
+                    noteState =
+                        EditNoteState(
+                            title = "Groceries",
+                            items =
+                                listOf(
+                                    ListItem(
+                                        body = "Milk",
+                                        checked = false,
+                                        isChild = false,
+                                        order = 0,
+                                        children = mutableListOf(),
+                                        id = 1,
+                                    ),
+                                    ListItem(
+                                        body = "Eggs",
+                                        checked = false,
+                                        isChild = true,
+                                        order = 1,
+                                        children = mutableListOf(),
+                                        id = 2,
+                                    ),
+                                ),
+                        )
+                )
+            }
+        }
+
+        val rows = onAllNodesWithTag(TestTags.CHECKLIST_ITEM_ROW)
+        val firstBounds = rows[0].getUnclippedBoundsInRoot()
+        val secondBounds = rows[1].getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected compact checklist row height <= 48.dp, was ${firstBounds.height}",
+            firstBounds.height <= 48.dp,
+        )
+        assertEquals(firstBounds.bottom, secondBounds.top)
     }
 }

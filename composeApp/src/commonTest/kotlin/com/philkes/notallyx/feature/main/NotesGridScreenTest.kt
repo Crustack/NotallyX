@@ -1,11 +1,21 @@
 package com.philkes.notallyx.feature.main
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.philkes.notallyx.Res
 import com.philkes.notallyx.core.ui.components.SampleNotes
 import com.philkes.notallyx.core.ui.theme.NotallyXTheme
@@ -28,6 +38,7 @@ import com.philkes.notallyx.feature.main.routes.search.SearchScreen
 import com.philkes.notallyx.feature.main.routes.search.SearchUiState
 import com.philkes.notallyx.test.CommonComposeUiTestBase
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -99,6 +110,62 @@ class NotesGridScreenTest : CommonComposeUiTestBase() {
         onNodeWithTag(TestTags.SEARCH_INPUT).assertIsDisplayed()
         onNodeWithTag(TestTags.SEARCH_INPUT).performTextInput("meeting")
         assertEquals("meeting", newKeyword)
+    }
+
+    @Test
+    fun searchScreen_searchBarHasCompactHeightWithAndWithoutQuery() = runUiTest {
+        var keyword by mutableStateOf("")
+        setContent {
+            NotallyXTheme {
+                SearchScreen(
+                    state =
+                        SearchUiState(
+                            items = listOf(SampleNotes.LOREM_IPSUM_NOTE),
+                            searchKeyword = keyword,
+                            isGrid = true,
+                        ),
+                    onAction = { action ->
+                        if (action is SearchAction.KeywordChanged) {
+                            keyword = action.keyword
+                        }
+                    },
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SEARCH_INPUT).assertIsDisplayed()
+        val emptyHeight = onNodeWithTag(TestTags.SEARCH_INPUT).getUnclippedBoundsInRoot().height
+        assertTrue(
+            "Expected compact search bar height <= 44.dp, was $emptyHeight",
+            emptyHeight <= 44.dp,
+        )
+
+        onNodeWithTag(TestTags.SEARCH_INPUT).performTextInput("meeting")
+        onNodeWithTag(TestTags.SEARCH_CLEAR_BUTTON).assertIsDisplayed()
+        val nonEmptyHeight = onNodeWithTag(TestTags.SEARCH_INPUT).getUnclippedBoundsInRoot().height
+        assertEquals(emptyHeight, nonEmptyHeight)
+    }
+
+    @Test
+    fun searchScreen_focusRequesterFocusesSearchInput() = runUiTest {
+        setContent {
+            NotallyXTheme {
+                val focusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                SearchScreen(
+                    state =
+                        SearchUiState(
+                            items = listOf(SampleNotes.LOREM_IPSUM_NOTE),
+                            searchKeyword = "",
+                            isGrid = true,
+                        ),
+                    onAction = {},
+                    searchFocusRequester = focusRequester,
+                )
+            }
+        }
+
+        onNodeWithTag(TestTags.SEARCH_INPUT).assertIsFocused()
     }
 
     @Test
