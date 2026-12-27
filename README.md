@@ -57,7 +57,24 @@
 * Actions to quickly remove checked tasks
 * Adaptive android app icon
 * Support for Lollipop devices and up
+## 🔐 What's New in This Fork
 
+This fork adds **opt-in password protection for exported notes**, a feature not available in the original NotallyX.
+
+### Encrypted Export
+
+- Set a password under **Settings > Security > Export encryption**
+- When exporting a note, a dialog asks whether you want to encrypt it or export it as plain text
+- Supported formats: **TXT, MD, PDF, JSON, and HTML**
+- All encrypted exports use **AES-256-GCM with PBKDF2-HMAC-SHA256** (600,000 iterations)
+- Opening an encrypted file in NotallyX asks for the password
+- Saving an opened encrypted note automatically re-encrypts it
+
+> ⚠️ There is no password recovery. If you forget your export password, the encrypted file cannot be opened.
+
+### Why?
+
+Exported notes are often shared or stored outside the app, where anyone with access to the file can read them. Encrypted export keeps your notes private even after they leave NotallyX, while plain export remains available when you don't need protection.
 ---
 
 ### Bug Reports / Feature-Requests
