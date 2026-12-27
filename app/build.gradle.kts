@@ -148,6 +148,7 @@ android {
                 "kotlin-tooling-metadata.json",
                 "org/bouncycastle/pqc/**",
                 "org/bouncycastle/x509/**",
+                "META-INF/versions/**/OSGI-INF/MANIFEST.MF",
             )
     }
 

@@ -27,6 +27,8 @@ import com.philkes.notallyx.core.preference.NotallyXPreferences.Companion.START_
 import com.philkes.notallyx.core.preference.NotallyXPreferences.Companion.START_VIEW_UNLABELED
 import com.philkes.notallyx.core.security.AuthenticatorProvider
 import com.philkes.notallyx.core.security.LockedActivity
+import com.philkes.notallyx.core.security.TextEncryption
+import com.philkes.notallyx.core.ui.extensions.askExportEncryption
 import com.philkes.notallyx.core.ui.extensions.checkNotificationPermission
 import com.philkes.notallyx.core.ui.extensions.collectIn
 import com.philkes.notallyx.core.ui.extensions.getQuantityString
@@ -64,8 +66,17 @@ class MainActivity : LockedActivity() {
     private var isStartViewRoute = false
     private var lastSelectedNotePosition = -1
 
+    /** Belongs to the pending file picker request, also survives process recreation */
+    private var pendingEncryptExport = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_PENDING_ENCRYPT_EXPORT, pendingEncryptExport)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingEncryptExport = savedInstanceState?.getBoolean(KEY_PENDING_ENCRYPT_EXPORT) ?: false
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle =
@@ -324,6 +335,13 @@ class MainActivity : LockedActivity() {
                     (intent.action == Intent.ACTION_VIEW && intent.data != null)
             ) {
                 val shared = intent.generateBaseNote(this)
+                // Encrypted exports are opened in the plain text editor, which asks for the
+                // password
+                if (
+                    intent.action == Intent.ACTION_VIEW && TextEncryption.isEncrypted(shared.text)
+                ) {
+                    return NotallyNavKey.EditTextPlain(fileUri = intent.data?.toString())
+                }
                 return NotallyNavKey.EditNote(
                     initialTitle = shared.title.ifEmpty { null },
                     initialBody = shared.text.ifEmpty { null },
@@ -398,6 +416,7 @@ class MainActivity : LockedActivity() {
             registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                 if (result.resultCode == RESULT_OK) {
                     result.data?.data?.let { uri ->
+                        notallyRouteModel.encryptExport = pendingEncryptExport
                         notallyRouteModel.exportSelectedNoteToFile(uri, rootView)
                     }
                 }
@@ -406,6 +425,7 @@ class MainActivity : LockedActivity() {
             registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                 if (result.resultCode == RESULT_OK) {
                     result.data?.data?.let { uri ->
+                        notallyRouteModel.encryptExport = pendingEncryptExport
                         notallyRouteModel.exportSelectedNotesToFolder(uri, rootView)
                     }
                 }
@@ -414,12 +434,15 @@ class MainActivity : LockedActivity() {
 
     internal fun exportSelectedNotes(mimeType: ExportMimeType) {
         notallyRouteModel.selectedExportMimeType = mimeType
-        exportNotes(
-            notallyRouteModel.actionMode.selectedNotes.values,
-            mimeType,
-            exportFileActivityResultLauncher,
-            exportNotesActivityResultLauncher,
-        )
+        askExportEncryption { encrypt ->
+            pendingEncryptExport = encrypt
+            exportNotes(
+                notallyRouteModel.actionMode.selectedNotes.values,
+                mimeType,
+                exportFileActivityResultLauncher,
+                exportNotesActivityResultLauncher,
+            )
+        }
     }
 
     private fun moveSelectedNotes(folderTo: Folder) {
@@ -509,6 +532,7 @@ class MainActivity : LockedActivity() {
     }
 
     companion object {
+        private const val KEY_PENDING_ENCRYPT_EXPORT = "pending_encrypt_export"
         const val EXTRA_SELECTED_BASE_NOTE = "notallyx.intent.extra.EXTRA_SELECTED_BASE_NOTE"
         const val EXTRA_ROUTE_TO_OPEN = "notallyx.intent.extra.EXTRA_TO_OPEN"
         const val EXTRA_SKIP_START_VIEW_ON_BACK = "notallyx.intent.extra.SKIP_START_VIEW_ON_BACK"

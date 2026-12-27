@@ -11,10 +11,15 @@ import com.philkes.notallyx.convert_to_text
 import com.philkes.notallyx.convert_to_text_note
 import com.philkes.notallyx.core.ui.components.parseNoteColor
 import com.philkes.notallyx.core.ui.dialog.ConfirmDialog
+import com.philkes.notallyx.core.ui.dialog.TextInputDialog
+import com.philkes.notallyx.decrypt_failed
+import com.philkes.notallyx.decrypt_file
+import com.philkes.notallyx.decrypt_file_hint
 import com.philkes.notallyx.error
 import com.philkes.notallyx.feature.editor.EditTextPlainAction
 import com.philkes.notallyx.feature.editor.EditTextPlainDialogState
 import com.philkes.notallyx.feature.editor.EditTextPlainUiState
+import com.philkes.notallyx.ok
 import com.philkes.notallyx.save
 import com.philkes.notallyx.save_as
 import com.philkes.notallyx.save_to_device
@@ -120,6 +125,20 @@ fun EditTextPlainScreen(
                 negativeButtonText = "",
                 onConfirm = { onAction(EditTextPlainAction.DismissDialog) },
                 onDismissRequest = { onAction(EditTextPlainAction.DismissDialog) },
+            )
+        }
+        is EditTextPlainDialogState.DecryptPassword -> {
+            TextInputDialog(
+                title = stringResource(Res.string.decrypt_file),
+                message =
+                    stringResource(
+                        if (dialog.wrongPassword) Res.string.decrypt_failed
+                        else Res.string.decrypt_file_hint
+                    ),
+                isPassword = true,
+                positiveButtonText = stringResource(Res.string.ok),
+                onDismissRequest = { onAction(EditTextPlainAction.DismissDialog) },
+                onConfirm = { onAction(EditTextPlainAction.Decrypt(it)) },
             )
         }
         null -> Unit

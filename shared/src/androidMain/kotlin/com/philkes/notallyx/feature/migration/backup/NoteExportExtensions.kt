@@ -8,9 +8,11 @@ import com.philkes.notallyx.R
 import com.philkes.notallyx.core.common.extensions.createFileSafe
 import com.philkes.notallyx.core.common.extensions.getCurrentImagesDirectory
 import com.philkes.notallyx.core.common.extensions.openTruncatingOutputStream
+import com.philkes.notallyx.core.common.extensions.showToast
 import com.philkes.notallyx.core.common.result.Progress
 import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.security.TextEncryption
 import com.philkes.notallyx.data.model.BaseNote
 import com.philkes.notallyx.data.model.extensions.toHtml
 import com.philkes.notallyx.data.model.extensions.toJson
@@ -18,11 +20,21 @@ import com.philkes.notallyx.data.model.extensions.toMarkdown
 import com.philkes.notallyx.data.model.extensions.toTxt
 import com.philkes.notallyx.feature.migration.ExportMimeType
 import com.philkes.notallyx.feature.migration.progress.BackupProgress
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.AccessPermission
+import com.tom_roush.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import java.io.File
+import java.io.IOException
 import java.io.OutputStreamWriter
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 fun exportPdfFileFolder(
@@ -68,6 +80,7 @@ suspend fun exportPdfFileFolderSuspend(
     folder: DocumentFile,
     pdfExporter: PdfExporter,
     fileName: String = note.title,
+    encrypt: Boolean = false,
 ): Result<DocumentFile> {
     val validFileName = fileName.ifBlank { app.getString(R.string.note) }
     val filePath = "$validFileName.${ExportMimeType.PDF.fileExtension}"
@@ -88,7 +101,12 @@ suspend fun exportPdfFileFolderSuspend(
             NotallyXPreferences.getInstance(app).showDateCreated(),
             app.getCurrentImagesDirectory(),
         )
-    val result = pdfExporter.exportHtmlToPdf(html, PlatformUri(outputFile.uri.toString()))
+    val result =
+        if (encrypt) {
+            exportEncryptedPdf(app, note, outputFile)
+        } else {
+            pdfExporter.exportHtmlToPdf(html, PlatformUri(outputFile.uri.toString()))
+        }
     return if (result.isSuccess) {
         Result.success(outputFile)
     } else {
@@ -156,6 +174,93 @@ fun exportPdfFile(
     )
 }
 
+fun isExportEncryptionEnabled(app: ContextWrapper): Boolean =
+    NotallyXPreferences.getInstance(app).exportPassword.value.isNotEmpty()
+
+/**
+ * Renders [note] as a PDF protected with the export password, which any PDF reader asks for. The
+ * unencrypted PDF only ever exists in the app's cache.
+ */
+suspend fun exportEncryptedPdf(
+    app: ContextWrapper,
+    note: BaseNote,
+    outputFile: DocumentFile,
+): Result<Unit> {
+    val preferences = NotallyXPreferences.getInstance(app)
+    val password = preferences.exportPassword.value
+    val exportedDir = File(app.cacheDir, "exported").apply { mkdirs() }
+    val plainFile = File.createTempFile("export_", ".pdf", exportedDir)
+    val encryptedFile = File.createTempFile("export_encrypted_", ".pdf", exportedDir)
+    return try {
+        val html = note.toHtml(preferences.showDateCreated(), app.getCurrentImagesDirectory())
+        check(password.isNotEmpty()) { "Export password is not available" }
+        renderPdf(app, html, plainFile)
+        withContext(Dispatchers.IO) {
+            encryptPdf(app, plainFile, encryptedFile, password)
+            ensureActive()
+            app.contentResolver.openTruncatingOutputStream(outputFile.uri).use { output ->
+                encryptedFile.inputStream().use { it.copyTo(output) }
+            }
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        runCatching { if (outputFile.length() == 0L) outputFile.delete() }
+        throw e
+    } catch (e: IllegalArgumentException) {
+        // PDF encryption does not accept every character, e.g. many emojis
+        withContext(Dispatchers.Main) {
+            app.showToast(R.string.export_password_unsupported_pdf)
+        }
+        runCatching { if (outputFile.length() == 0L) outputFile.delete() }
+        Result.failure(e)
+    } catch (e: Exception) {
+        runCatching { if (outputFile.length() == 0L) outputFile.delete() }
+        Result.failure(e)
+    } finally {
+        plainFile.delete()
+        encryptedFile.delete()
+    }
+}
+
+/** The Android print framework has to be used from the main thread */
+private suspend fun renderPdf(app: ContextWrapper, html: String, target: File) =
+    withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine<Unit> { continuation ->
+            app.printPdf(
+                DocumentFile.fromFile(target),
+                html,
+                object : PdfPrintListener {
+                    override fun onSuccess(file: DocumentFile) {
+                        if (continuation.isActive) {
+                            continuation.resume(Unit)
+                        } else {
+                            // Cancelled meanwhile, don't leave an unencrypted copy behind
+                            target.delete()
+                        }
+                    }
+
+                    override fun onFailure(message: CharSequence?) {
+                        if (continuation.isActive) {
+                            continuation.resumeWithException(IOException(message?.toString()))
+                        } else {
+                            target.delete()
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+private fun encryptPdf(app: ContextWrapper, source: File, target: File, password: String) {
+    PDFBoxResourceLoader.init(app)
+    PDDocument.load(source).use { document ->
+        val policy = StandardProtectionPolicy(password, password, AccessPermission())
+        policy.encryptionKeyLength = 256
+        document.protect(policy)
+        target.outputStream().use { document.save(it) }
+    }
+}
+
 suspend fun exportPlainTextFileFolder(
     app: ContextWrapper,
     note: BaseNote,
@@ -166,6 +271,7 @@ suspend fun exportPlainTextFileFolder(
     counter: AtomicInteger? = null,
     total: Int? = null,
     duplicateFileCount: Int = 1,
+    encrypt: Boolean = false,
 ): DocumentFile? {
     val validFileName = fileName.ifBlank { app.getString(R.string.note) }
     if (folder.findFile("$validFileName.${exportType.fileExtension}")?.exists() == true) {
@@ -181,6 +287,7 @@ suspend fun exportPlainTextFileFolder(
             counter,
             total,
             duplicateFileCount + 1,
+            encrypt,
         )
     }
     return withContext(Dispatchers.IO) {
@@ -188,7 +295,7 @@ suspend fun exportPlainTextFileFolder(
             folder
                 .createFileSafe(exportType.mimeType, validFileName, ".${exportType.fileExtension}")
                 .let {
-                    exportPlainTextFile(app, note, it, exportType)
+                    exportPlainTextFile(app, note, it, exportType, encrypt)
                     it
                 }
         progress?.value = BackupProgress(current = counter!!.incrementAndGet(), total = total!!)
@@ -196,33 +303,39 @@ suspend fun exportPlainTextFileFolder(
     }
 }
 
-fun exportPlainTextFile(
+suspend fun exportPlainTextFile(
     app: ContextWrapper,
     note: BaseNote,
     outputFile: DocumentFile,
     exportType: ExportMimeType,
-) {
-    app.contentResolver.openOutputStream(outputFile.uri)?.use { stream ->
-        OutputStreamWriter(stream).use { writer ->
-            writer.write(
-                when (exportType) {
-                    ExportMimeType.TXT ->
-                        note.toTxt(includeTitle = false, includeCreationDate = false)
+    encrypt: Boolean = false,
+) =
+    withContext(Dispatchers.IO) {
+        val text =
+            when (exportType) {
+                ExportMimeType.TXT -> note.toTxt(includeTitle = false, includeCreationDate = false)
 
-                    ExportMimeType.JSON -> note.toJson()
-                    ExportMimeType.HTML ->
-                        note.toHtml(
-                            NotallyXPreferences.getInstance(app).showDateCreated(),
-                            app.getCurrentImagesDirectory(),
-                        )
+                ExportMimeType.JSON -> note.toJson()
+                ExportMimeType.HTML ->
+                    note.toHtml(
+                        NotallyXPreferences.getInstance(app).showDateCreated(),
+                        app.getCurrentImagesDirectory(),
+                    )
 
-                    ExportMimeType.MD -> note.toMarkdown()
-                    else -> TODO("Unsupported MimeType for Export: $exportType")
-                }
-            )
+                ExportMimeType.MD -> note.toMarkdown()
+                else -> TODO("Unsupported MimeType for Export: $exportType")
+            }
+        val password = NotallyXPreferences.getInstance(app).exportPassword.value
+        val content =
+            if (encrypt) {
+                // Fail instead of writing plaintext if the password cannot be read
+                check(password.isNotEmpty()) { "Export password is not available" }
+                TextEncryption.encrypt(text, password)
+            } else text
+        app.contentResolver.openOutputStream(outputFile.uri)?.use { stream ->
+            OutputStreamWriter(stream).use { writer -> writer.write(content) }
         }
     }
-}
 
 private fun findFreeDuplicateFileName(
     folder: DocumentFile,

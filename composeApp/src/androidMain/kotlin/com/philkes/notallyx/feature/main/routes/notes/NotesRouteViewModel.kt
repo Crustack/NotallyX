@@ -28,6 +28,7 @@ import com.philkes.notallyx.data.model.deepCopy
 import com.philkes.notallyx.data.model.extensions.toHtml
 import com.philkes.notallyx.feature.editor.refreshStatusBarPin
 import com.philkes.notallyx.feature.migration.ExportMimeType
+import com.philkes.notallyx.feature.migration.backup.exportEncryptedPdf
 import com.philkes.notallyx.feature.migration.backup.exportPlainTextFile
 import com.philkes.notallyx.feature.migration.backup.exportPlainTextFileFolder
 import com.philkes.notallyx.feature.migration.progress.ExportNotesProgress
@@ -54,6 +55,9 @@ class NotesRouteViewModel(
 ) : BaseViewModel(app, preferences) {
 
     lateinit var selectedExportMimeType: ExportMimeType
+
+    /** Only has an effect if an export password is set */
+    var encryptExport = false
 
     val imageRoot
         get() = app.getCurrentImagesDirectory()
@@ -250,10 +254,18 @@ class NotesRouteViewModel(
                             app.getCurrentImagesDirectory(),
                         )
                     val result =
-                        pdfExporter.exportHtmlToPdf(
-                            html,
-                            com.philkes.notallyx.core.platform.PlatformUri(fileUri.toString()),
-                        )
+                        if (encryptExport) {
+                            exportEncryptedPdf(
+                                app,
+                                fullNote,
+                                DocumentFile.fromSingleUri(app, fileUri)!!,
+                            )
+                        } else {
+                            pdfExporter.exportHtmlToPdf(
+                                html,
+                                com.philkes.notallyx.core.platform.PlatformUri(fileUri.toString()),
+                            )
+                        }
                     actionMode.close(true)
                     if (result.isSuccess) {
                         val message = app.getQuantityString(R.plurals.exported_notes, 1)
@@ -278,6 +290,7 @@ class NotesRouteViewModel(
                         fullNote,
                         DocumentFile.fromSingleUri(app, fileUri)!!,
                         selectedExportMimeType,
+                        encryptExport,
                     )
                     actionMode.close(true)
                     val message = app.getQuantityString(R.plurals.exported_notes, 1)
@@ -298,6 +311,7 @@ class NotesRouteViewModel(
             progress.value = ExportNotesProgress(inProgress = false)
             app.showToast(R.string.something_went_wrong)
         }
+        val encrypt = encryptExport
         viewModelScope.launch(exceptionHandler) {
             val ids = notes.map { it.id }.toLongArray()
             val fullNotes =
@@ -314,7 +328,13 @@ class NotesRouteViewModel(
                     for (note in fullNotes) {
                         val res =
                             com.philkes.notallyx.feature.migration.backup
-                                .exportPdfFileFolderSuspend(app, note, folder, pdfExporter)
+                                .exportPdfFileFolderSuspend(
+                                    app,
+                                    note,
+                                    folder,
+                                    pdfExporter,
+                                    encrypt = encrypt,
+                                )
                         if (res.isSuccess) {
                             progress.value =
                                 ExportNotesProgress(
@@ -346,6 +366,7 @@ class NotesRouteViewModel(
                             progress = progress,
                             counter = counter,
                             total = fullNotes.size,
+                            encrypt = encrypt,
                         )
                     }
                     actionMode.close(true)

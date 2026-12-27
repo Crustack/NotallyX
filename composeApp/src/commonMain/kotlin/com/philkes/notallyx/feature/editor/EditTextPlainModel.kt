@@ -20,6 +20,8 @@ data class EditTextPlainUiState(
 )
 
 sealed interface EditTextPlainDialogState {
+    data class DecryptPassword(val wrongPassword: Boolean = false) : EditTextPlainDialogState
+
     data class Error(
         val titleResId: Int = 0,
         val titleRes: StringResource? = null,
@@ -56,6 +58,8 @@ sealed interface EditTextPlainAction {
     data object RequestSaveAs : EditTextPlainAction
 
     data object ConvertToNote : EditTextPlainAction
+
+    data class Decrypt(val password: String) : EditTextPlainAction
 
     data object DismissDialog : EditTextPlainAction
 

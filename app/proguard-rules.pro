@@ -60,3 +60,6 @@
 
 # sqlite-bundled is excluded from Android runtime (only used on Desktop & tests)
 -dontwarn androidx.sqlite.driver.bundled.**
+
+# PdfBox-Android: optional JPEG2000 support is not included
+-dontwarn com.gemalto.jp2.**

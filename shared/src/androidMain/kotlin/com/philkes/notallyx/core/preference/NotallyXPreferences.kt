@@ -411,6 +411,16 @@ class NotallyXPreferences(
             scope = scope,
         )
 
+    /** Exported TXT files are encrypted with this password. Empty means encryption is disabled. */
+    val exportPassword: StringPreference =
+        StringPreference(
+            key = "exportPassword",
+            defaultValue = "",
+            flow = securePreferencesFlow.mapState(scope) { it.exportPassword },
+            onUpdate = { value -> secureDataStore.updateData { it.copy(exportPassword = value) } },
+            scope = scope,
+        )
+
     val autoSaveAfterIdleTime: IntPreference =
         IntPreference(
             key = "autoSaveAfterIdleTime",

@@ -232,6 +232,14 @@ class SettingsViewModel(
         return "NotallyX Backup $ts.zip"
     }
 
+    private fun showExportPasswordDialog() {
+        _activeDialog.update {
+            SettingsDialogState.ExportPassword(
+                onConfirm = { onAction(SettingsAction.SetExportPassword(it)) }
+            )
+        }
+    }
+
     fun onAction(action: SettingsAction) {
         when (action) {
             SettingsAction.DismissDialog -> {
@@ -670,6 +678,28 @@ class SettingsViewModel(
             }
             is SettingsAction.SetBackupPassword -> {
                 savePreference(preferences.backupPassword, action.password)
+                _activeDialog.update { null }
+            }
+            SettingsAction.ShowExportEncryptionDialog -> {
+                if (preferences.exportPassword.value.isEmpty()) {
+                    showExportPasswordDialog()
+                } else {
+                    _activeDialog.update {
+                        SettingsDialogState.Confirm(
+                            title = app.getString(R.string.export_encryption),
+                            message = app.getString(R.string.export_encryption_enabled_message),
+                            positiveButtonText = app.getString(R.string.change_password),
+                            neutralButtonText = app.getString(R.string.disable),
+                            onNeutralButtonClick = {
+                                onAction(SettingsAction.SetExportPassword(""))
+                            },
+                            onConfirm = { showExportPasswordDialog() },
+                        )
+                    }
+                }
+            }
+            is SettingsAction.SetExportPassword -> {
+                savePreference(preferences.exportPassword, action.password)
                 _activeDialog.update { null }
             }
             SettingsAction.ShowSecureFlagDialog -> {
@@ -1515,6 +1545,7 @@ class SettingsViewModel(
                 biometricLock = userPrefs.biometricLock,
                 biometricLockEncryptsDb = userPrefs.biometricLockEncryptsDb,
                 backupPassword = securePrefs.backupPassword,
+                isExportEncryptionEnabled = securePrefs.exportPassword.isNotEmpty(),
                 secureFlag = userPrefs.secureFlag,
                 dataInPublicFolder = userPrefs.dataInPublicFolder,
                 appVersion = appVersion,

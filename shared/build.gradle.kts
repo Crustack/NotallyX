@@ -48,6 +48,11 @@ kotlin {
 
         androidMain.dependencies {
             api(libs.androidx.core.ktx)
+            // Password protected PDF export. BouncyCastle is excluded since smbj already
+            // provides bcprov, the rest is only needed for certificate based PDF encryption
+            implementation("com.tom-roush:pdfbox-android:2.0.27.0") {
+                exclude(group = "org.bouncycastle")
+            }
             api(libs.androidx.appcompat)
             api(libs.androidx.documentfile)
             api(libs.androidx.datastore.tink)

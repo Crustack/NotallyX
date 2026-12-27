@@ -9,6 +9,7 @@ import com.philkes.notallyx.core.common.extensions.createFileSafe
 import com.philkes.notallyx.core.common.extensions.getDocumentFolder
 import com.philkes.notallyx.core.common.extensions.getFileName
 import com.philkes.notallyx.core.common.extensions.getMimeType
+import com.philkes.notallyx.core.common.extensions.openTruncatingOutputStream
 import com.philkes.notallyx.core.common.extensions.toReadablePath
 import java.io.File
 import java.io.FileInputStream
@@ -43,8 +44,12 @@ class AndroidFileStorage(private val context: Context) : FileStorage {
                 file.parentFile?.mkdirs()
                 return@withContext FileOutputStream(file, append)
             }
-            val mode = if (append) "wa" else "w"
-            context.contentResolver.openOutputStream(uri.toAndroidUri(), mode)
+            if (append) {
+                context.contentResolver.openOutputStream(uri.toAndroidUri(), "wa")
+            } else {
+                // "w" does not truncate on every provider, leftovers would corrupt encrypted files
+                context.contentResolver.openTruncatingOutputStream(uri.toAndroidUri())
+            }
         }
 
     override suspend fun getFileName(uri: PlatformUri): String? =
