@@ -529,4 +529,12 @@
     <string name="open_documentation_failed">Could not open documentation in browser</string>
     <string name="open_externally">Open externally</string>
     <string name="your_notes_associated">Your notes attached to this label will not be deleted</string>
+    <string name="export_encryption">Export encryption</string>
+    <string name="export_encryption_enabled_message">A password is set. You will be asked whether to encrypt when exporting. Files exported earlier keep their old password.</string>
+    <string name="change_password">Change password</string>
+    <string name="export_encryption_question">Protect the exported files with your export password?</string>
+    <string name="encrypt">Encrypt</string>
+    <string name="do_not_encrypt">Don’t encrypt</string>
+    <string name="export_password_unsupported_pdf">This password has characters PDF does not support (e.g. emojis). Change the export password in Settings.</string>
+    <string name="save_encrypted_as_copy">Encrypted files are saved as a new copy, to keep the original safe</string>
 </resources>

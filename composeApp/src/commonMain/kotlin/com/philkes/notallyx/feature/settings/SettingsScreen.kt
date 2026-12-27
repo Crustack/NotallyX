@@ -43,6 +43,7 @@ import com.philkes.notallyx.edit
 import com.philkes.notallyx.enabled
 import com.philkes.notallyx.feature.settings.dialogs.DateTimeFormatDialog
 import com.philkes.notallyx.feature.settings.dialogs.EncryptDatabaseDialog
+import com.philkes.notallyx.feature.settings.dialogs.ExportPasswordDialog
 import com.philkes.notallyx.feature.settings.dialogs.ImportNotesDialog
 import com.philkes.notallyx.feature.settings.dialogs.NotesSortDialog
 import com.philkes.notallyx.feature.settings.sections.AboutSettingsSection
@@ -251,6 +252,12 @@ fun SettingsScreen(
                 initialValue = dialogState.password,
                 message = stringResource(Res.string.backup_password_hint),
                 isPassword = true,
+                onDismissRequest = { onAction(SettingsAction.DismissDialog) },
+                onConfirm = dialogState.onConfirm,
+            )
+        }
+        is SettingsDialogState.ExportPassword -> {
+            ExportPasswordDialog(
                 onDismissRequest = { onAction(SettingsAction.DismissDialog) },
                 onConfirm = dialogState.onConfirm,
             )

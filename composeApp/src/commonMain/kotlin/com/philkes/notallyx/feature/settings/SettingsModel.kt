@@ -56,6 +56,7 @@ data class PreferencesUiModel(
     val biometricLock: BiometricLock = BiometricLock.DISABLED,
     val biometricLockEncryptsDb: Boolean = false,
     val backupPassword: String = PASSWORD_EMPTY,
+    val isExportEncryptionEnabled: Boolean = false,
     val secureFlag: Boolean = false,
     val dataInPublicFolder: Boolean = false,
     val appVersion: String = "",
@@ -123,6 +124,8 @@ sealed interface SettingsDialogState {
         val onConfirm: (String) -> Unit,
     ) : SettingsDialogState
 
+    data class ExportPassword(val onConfirm: (String) -> Unit) : SettingsDialogState
+
     data class ImportNotesPassword(
         val initialPassword: String,
         val onConfirm: (password: String, checkDuplicates: Boolean) -> Unit,
@@ -171,6 +174,7 @@ data class SettingsCapabilities(
     val supportsBackup: Boolean = true,
     val supportsBiometrics: Boolean = true,
     val supportsBackupPassword: Boolean = true,
+    val supportsExportEncryption: Boolean = true,
     val supportsSecureFlag: Boolean = true,
     val supportsDataInPublicFolder: Boolean = true,
     val supportsPlayStoreRating: Boolean = true,
@@ -189,6 +193,7 @@ data class SettingsCapabilities(
         val hasSecurityItems =
             (supportsBiometrics && isBiometricsAvailable) ||
                 supportsBackupPassword ||
+                supportsExportEncryption ||
                 supportsSecureFlag
         if (hasSecurityItems) {
             add(SettingsCategory.SECURITY)
@@ -206,6 +211,7 @@ data class SettingsCapabilities(
                 supportsBackup = false,
                 supportsBiometrics = false,
                 supportsBackupPassword = false,
+                supportsExportEncryption = false,
                 supportsSecureFlag = false,
                 supportsDataInPublicFolder = false,
                 supportsPlayStoreRating = false,
@@ -399,6 +405,11 @@ sealed interface SettingsAction {
     data object ShowBackupPasswordDialog : SettingsAction
 
     data class SetBackupPassword(val password: String) : SettingsAction
+
+    data object ShowExportEncryptionDialog : SettingsAction
+
+    /** An empty password disables the encryption. */
+    data class SetExportPassword(val password: String) : SettingsAction
 
     data object ShowSecureFlagDialog : SettingsAction
 

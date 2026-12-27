@@ -58,6 +58,7 @@ import com.philkes.notallyx.feature.editor.screens.SearchState
 import com.philkes.notallyx.feature.migration.ExportMimeType
 import com.philkes.notallyx.feature.migration.backup.AndroidPdfExporter
 import com.philkes.notallyx.feature.migration.backup.PdfExporter
+import com.philkes.notallyx.feature.migration.backup.exportEncryptedPdf
 import com.philkes.notallyx.feature.migration.backup.exportPlainTextFile
 import com.philkes.notallyx.feature.reminder.NoOpReminderScheduler
 import com.philkes.notallyx.feature.reminder.ReminderScheduler
@@ -110,6 +111,10 @@ class EditListViewModel(
     private val _focusFirstItem = MutableStateFlow(false)
 
     var selectedExportMimeType: ExportMimeType = ExportMimeType.TXT
+
+    /** Only has an effect if an export password is set */
+    var encryptExport = false
+
     private var autoSaveJob: Job? = null
 
     private val _sideEffects = Channel<EditListSideEffect>(Channel.BUFFERED)
@@ -1233,7 +1238,16 @@ class EditListViewModel(
             when (selectedExportMimeType) {
                 ExportMimeType.PDF -> {
                     val html = note.toHtml(preferences.showDateCreated(), imageRoot)
-                    val result = pdfExporter.exportHtmlToPdf(html, PlatformUri(fileUri.toString()))
+                    val result =
+                        if (encryptExport) {
+                            exportEncryptedPdf(
+                                app,
+                                note,
+                                DocumentFile.fromSingleUri(app, fileUri)!!,
+                            )
+                        } else {
+                            pdfExporter.exportHtmlToPdf(html, PlatformUri(fileUri.toString()))
+                        }
                     if (result.isSuccess) {
                         val message = app.getQuantityString(R.plurals.exported_notes, 1)
                         snackbarView.showSnackbar(
@@ -1261,6 +1275,7 @@ class EditListViewModel(
                         note,
                         DocumentFile.fromSingleUri(app, fileUri)!!,
                         selectedExportMimeType,
+                        encryptExport,
                     )
                     val message = app.getQuantityString(R.plurals.exported_notes, 1)
                     snackbarView.showSnackbar(

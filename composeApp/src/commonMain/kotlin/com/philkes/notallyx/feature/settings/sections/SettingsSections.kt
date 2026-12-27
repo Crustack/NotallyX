@@ -64,8 +64,10 @@ import com.philkes.notallyx.disabled
 import com.philkes.notallyx.disallow_screenshots
 import com.philkes.notallyx.documentation
 import com.philkes.notallyx.donate
+import com.philkes.notallyx.enabled as enabledRes
 import com.philkes.notallyx.enabled
 import com.philkes.notallyx.export_backup
+import com.philkes.notallyx.export_encryption
 import com.philkes.notallyx.export_settings
 import com.philkes.notallyx.feature.settings.PlatformBooleanPreferenceRow
 import com.philkes.notallyx.feature.settings.PlatformEnumPreferenceRow
@@ -488,6 +490,17 @@ internal fun SecuritySettingsSection(
                     if (state.backupPassword != PASSWORD_EMPTY) "••••••••"
                     else stringResource(Res.string.tap_to_set_up),
                 onClick = { onAction(SettingsAction.ShowBackupPasswordDialog) },
+            )
+        }
+        if (capabilities.supportsExportEncryption) {
+            PreferenceRow(
+                title = stringResource(Res.string.export_encryption),
+                value =
+                    stringResource(
+                        if (state.isExportEncryptionEnabled) Res.string.enabledRes
+                        else Res.string.disabled
+                    ),
+                onClick = { onAction(SettingsAction.ShowExportEncryptionDialog) },
             )
         }
         if (capabilities.supportsSecureFlag) {

@@ -578,4 +578,11 @@
     <string name="ctrl_click_to_open">Ctrl+Click to open</string>
     <string name="cmd_click_to_open">⌘+Click to open</string>
     <string name="cant_load_image_short">Can\'t load image</string>
+    <string name="export_encryption">Export encryption</string>
+    <string name="export_encryption_hint">Used to encrypt exported notes. File names are not encrypted. A forgotten password cannot be recovered.</string>
+    <string name="password">Password</string>
+    <string name="password_repeat">Repeat password</string>
+    <string name="decrypt_file">Encrypted file</string>
+    <string name="decrypt_file_hint">Enter the password this file was exported with.</string>
+    <string name="decrypt_failed">Could not decrypt. Check the password. The file may also be damaged.</string>
 </resources>

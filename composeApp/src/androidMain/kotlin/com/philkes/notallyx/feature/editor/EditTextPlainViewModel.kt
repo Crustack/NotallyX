@@ -12,6 +12,7 @@ import com.philkes.notallyx.core.platform.AppLogger
 import com.philkes.notallyx.core.platform.FileStorage
 import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.security.TextEncryption
 import com.philkes.notallyx.data.model.Type
 import com.philkes.notallyx.feature.editor.history.ChangeHistory
 import com.philkes.notallyx.feature.editor.history.changes.NoteBodyDeltaChange
@@ -19,6 +20,7 @@ import com.philkes.notallyx.feature.editor.history.computeBodyDelta
 import com.philkes.notallyx.feature.editor.screens.SearchState
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +40,20 @@ class EditTextPlainViewModel(
 ) : NoteModel(app, preferences) {
 
     private val changeHistory = ChangeHistory()
+
+    /** Content of an encrypted file which has not been decrypted yet */
+    private var encryptedContent: String? = null
+
+    /** Set after decrypting, so that saving encrypts the file again */
+    private var filePassword: String? = null
+
+    /** Writing is only allowed after the file has been read (and decrypted) successfully */
+    private var isReady = false
+
+    /** The file this editor was opened with, unlike [_fileUri] not changed by "Save as" */
+    private var openedUriString: String? = null
+
+    private var loadJob: Job? = null
 
     private val _title = MutableStateFlow("")
     private val _bodyValue = MutableStateFlow(TextFieldValue())
@@ -102,18 +118,34 @@ class EditTextPlainViewModel(
             is EditTextPlainAction.Undo -> changeHistory.undo()
             is EditTextPlainAction.Redo -> changeHistory.redo()
             is EditTextPlainAction.Save -> {
-                _fileUri.value?.let { saveToUri(it) }
+                // A failed or interrupted overwrite would destroy the only copy of an encrypted
+                // file, therefore it is always saved as a new one
+                if (filePassword != null) {
+                    viewModelScope.launch {
+                        _sideEffects.send(
+                            EditTextPlainSideEffect.ShowToast(R.string.save_encrypted_as_copy)
+                        )
+                    }
+                    onAction(EditTextPlainAction.RequestSaveAs)
+                } else {
+                    _fileUri.value?.let { saveToUri(it) }
+                }
             }
             is EditTextPlainAction.SaveToUri -> saveToUri(action.uri)
             is EditTextPlainAction.RequestSaveAs -> {
+                if (!isReady) return
                 val name = _title.value.ifEmpty { "note.txt" }
                 viewModelScope.launch {
                     _sideEffects.send(EditTextPlainSideEffect.LaunchSaveAs(name))
                 }
             }
             is EditTextPlainAction.ConvertToNote -> convertToTextNote()
+            is EditTextPlainAction.Decrypt -> decrypt(action.password)
             is EditTextPlainAction.DismissDialog -> {
                 _dialogState.value = null
+                if (encryptedContent != null) {
+                    onAction(EditTextPlainAction.BackClicked)
+                }
             }
             is EditTextPlainAction.BackClicked -> {
                 viewModelScope.launch { _sideEffects.send(EditTextPlainSideEffect.NavigateBack) }
@@ -122,7 +154,14 @@ class EditTextPlainViewModel(
     }
 
     private fun init(fileUriString: String?) {
-        viewModelScope.launch {
+        // Keep the decrypted text (and unsaved edits) e.g. after a configuration change
+        if (filePassword != null && openedUriString == fileUriString) return
+        loadJob?.cancel()
+        openedUriString = fileUriString
+        isReady = false
+        encryptedContent = null
+        filePassword = null
+        loadJob = viewModelScope.launch {
             type = Type.NOTE
             changeHistory.reset()
             setState(0L, createInDb = false)
@@ -141,19 +180,62 @@ class EditTextPlainViewModel(
                         try {
                             fileStorage.openInputStream(uri)?.use { stream ->
                                 stream.bufferedReader().readText()
-                            } ?: ""
+                            }
                         } catch (e: Exception) {
                             AppLogger.e("EditTextPlainViewModel", "Failed to read file", e)
-                            ""
+                            null
                         }
                     }
-                val newBody = TextFieldValue(AnnotatedString(text), TextRange(text.length))
-                _bodyValue.value = newBody
-                body = newBody
+                if (text == null) {
+                    _dialogState.value =
+                        EditTextPlainDialogState.Error(
+                            titleResId = R.string.something_went_wrong,
+                            message = null,
+                        )
+                } else if (TextEncryption.isEncrypted(text)) {
+                    encryptedContent = text
+                    _bodyValue.value = TextFieldValue()
+                    _dialogState.value = EditTextPlainDialogState.DecryptPassword()
+                } else {
+                    showText(text)
+                    isReady = true
+                }
                 _isLoading.value = false
             } else {
+                isReady = true
                 _isLoading.value = false
             }
+        }
+    }
+
+    private fun showText(text: String) {
+        val newBody = TextFieldValue(AnnotatedString(text), TextRange(text.length))
+        _bodyValue.value = newBody
+        body = newBody
+    }
+
+    private fun decrypt(password: String) {
+        val content = encryptedContent ?: return
+        _dialogState.value = null
+        _isLoading.value = true
+        loadJob = viewModelScope.launch {
+            val result =
+                withContext(Dispatchers.Default) {
+                    runCatching { TextEncryption.decrypt(content, password) }
+                }
+            result
+                .onSuccess { text ->
+                    encryptedContent = null
+                    filePassword = password
+                    showText(text)
+                    isReady = true
+                }
+                .onFailure { e ->
+                    AppLogger.e("EditTextPlainViewModel", "Failed to decrypt file", e)
+                    _dialogState.value =
+                        EditTextPlainDialogState.DecryptPassword(wrongPassword = true)
+                }
+            _isLoading.value = false
         }
     }
 
@@ -240,13 +322,24 @@ class EditTextPlainViewModel(
     }
 
     private fun saveToUri(uri: PlatformUri) {
+        if (!isReady) return
+        val password = filePassword
+        if (password != null && uri.uriString == openedUriString) {
+            viewModelScope.launch {
+                _sideEffects.send(
+                    EditTextPlainSideEffect.ShowToast(R.string.save_encrypted_as_copy)
+                )
+            }
+            return
+        }
         val textToSave = _bodyValue.value.text
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val content = password?.let { TextEncryption.encrypt(textToSave, it) } ?: textToSave
                 val outputStream =
                     fileStorage.openOutputStream(uri)
                         ?: throw IOException("Failed to open output stream for URI: $uri")
-                outputStream.use { it.write(textToSave.toByteArray()) }
+                outputStream.use { it.write(content.toByteArray()) }
 
                 _fileUri.value = uri
                 val fileName = fileStorage.getFileName(uri)
@@ -266,6 +359,7 @@ class EditTextPlainViewModel(
     }
 
     private fun convertToTextNote() {
+        if (!isReady) return
         viewModelScope.launch {
             title = _title.value
             body = _bodyValue.value

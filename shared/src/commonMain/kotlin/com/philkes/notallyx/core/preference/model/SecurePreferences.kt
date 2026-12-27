@@ -16,6 +16,7 @@ data class SecurePreferences(
     val fallbackDatabaseEncryptionKey: ByteArray = ByteArray(0),
     val syncPassword: String = "",
     val syncPassphrase: String = "",
+    val exportPassword: String = "",
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -28,6 +29,7 @@ data class SecurePreferences(
             return false
         if (syncPassword != other.syncPassword) return false
         if (syncPassphrase != other.syncPassphrase) return false
+        if (exportPassword != other.exportPassword) return false
 
         return true
     }
@@ -37,6 +39,7 @@ data class SecurePreferences(
         result = 31 * result + fallbackDatabaseEncryptionKey.contentHashCode()
         result = 31 * result + syncPassword.hashCode()
         result = 31 * result + syncPassphrase.hashCode()
+        result = 31 * result + exportPassword.hashCode()
         return result
     }
 }

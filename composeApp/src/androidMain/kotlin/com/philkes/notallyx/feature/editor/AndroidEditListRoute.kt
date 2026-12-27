@@ -11,7 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
@@ -24,6 +27,7 @@ import com.philkes.notallyx.core.common.extensions.viewFile
 import com.philkes.notallyx.core.common.extensions.wrapWithChooser
 import com.philkes.notallyx.core.platform.PlatformUri
 import com.philkes.notallyx.core.preference.NotallyXPreferences
+import com.philkes.notallyx.core.ui.extensions.askExportEncryption
 import com.philkes.notallyx.core.ui.extensions.checkNotificationPermission
 import com.philkes.notallyx.core.ui.extensions.exportNote
 import com.philkes.notallyx.feature.editor.screens.EditListScreen
@@ -109,10 +113,14 @@ fun EditListRoute(
             }
         }
 
+    // Belongs to the pending file picker request, also survives process recreation
+    var pendingEncryptExport by rememberSaveable { mutableStateOf(false) }
+
     val exportLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
             if (res.resultCode == Activity.RESULT_OK) {
                 res.data?.data?.let { uri ->
+                    viewModel.encryptExport = pendingEncryptExport
                     viewModel.onAction(EditListAction.ExportFilePicked(PlatformUri(uri.toString())))
                 }
             }
@@ -159,7 +167,12 @@ fun EditListRoute(
                     navigator?.navigate(effect.navKey)
                 }
                 is EditListSideEffect.ExportNote -> {
-                    activity?.exportNote(effect.note, effect.mimeType, exportLauncher)
+                    activity?.let { act ->
+                        act.askExportEncryption { encrypt ->
+                            pendingEncryptExport = encrypt
+                            act.exportNote(effect.note, effect.mimeType, exportLauncher)
+                        }
+                    }
                 }
                 is EditListSideEffect.ExportFile -> {
                     activity?.let { act ->
